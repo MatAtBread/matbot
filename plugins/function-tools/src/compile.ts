@@ -104,7 +104,20 @@ export interface Definition { ts: string; js: string }
 
 export async function erase(host: CompileHost, ts: string): Promise<Definition> {
   try { return { ts, js: await host.TypeScriptStripper.strip(ts) }; }
-  catch (e) { throw new DefinitionError(`not valid TypeScript (${msg(e)})`); }
+  catch (e) {
+    // A definition that stops one `}` short is a common model slip, and the parser reports it as
+    // "Expression expected" at the wrapper's own `)`, a character the author never wrote, with no
+    // position in the message. Asked again with the brace added: if that parses, the brace is the fault,
+    // and saying so is the repair. It is not added for them, since that would be guessing at their code.
+    if (ts.endsWith('\n)') && await strips(host, `${ts.slice(0, -2)}\n}\n)`)) {
+      throw new DefinitionError('not valid TypeScript: the closing `}` of the definition is missing — it ends before the block it opened is closed. Add the `}` at the end and send it again.');
+    }
+    throw new DefinitionError(`not valid TypeScript (${msg(e)})`);
+  }
+}
+
+async function strips(host: CompileHost, ts: string): Promise<boolean> {
+  try { await host.TypeScriptStripper.strip(ts); return true; } catch { return false; }
 }
 
 export function compileUnder(

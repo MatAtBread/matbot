@@ -23,6 +23,11 @@ churn and less likely to affect a consumer who doesn't use them.
 
 ### Optional
 
+- **`function-tools`: a definition missing its closing `}` says so.** The parser reported it as
+  `not valid TypeScript (Expression expected)`, about the wrapper's own `)`, with no position, and a model
+  rewrote one body over a dozen times looking for the fault elsewhere. A definition that parses once a `}`
+  is added is now refused naming the missing brace; any other syntax error is reported as before.
+
 - **`frontend-web`: the Files panel uploads files over 1MB.** It sends a file as base64 in a
   `workspace_action write` call, and `POST /tools/:name` (and `/stream/tools/:name`) refused a body over
   1MB, so anything over about 750KB failed with `Request body too large`. Both routes now take up to 64MB,
