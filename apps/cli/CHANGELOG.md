@@ -1,5 +1,12 @@
 # @matatbread/matbot-cli
 
+## 0.5.3
+
+### Patch Changes
+
+- Updated dependencies [27f5a3e]
+  - @matatbread/matbot-core@0.5.3
+
 ## 0.5.2
 
 ### Patch Changes

@@ -1,5 +1,14 @@
 # @matatbread/matbot-frontend-web
 
+## 0.5.3
+
+### Patch Changes
+
+- 1bd693e: The Files panel uploads files over 1MB. It sends a file as base64 in a `workspace_action write` call, and `POST /tools/:name` (and `/stream/tools/:name`) refused a body over 1MB, so anything over about 750KB failed with `Request body too large`. Both routes now take up to 64MB, the same as a submission. A stopgap until the panel has an upload route that streams bytes into the `FileStore`.
+- Updated dependencies [27f5a3e]
+  - @matatbread/matbot-core@0.5.3
+  - @matatbread/matbot-plugin-api@0.5.3
+
 ## 0.5.0
 
 See the [0.5.0 release notes](https://github.com/MatAtBread/matbot/blob/main/CHANGELOG.md#050).
