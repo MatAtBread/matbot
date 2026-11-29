@@ -55,6 +55,17 @@ function compactSchema(v: unknown): unknown {
     [k, k === 'description' && typeof x === 'string' ? firstSentence(x, 120) : compactSchema(x)]));
 }
 
+// A paragraph this long is a listing, not guidance — tool-router appends every domain noun it knows to
+// tool_search's description, ~4KB on a real install. Measured with it (greedy, 1700 tokens): greetings were
+// answered with a description of the tools, quoting the list, and a weather question called a tool named
+// after one of its nouns. Without it, with the rest of every description kept, all of them were answered.
+const LONG_PARAGRAPH = 1000;
+
+function withoutLongParagraphs(text: string): string {
+  const kept = text.trim().split(/\n\s*\n/).filter(p => p.length <= LONG_PARAGRAPH);
+  return kept.length > 0 ? kept.join('\n\n') : firstParagraph(text, LONG_PARAGRAPH);
+}
+
 export interface ToolsPromptOptions {
   /** Each description cut to its first paragraph, and the schema's to their first sentence. */
   compact?: boolean;
@@ -67,7 +78,7 @@ export function toolsPrompt(tools: readonly Tool[], options: ToolsPromptOptions 
     type: 'function',
     function: options.compact
       ? { name: t.name, description: firstParagraph(t.description, 300), parameters: compactSchema(objectSchema(t.inputSchema)) }
-      : { name: t.name, description: t.description, parameters: objectSchema(t.inputSchema) },
+      : { name: t.name, description: withoutLongParagraphs(t.description), parameters: objectSchema(t.inputSchema) },
   }));
   // Only worth saying where the model can do something about it.
   const more = options.hidden && tools.some(t => t.name === 'tool_search')

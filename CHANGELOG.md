@@ -19,6 +19,9 @@ churn and less likely to affect a consumer who doesn't use them.
   window — the turn was 770 tokens of 6k, and the endpoint refuses an overlong request rather than
   truncating it. When tools are offered the system text is now framed on both sides as background that is
   not from the user. A tools-free caller's system prompt (a classifier, the inner voice) is sent as written.
+  A tool-description paragraph over 1000 characters is also left out (the rest of the description is
+  kept): tool-router's catalogue of every domain noun, ~4KB on `tool_search`, had greetings answered with
+  a description of the tools, and a tool called by the name of one of its nouns.
 
 ## 0.5.3
 
