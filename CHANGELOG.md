@@ -9,6 +9,17 @@ filled**, and **Bug fixes** cover `core` (the contract consumers depend on);
 **Optional** covers new or updated plugins, frontends, and apps — more likely to
 churn and less likely to affect a consumer who doesn't use them.
 
+## Unreleased
+
+### Optional
+
+- **`provider-chatjimmy`: an agent turn answers the user, not its system prompt.** Llama 3.1 8B read
+  matbot's system context (HTTP tool access, skills, `tool_function`) as the thing to reply to: "Hello" got
+  a summary of it, then a run of tool calls looking for something to do with a greeting. It was not the
+  window — the turn was 770 tokens of 6k, and the endpoint refuses an overlong request rather than
+  truncating it. When tools are offered the system text is now framed on both sides as background that is
+  not from the user. A tools-free caller's system prompt (a classifier, the inner voice) is sent as written.
+
 ## 0.5.3
 
 ### Bug fixes

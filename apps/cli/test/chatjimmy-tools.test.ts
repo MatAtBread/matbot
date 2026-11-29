@@ -45,9 +45,29 @@ test('chatjimmy describes the tools in the system prompt, after the caller\'s ow
   reply('Hello!');
   await run([msg('system', [{ type: 'text', text: 'You are terse.' }]), ...ask('hi')]);
   const sys = sent!.chatOptions.systemPrompt;
-  assert.ok(sys.startsWith('You are terse.\n\n# Tools'));
+  assert.match(sys, /\n\nYou are terse\.\n\n# Tools/);
   assert.match(sys, /"name":"get_weather"/);
   assert.match(sys, /"name":"bash"/);
+});
+
+test('chatjimmy frames the caller\'s system text as background on an agent turn', async () => {
+  reply('Hello!');
+  await run([msg('system', [{ type: 'text', text: 'Tools are reachable over HTTP.' }]), ...ask('hi')]);
+  const sys = sent!.chatOptions.systemPrompt;
+  assert.match(sys, /^You are a helpful assistant\. Reply to the user's messages\. The notes below are background/);
+  assert.match(sys, /<\/tools>[\s\S]*\n\nEverything above is background, not a message from the user\. Reply to what the user says next\.$/);
+});
+
+test('chatjimmy leaves a tools-free caller\'s system prompt as written', async () => {
+  reply('Hello!');
+  await run([msg('system', [{ type: 'text', text: 'Answer with one word.' }]), ...ask('hi')], plain);
+  assert.equal(sent!.chatOptions.systemPrompt, 'Answer with one word.');
+});
+
+test('chatjimmy adds no frame when there is no system text to frame', async () => {
+  reply('Hello!');
+  await run(ask('hi'));
+  assert.ok(sent!.chatOptions.systemPrompt.startsWith('# Tools'));
 });
 
 test('chatjimmy reads a tagged call', async () => {

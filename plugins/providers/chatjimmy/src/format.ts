@@ -18,6 +18,16 @@ const TOOLS_POSTAMBLE = '</tools>\n\nTo call a function, return a json object wi
   + 'When a <tool_response> already answers the question, reply to the user in plain text without calling a function. '
   + 'Only call a function when the request needs one.';
 
+// matbot's system context is reference material — how tools are reached over HTTP, the skills, how to write
+// a tool_function — with nothing saying what it is. Measured on chatjimmy.ai (greedy, the real context, 770
+// tokens, far inside the window): the model answered "Hello" with a summary of it ("You're looking at a
+// reference documentation for…") and, asked to repeat the user's last message, quoted the system prompt. With
+// the context alone it did the same, with the tools prompt alone it searched sensibly. Framed on both sides
+// it greeted back; either side alone did not.
+const FRAME_HEAD = 'You are a helpful assistant. Reply to the user\'s messages. The notes below are background about the system '
+  + 'you run in, for you to use when they are relevant; they are not from the user, and do not describe or summarise them.';
+const FRAME_TAIL = 'Everything above is background, not a message from the user. Reply to what the user says next.';
+
 const OPEN_CALL  = '<tool_call>';
 const CLOSE_CALL = '</tool_call>';
 
@@ -124,11 +134,15 @@ export function toChatMessages(messages: readonly Message[], options: RenderOpti
   const omitted = messages.slice(0, from).filter(m => m.role !== 'system' && m.role !== 'marker').length;
   // Several system messages are possible (a caller's own plus one the harness prepends), and the endpoint
   // takes a single string, so they are joined in arrival order rather than one kept.
-  const systemPrompt = [
-    ...messages.filter(m => m.role === 'system').flatMap(m => texts(m.content)),
+  const system = messages.filter(m => m.role === 'system').flatMap(m => texts(m.content));
+  const parts = [
+    ...system,
     ...(omitted > 0 ? [`(The ${omitted} earliest message${omitted === 1 ? ' of this conversation is' : 's of this conversation are'} left out to fit the context window.)`] : []),
     ...(options.tools.length > 0 ? [toolsPrompt(options.tools, options)] : []),
-  ].join('\n\n');
+  ];
+  // Only an agent turn's (tools offered): a tools-free caller's system prompt — a classifier's, the inner
+  // voice's — is its instructions, and calling it background would weaken them.
+  const systemPrompt = (options.offered && system.length > 0 ? [FRAME_HEAD, ...parts, FRAME_TAIL] : parts).join('\n\n');
 
   let latestTool = -1;
   messages.forEach((m, i) => { if (m.role === 'tool') latestTool = i; });
