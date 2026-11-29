@@ -140,6 +140,13 @@ export const defaultWebPrincipal: WebPrincipalResolver = (req) =>
 const SUBMIT_BODY_LIMIT = 64 * 1024 * 1024;
 
 /**
+ * Body ceiling for `POST /tools/:name` and `POST /stream/tools/:name`. The Files panel uploads by calling
+ * `workspace_action write` with the file as base64 in the params, so at 1MB anything over ~750KB was
+ * refused. A stopgap until the panel has an upload route that streams bytes into the `FileStore`.
+ */
+const TOOL_BODY_LIMIT = 64 * 1024 * 1024;
+
+/**
  * Validate one submitted content block. `SubmitBody` says what a well-behaved client sends; this is what
  * actually arrives. The list is deliberately a WHITELIST of the {@link UserContent} arms rather than a
  * blacklist of the dangerous ones: `MessageContent` also carries `tool-result`, `thinking` and `marker`,
@@ -973,7 +980,7 @@ export function createWebServer(deps: WebServerDeps) {
       const toolName = toolCallMatch[1]!;
 
       let raw: string;
-      try { raw = await readBody(req); }
+      try { raw = await readBody(req, TOOL_BODY_LIMIT); }
       catch (e) { json(res, 400, { error: String(e) }); return; }
 
       let input: unknown;
@@ -1031,7 +1038,7 @@ export function createWebServer(deps: WebServerDeps) {
       const toolName = streamToolMatch[1]!;
 
       let raw: string;
-      try { raw = await readBody(req); }
+      try { raw = await readBody(req, TOOL_BODY_LIMIT); }
       catch (e) { json(res, 400, { error: String(e) }); return; }
 
       let input: unknown;

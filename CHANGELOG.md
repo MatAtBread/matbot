@@ -9,6 +9,15 @@ filled**, and **Bug fixes** cover `core` (the contract consumers depend on);
 **Optional** covers new or updated plugins, frontends, and apps — more likely to
 churn and less likely to affect a consumer who doesn't use them.
 
+## Unreleased
+
+### Optional
+
+- **`frontend-web`: the Files panel uploads files over 1MB.** It sends a file as base64 in a
+  `workspace_action write` call, and `POST /tools/:name` (and `/stream/tools/:name`) refused a body over
+  1MB, so anything over about 750KB failed with `Request body too large`. Both routes now take up to 64MB,
+  the same as a submission.
+
 ## 0.5.2
 
 ### Bug fixes
