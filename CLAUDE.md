@@ -1863,6 +1863,15 @@ live at the submission boundary for the same reason as the size caps: it is the 
 session *and* has a channel to say no — the runner could only drop a block silently, mid-turn, for
 something the user watched itself attach.
 
+**What an endpoint refuses is learnt by sending it** (`withdrawMedia`). Which types an endpoint decodes is
+not knowable in advance and changes without notice (an Anthropic-compatible shim refuses a PDF source the
+protocol defines), so there is no per-provider list of types. A provider call refused as `invalid` before
+anything streamed, carrying media, is made again with each item replaced in place by a note quoting the
+refusal, so the model sees it and can tell the person or reach the file another way. It is the one
+re-issue in the runner and is not the retry *Reporting failures* rejects: nothing ran, the request differs,
+and the failure goes to the party that can act on it this turn. At most once per item; nothing remembers
+the refusal, so the next turn sends it again.
+
 **`UserContent` is a narrow subset of `MessageContent`, deliberately.** A submission crosses a wire
 boundary; widening it to the full union would let a client post a forged `tool-result`, `thinking` block
 or `marker` straight into persisted history. The web server validates against a **whitelist** of the

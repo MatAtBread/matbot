@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   createSessionRunner, createSession, installPrincipalCarrier, installUsageCarrier, HookRegistry,
   isMediaRejectedError, MEDIA_NAMESPACE, MAX_MEDIA_BYTES_PER_FILE, MEDIA_RESIDENCY_BYTES,
-  MAX_MEDIA_BYTES_PER_SESSION,
+  MAX_MEDIA_BYTES_PER_SESSION, withFailure,
 } from '@matatbread/matbot-core';
 import type {
   Session, Store, MediaStore, FileHandle, FileFilter, ProviderAdapter, ProviderConfig,
@@ -450,4 +450,68 @@ test('a durable fold onto a message carrying media survives onto the wire', { ti
     'the fold is persisted, which is why dropping it from the wire only shows up as a bad answer');
   assert.equal(saved.messages.flatMap(m => m.content).filter(c => c.type === 'image').length, 0,
     'and the bytes still never reached the document');
+});
+
+// A provider that refuses any request carrying media, the way an Anthropic-compatible shim refuses a PDF
+// source, and answers one that carries none. `refuseAll` refuses whatever it is sent, for a 400 the
+// media did not cause.
+function mediaRefusingProvider(seen: Message[][], refuseAll = false): ProviderAdapter {
+  return {
+    name: 'fake',
+    async health() { return { ok: true } as never; },
+    complete(messages): AsyncIterable<CompletionEvent> {
+      seen.push(messages);
+      const carriesMedia = messages.some(m => m.content.some(c => c.type === 'image' || c.type === 'document'));
+      return (async function* () {
+        if (refuseAll || carriesMedia) throw withFailure(new Error('Fake 400: only `file` document sources are supported'), 'invalid');
+        yield { type: 'text-delta', delta: 'I could not see it' };
+        yield { type: 'done' };
+      })();
+    },
+  };
+}
+
+test('media the provider refuses is withdrawn, and the model is told why', { timeout: 15000 }, async () => {
+  const session = createSession();
+  const store   = memStore(session);
+  const seen: Message[][] = [];
+
+  const events = await submit(store, mediaRefusingProvider(seen), memMediaStore(), session.id,
+    [{ type: 'text', text: 'what is this?' }, image(PNG, 'cat.png')]);
+
+  assert.equal(seen.length, 2, 'sent as is, then once more without the media');
+  assert.ok(!events.some(e => e.type === 'error'), 'the turn goes on rather than ending in the error');
+  const user = seen[1]!.find(m => m.role === 'user')!;
+  assert.equal(user.content.filter(c => c.type === 'image').length, 0, 'the second request carries no media');
+  const note = user.content.find(c => c.type === 'text' && c.text.startsWith('[Not sent:'));
+  assert.ok(note && note.type === 'text' && note.text.includes('only `file` document sources'),
+    'and in its place a note quoting what the provider said');
+
+  const saved = (await store.get(session.id))!;
+  assert.ok(saved.messages.flatMap(m => m.content).some(c => c.type === 'file-ref'),
+    'the attachment is still in the session, to be sent again next turn');
+  assert.ok(!saved.messages.flatMap(m => m.content).some(c => c.type === 'text' && c.text.startsWith('[Not sent:')),
+    'and the note was on the outgoing copy only');
+});
+
+test('a refusal the media did not cause still ends the turn, after one try without it', { timeout: 15000 }, async () => {
+  const session = createSession();
+  const store   = memStore(session);
+  const seen: Message[][] = [];
+
+  const events = await submit(store, mediaRefusingProvider(seen, true), memMediaStore(), session.id,
+    [{ type: 'text', text: 'what is this?' }, image(PNG, 'cat.png')]);
+
+  assert.equal(seen.length, 2, 'nothing left to withdraw, so no third request');
+  const error = events.find(e => e.type === 'error');
+  assert.ok(error && error.type === 'error' && error.failure === 'invalid', 'reported as the error it is');
+});
+
+test('a refused request with no media is an error at once', { timeout: 15000 }, async () => {
+  const session = createSession();
+  const seen: Message[][] = [];
+  const events = await submit(memStore(session), mediaRefusingProvider(seen, true), memMediaStore(), session.id,
+    [{ type: 'text', text: 'hello' }]);
+  assert.equal(seen.length, 1);
+  assert.ok(events.some(e => e.type === 'error'));
 });
