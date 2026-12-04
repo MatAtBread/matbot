@@ -3783,6 +3783,35 @@ function showSubmitError(content, msg) {
   messagesEl.appendChild(div);
 }
 
+// A prompt can open while the person is typing, and a key already on its way — Space or Enter pressed just
+// before it appeared — lands on whatever the prompt focused. Focusing an answer button turned that into an
+// answer nobody gave: a silent deny, found only as a permission missing later. So a prompt with buttons
+// focuses itself instead (announced, Escape cancels, Tab reaches the buttons by choice), and input reaching
+// it in its first moments is dropped, with the key-up of any key pressed then. Escape is the × — a cancel,
+// which a permission gate reads as a refusal — never an answer, and does nothing where there is no ×.
+const PROMPT_SETTLE_MS = 300;
+let promptSeq = 0;
+function focusPromptSafely(block, question, cancelBtn) {
+  block.tabIndex = -1;
+  block.setAttribute('role', 'alertdialog');
+  question.id = `prompt-q-${++promptSeq}`;
+  block.setAttribute('aria-labelledby', question.id);
+  const openedAt = performance.now();
+  const settling = () => performance.now() - openedAt < PROMPT_SETTLE_MS;
+  const held = new Set();
+  const swallow = e => { e.preventDefault(); e.stopPropagation(); };
+  for (const type of ['keydown', 'keypress', 'click']) block.addEventListener(type, e => {
+    if (!settling()) return;
+    if (type === 'keydown') held.add(e.code);
+    swallow(e);
+  }, true);
+  block.addEventListener('keyup', e => { if (held.delete(e.code) || settling()) swallow(e); }, true);
+  block.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && cancelBtn && !cancelBtn.disabled) { e.preventDefault(); cancelBtn.click(); }
+  });
+  block.focus();
+}
+
 // Render one turn by draining its event queue, keyed by traceId. The user bubble is created from
 // the 'queued' event (so it lands in the live delta in stream order); the assistant wrap + loading
 // dots are created lazily on first activity. A turn we merely joined (the in-progress run, replayed
@@ -4146,8 +4175,9 @@ async function renderTurn(sid, traceId) {
               block.appendChild(note);
               resolve({ dismissed: true });
             } };
+            let cancelX = null;
             if (cancelable) {
-              const x = document.createElement('button');
+              const x = cancelX = document.createElement('button');
               x.type = 'button';
               x.className = 'prompt-cancel-x';
               x.title = 'Cancel';
@@ -4203,7 +4233,6 @@ async function renderTurn(sid, traceId) {
               };
               const buttons = document.createElement('div');
               buttons.className = 'prompt-axis-buttons';
-              let first = null;
               if (submitAt >= 0) {
                 for (const o of (axes[submitAt].options ?? []).map(asChoice)) {
                   const btn = document.createElement('button');
@@ -4212,7 +4241,6 @@ async function renderTurn(sid, traceId) {
                   btn.textContent = o.label;
                   btn.onclick = () => answerWith(o.value, btn);
                   buttons.appendChild(btn);
-                  if (first === null || o.value === initial[submitAt]) first = btn;   // the default, else the first
                 }
               } else {
                 const ok = document.createElement('button');
@@ -4221,7 +4249,6 @@ async function renderTurn(sid, traceId) {
                 ok.textContent = 'OK';
                 ok.onclick = () => answerWith();
                 buttons.appendChild(ok);
-                first = ok;
               }
               row.appendChild(buttons);
               block.appendChild(row);
@@ -4231,11 +4258,10 @@ async function renderTurn(sid, traceId) {
                   messagesEl.scrollTop = messagesEl.scrollHeight;
                 });
               }
-              first?.focus();
+              focusPromptSafely(block, q, cancelX);
             } else if (choices) {
               const row = document.createElement('div');
               row.className = 'prompt-choices';
-              let defaultBtn = null;
               // Once answered, the highlight moves from the default to what was actually picked — a
               // settled dialog left showing the default reads as though the default had been chosen.
               const markChosen = btn => row.querySelectorAll('button').forEach(b => b.classList.toggle('primary', b === btn));
@@ -4250,7 +4276,6 @@ async function renderTurn(sid, traceId) {
                   : cl === 'n' || cl === 'no' ? 'No'
                   : choice.label;
                 btn.onclick = () => { markChosen(btn); done(); resolve({ answer: choice.value }); };
-                if (isDefault) defaultBtn = btn;
                 row.appendChild(btn);
               }
               if (allowOther) {
@@ -4293,7 +4318,7 @@ async function renderTurn(sid, traceId) {
                   messagesEl.scrollTop = messagesEl.scrollHeight;
                 });
               }
-              (defaultBtn ?? row.querySelector('button'))?.focus();
+              focusPromptSafely(block, q, cancelX);
             } else {
               const row = document.createElement('div');
               row.className = 'prompt-row';

@@ -35,6 +35,11 @@ churn and less likely to affect a consumer who doesn't use them.
 
 ### Optional
 
+- **`frontend-web`: a keystroke already in flight no longer answers a permission prompt.** A prompt with
+  buttons focused its default button as it opened, so a Space or Enter pressed a moment before landed on
+  it — usually a silent deny, found only as a permission missing later. It now focuses the prompt itself
+  (announced to a screen reader, Tab reaches the buttons), drops input reaching it in its first 300 ms, and
+  Escape cancels it as the × does. A free-text prompt still focuses its input.
 - **`provider-chatjimmy`: an agent turn answers the user, not its system prompt.** Llama 3.1 8B read
   matbot's system context (HTTP tool access, skills, `tool_function`) as the thing to reply to: "Hello" got
   a summary of it, then a run of tool calls looking for something to do with a greeting. It was not the
