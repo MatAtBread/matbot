@@ -1,4 +1,5 @@
-import { readFile } from 'node:fs/promises';
+import { access, readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import type { PluginResolver, Runtime } from '@matatbread/matbot-core';
 import { startDir } from './plugin-description.js';
@@ -19,6 +20,20 @@ function normalizeRuntimes(raw: unknown, pkgName: string): readonly Runtime[] | 
     }
   }
   return valid;
+}
+
+// The code an unresolved import carries, so a consumer that recognises one (the `plugin` tool) needs no
+// second spelling for this.
+function notFound(message: string): Error {
+  return Object.assign(new Error(message), { code: 'ERR_MODULE_NOT_FOUND' });
+}
+
+/** The file or directory a path-like specifier names; undefined for a bare package name. */
+function located(specifier: string, baseDir: string): string | undefined {
+  const bare = (specifier.split('?')[0]) ?? specifier;
+  if (bare.startsWith('file://')) return fileURLToPath(bare);
+  if (bare.startsWith('./') || bare.startsWith('../') || path.isAbsolute(bare)) return path.resolve(baseDir, bare);
+  return undefined;
 }
 
 /**
@@ -71,10 +86,16 @@ export function nodePluginResolver(baseDir: string): PluginResolver {
 
     // Read `matbotRuntime` off the plugin's package.json — the nearest one with a `name`, the same
     // boundary identify() uses — so a declaration on the plugin (not an enclosing monorepo root) wins.
-    // Undefined means "not declared": the loader then imports and falls back to load/rollback.
+    // Undefined means "not declared". A specifier that locates nothing rejects: the walk up from a path
+    // that does not exist would otherwise read an enclosing project's package.json, and a package that is
+    // not installed has none, so either would be reported as a package that is not a plugin.
     async runtimes(specifier: string): Promise<readonly Runtime[] | undefined> {
       let dir = startDir(specifier, baseDir);
-      if (dir === undefined) return undefined;
+      if (dir === undefined) throw notFound(`Cannot find package "${specifier}" from ${baseDir}: it is not installed there.`);
+      const target = located(specifier, baseDir);
+      if (target !== undefined && !await access(target).then(() => true, () => false)) {
+        throw notFound(`Cannot find module "${specifier}": nothing exists at ${target}.`);
+      }
       while (true) {
         try {
           const pkg = JSON.parse(await readFile(path.join(dir, 'package.json'), 'utf8')) as { name?: string; matbotRuntime?: unknown };

@@ -148,19 +148,53 @@ export async function loadPlugins(
   // refused unimported too: a library has top-level code of its own. Reading the declaration is the
   // host resolver's job (this module stays node-free); a host with no resolver for it has nothing to
   // check, and imports as before.
+  // A resolver that rejects found nothing to read a declaration from (not installed, no such path), which
+  // is a load failure with that reason, not a package declaring nothing.
   const canDeclare = services.resolver?.runtimes !== undefined;
   const declared = await Promise.all(
-    reqs.map(({ spec, runtimes }) =>
+    reqs.map(({ spec, runtimes }): Promise<readonly Runtime[] | undefined | { missing: unknown }> =>
       runtimes !== undefined                     ? Promise.resolve(runtimes)
-      : services.resolver?.runtimes !== undefined ? services.resolver.runtimes(spec)
+      : services.resolver?.runtimes !== undefined ? services.resolver.runtimes(spec).catch((missing: unknown) => ({ missing }))
       :                                             Promise.resolve(undefined),
     ),
   );
 
+  // A load failure is either skipped (the startup batch — a bad entry must not abort the whole
+  // boot) or rethrown (an explicit single load — the user named this plugin). One funnel so every
+  // failure below — import rejection and each shape check — obeys the same mode. See @param onLoadError.
+  // `kind: 'shape'` distinguishes a module that imported cleanly but is not plugin-shaped (a library)
+  // from a `'load'` failure (import rejection — a bad path, a syntax error). Only the former is
+  // permanently-not-a-plugin: it throws NotAPluginError so the `add` flow can roll back the config
+  // write, where an import failure may be a fixable typo and is left in config.
+  const failLoad = (spec: string, rawReason: string, kind: 'load' | 'shape' = 'load', cause?: unknown): void => {
+    const reason = withNotes(spec, rawReason);
+    if (onLoadError === 'throw') {
+      if (kind === 'shape') throw notAPluginError(spec, reason);
+      // The wrapper carries the original's `cause` AND its `code`. A caller that recognises the failure
+      // is asking about what went wrong, not about this frame: the `plugin` tool reads
+      // ERR_MODULE_NOT_FOUND to name the package an http plugin is missing and offer to install it, and a
+      // bare `new Error(message)` dropped the code, so that branch was unreachable — silently, because
+      // the wording it also matches on was still in the message.
+      const err = new Error(reason, cause !== undefined ? { cause } : undefined);
+      const code = (cause as { code?: unknown } | undefined)?.code;
+      if (typeof code === 'string') (err as { code?: string }).code = code;
+      throw err;
+    }
+    console.warn(`[matbot] Skipping plugin "${spec}": ${reason}`);
+    recordFailedPlugin({ specifier: spec, error: reason });
+  };
+
+
   const toLoad: { spec: string; importSpec: string; resolvedUrl: string; name?: string; version?: string; runtimes?: readonly Runtime[] }[] = [];
   for (let i = 0; i < reqs.length; i++) {
     const { spec, importSpec, name, version } = reqs[i]!;
-    const runtimes = declared[i];
+    const answer = declared[i];
+    if (answer !== undefined && 'missing' in answer) {
+      const reason = answer.missing instanceof Error ? answer.missing.message : String(answer.missing);
+      failLoad(spec, `Cannot load "${spec}": ${reason}`, 'load', answer.missing);
+      continue;
+    }
+    const runtimes = answer;
     if ((runtimes === undefined || runtimes.length === 0) && (canDeclare || reqs[i]!.runtimes !== undefined)) {
       const reason = `its package.json declares no "matbotRuntime", so it is not a matbot plugin. A plugin `
         + `declares the runtimes it supports, e.g. "matbotRuntime": ["node", "browser"].`;
@@ -197,31 +231,6 @@ export async function loadPlugins(
   );
 
   const loaded: MatbotPlugin[] = [];
-
-  // A load failure is either skipped (the startup batch — a bad entry must not abort the whole
-  // boot) or rethrown (an explicit single load — the user named this plugin). One funnel so every
-  // failure below — import rejection and each shape check — obeys the same mode. See @param onLoadError.
-  // `kind: 'shape'` distinguishes a module that imported cleanly but is not plugin-shaped (a library)
-  // from a `'load'` failure (import rejection — a bad path, a syntax error). Only the former is
-  // permanently-not-a-plugin: it throws NotAPluginError so the `add` flow can roll back the config
-  // write, where an import failure may be a fixable typo and is left in config.
-  const failLoad = (spec: string, rawReason: string, kind: 'load' | 'shape' = 'load', cause?: unknown): void => {
-    const reason = withNotes(spec, rawReason);
-    if (onLoadError === 'throw') {
-      if (kind === 'shape') throw notAPluginError(spec, reason);
-      // The wrapper carries the original's `cause` AND its `code`. A caller that recognises the failure
-      // is asking about what went wrong, not about this frame: the `plugin` tool reads
-      // ERR_MODULE_NOT_FOUND to name the package an http plugin is missing and offer to install it, and a
-      // bare `new Error(message)` dropped the code, so that branch was unreachable — silently, because
-      // the wording it also matches on was still in the message.
-      const err = new Error(reason, cause !== undefined ? { cause } : undefined);
-      const code = (cause as { code?: unknown } | undefined)?.code;
-      if (typeof code === 'string') (err as { code?: string }).code = code;
-      throw err;
-    }
-    console.warn(`[matbot] Skipping plugin "${spec}": ${reason}`);
-    recordFailedPlugin({ specifier: spec, error: reason });
-  };
 
   for (let i = 0; i < toLoad.length; i++) {
     const spec   = toLoad[i]!.spec;

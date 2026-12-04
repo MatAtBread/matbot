@@ -120,6 +120,10 @@ export interface PluginResolver {
    * package a plugin. Reading the declaration is host-specific (walk package.json on node; consult
    * the baked manifest in the browser), so it lives here, not in the core loader — and a host that
    * supplies no `runtimes` has nothing to check, so its loads are imported as before.
+   *
+   * Rejects when the specifier locates no package at all (not installed, no such path), with an error
+   * saying so: the loader reports it as the load's failure, where `undefined` would report a package
+   * that is missing as one that is not a plugin.
    */
   runtimes?(specifier: string): Promise<readonly Runtime[] | undefined>;
 }

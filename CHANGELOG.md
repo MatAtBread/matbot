@@ -11,6 +11,28 @@ churn and less likely to affect a consumer who doesn't use them.
 
 ## Unreleased
 
+### API gaps filled
+
+- **`loadProviderAdapter(services, config)`** (core): `instantiateProvider` that throws, naming the
+  profile, the module and the reason the adapter could not be loaded. `instantiateProvider` is now that,
+  warning and returning `null` as before.
+- **`PluginResolver.runtimes` may reject** when the specifier locates no package (not installed, no such
+  path). The loader reports that as the load's failure, with the rejection's message and `code`.
+
+### Bug fixes
+
+- **A profile whose adapter will not load is no longer reported as an unknown provider** (#120). The turn
+  failed with `Unknown provider "my-model"`, which sends its reader looking for a misspelt profile, when
+  the profile was configured and its adapter package simply was not installed. It now says
+  `Provider "my-model" is configured, but its adapter "<module>" could not be loaded: <reason>`, and
+  `complete()` says the same. `Unknown provider` remains for a name no profile answers to.
+- **A plugin that is not installed is reported as not found, not as "not a matbot plugin".** The node
+  resolver answered "declares no `matbotRuntime`" for a package it could not find at all (and, for a path
+  that does not exist, read the declaration of whichever package enclosed it). It now says the package is
+  not installed, or that nothing exists at the path, with `ERR_MODULE_NOT_FOUND`. `plugin add` therefore
+  no longer removes such an entry from `matbot.yaml` as "a library": it is left to activate once present,
+  like any other fixable activation failure.
+
 ### Optional
 
 - **`provider-chatjimmy`: an agent turn answers the user, not its system prompt.** Llama 3.1 8B read
