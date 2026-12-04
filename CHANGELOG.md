@@ -35,6 +35,12 @@ churn and less likely to affect a consumer who doesn't use them.
 
 ### Optional
 
+- **`function-tools`: a body still running after its call stopped asks nothing more.** A body cannot be
+  stopped from outside, and only its tool calls were refused once its turn was aborted: its imports, its
+  `node:fs` paths (gate-fs-node), its network and `writeSecret` went on putting questions. A body walking
+  the disk with `try { readdir } catch { return; }` therefore prompted once per directory, long after its
+  turn had ended, and cancelling a prompt only moved it on to the next. Each of those gates now refuses
+  without asking once the call has stopped (aborted, or abandoned by its caller).
 - **`frontend-web`: a keystroke already in flight no longer answers a permission prompt.** A prompt with
   buttons focused its default button as it opened, so a Space or Enter pressed a moment before landed on
   it — usually a silent deny, found only as a permission missing later. It now focuses the prompt itself

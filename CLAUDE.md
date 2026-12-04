@@ -1187,7 +1187,10 @@ to cancel a promise, so model-written fire-and-forget code (`Promise.all` of app
 at random, and once a call made LATER (from a timer) had to run anyway, the rule bounded nothing and only
 punished the natural spelling. A body that wants a call stopped says so the ordinary way, an
 `AbortController`'s signal through `toolInContext({ signal })`. The one stop is a body whose CALLER stops reading before it settles: it has been abandoned, and
-every call it starts from then on is refused.
+every call it starts from then on is refused. Once its call has stopped (that, or the turn's abort), every
+gate it reaches — an import, a `node:fs` path, a connection, `writeSecret` — refuses without asking: the
+body runs on, and one that caught each refusal and moved on (a directory walk) otherwise put a fresh
+question for every step, each cancel only advancing it.
 
 **A failure a body leaves behind is contained, not the process's.** A body can schedule work that outlives
 it (`setTimeout`) and fail there: a throw, or a rejection nothing awaits. Node's default for an unhandled rejection or
