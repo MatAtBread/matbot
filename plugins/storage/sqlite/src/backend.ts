@@ -7,6 +7,8 @@ import { SQLiteStore, quoteIdent, TABLE_SUFFIX } from './store.js';
 import { SQLiteFileStore } from './file-store.js';
 import { classified } from './failure.js';
 
+const BUSY_TIMEOUT_MS = 1_000;
+
 /**
  * The database a backend over `dotData` keeps everything in, opened as this plugin opens it. Exported so a
  * backend composing these stores itself (a partitioning one) shares the file, and the plain backend can
@@ -14,7 +16,12 @@ import { classified } from './failure.js';
  */
 export function openDatabase(dotData: string): DatabaseSync {
   mkdirSync(dotData, { recursive: true });
-  const db = new DatabaseSync(join(dotData, 'matbot.db'));
+  // Another process on the file (a background job, a second matbot) holds the write lock for a statement's
+  // length. Without a busy timeout node's default is 0, so a write meeting one failed SQLITE_BUSY at once;
+  // this waits for the lock and then runs the statement once, which is not a retry. Short, because the wait
+  // is synchronous and blocks every session on this thread: a lock held longer is a stuck holder, and is
+  // reported as `unavailable` rather than waited out.
+  const db = new DatabaseSync(join(dotData, 'matbot.db'), { timeout: BUSY_TIMEOUT_MS });
   // WAL mode: readers don't block writers and vice versa.
   db.exec('PRAGMA journal_mode=WAL');
   db.exec('PRAGMA synchronous=NORMAL');

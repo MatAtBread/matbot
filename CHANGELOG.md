@@ -9,6 +9,17 @@ filled**, and **Bug fixes** cover `core` (the contract consumers depend on);
 **Optional** covers new or updated plugins, frontends, and apps — more likely to
 churn and less likely to affect a consumer who doesn't use them.
 
+## 0.5.4
+
+### Optional
+
+- **`storage-sqlite`: a write waits for another process's write to finish.** The database was opened
+  with no busy timeout, so a write meeting another connection's lock — a background job's process, a
+  second matbot on the same `.data` — failed at once as `unavailable`. It now waits up to 1s for the lock,
+  then runs once. Kept short because the wait is synchronous and holds every session on the thread; a lock
+  held longer than that still fails as `unavailable`. `matbot-storage-sqlite-profiles` opens the database
+  through the same function, so it waits too.
+
 ## 0.5.3
 
 ### Breaking changes

@@ -1,5 +1,11 @@
 # @matatbread/matbot-storage-sqlite
 
+## 0.5.4
+
+### Patch Changes
+
+- A write waits up to 1s for another process's write lock (a background job's, a second matbot on the same `.data`) instead of failing at once as `unavailable`.
+
 ## 0.4.7
 
 ### Patch Changes
