@@ -2,7 +2,8 @@ import { mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from 'nod
 import { createReadStream } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
-import type { FileFilter, FileHandle, FileMetaData, FileStore, MimeType } from '@matatbread/matbot-plugin-api';
+import { checkedFileId, withFailure } from '@matatbread/matbot-plugin-api';
+import type { FileFilter, FileHandle, FileMetaData, FilePutOptions, FileStore, MimeType } from '@matatbread/matbot-plugin-api';
 
 // Only what the filesystem cannot derive: semantic metadata.
 interface FileMeta {
@@ -97,8 +98,14 @@ export class FilesystemFileStore implements FileStore {
     name:     string | undefined,
     mimeType: MimeType,
     data:     AsyncIterable<Uint8Array>,
-    opts?:    { sessionId?: string; messageId?: string; namespace?: string; allowed?: boolean },
+    opts?:    FilePutOptions,
   ): Promise<FileHandle> {
+    // A named file's key is a path under the file area, so a name is checked like an id: `../x` wrote
+    // outside it, and `x.meta.json` would be read back as another file's metadata.
+    const key = opts?.id ?? name;
+    if (key !== undefined && checkedFileId(key).endsWith('.meta.json')) {
+      throw withFailure(new Error(`Invalid file id "${key}": this store keeps a file's metadata under that suffix.`), 'invalid');
+    }
     await this.ensureDir();
     const extras = {
       ...(opts?.sessionId !== undefined ? { sessionId: opts.sessionId } : {}),
@@ -107,15 +114,18 @@ export class FilesystemFileStore implements FileStore {
       ...(opts?.allowed   !== undefined ? { allowed:   opts.allowed   } : {}),
     };
 
-    if (name !== undefined) {
-      // Named files: id = name, disk layout mirrors the logical name.
-      const dp = path.join(this.dir, name);
+    if (key !== undefined) {
+      // Named files: id = name, disk layout mirrors the logical name. An explicit id is the same key.
+      const prior = await this.getRawMeta(key);
+      const dp = path.join(this.dir, key);
       await mkdir(path.dirname(dp), { recursive: true });
       await this.writeData(dp, data);
       const meta: FileMeta = { mimeType, ...extras };
       // writeFile on existing file preserves inode → birthtime survives upserts.
-      await writeFile(metaFilePath(this.dir, name), JSON.stringify(meta));
-      return makeHandle(name, meta, this.dir);
+      await writeFile(metaFilePath(this.dir, key), JSON.stringify(meta));
+      // An id an anonymous put minted kept its bytes at `<id>.data`; the replacement is at `<id>`.
+      if (prior?.dataFile !== undefined) await rm(path.join(this.dir, prior.dataFile), { force: true });
+      return makeHandle(key, meta, this.dir);
     }
 
     // Anonymous: UUID id, data at `<id>.data`.

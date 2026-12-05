@@ -602,7 +602,8 @@ export class ProfilesStorageBackend implements StorageBackend, ProfileDirectory 
   // A read-only guard over a profile partition's file store, symmetric with guardWrite() on the document
   // side: a `put(name)`/`putTemp(name)` onto a file shared IN from another partition would fork the owner's
   // data (writeData's rename replaces the data symlink) and write through the meta symlink to the owner, so
-  // it is refused. Anonymous puts (no name → fresh UUID) never collide with a shared-in id, so they pass;
+  // it is refused — and so is a put naming such a file by `meta.id`, which the inner store writes as its key.
+  // Anonymous puts (no name or id → fresh UUID) never collide with a shared-in id, so they pass;
   // get/list delegate straight through; delete of a shared-in file is routed to unshareFile for the
   // same reason the document side routes to unshareOne — the raw unlink would strand the shared-in cache.
   // The shared-in check is the synchronous cache (name === id for named files); the owner is resolved from
@@ -614,7 +615,7 @@ export class ProfilesStorageBackend implements StorageBackend, ProfileDirectory 
       throw readOnlyError(FILES_NS, name, owner?.id ?? '');
     };
     return {
-      put:       async (name, mime, data, meta) => { await guard(name); return inner.put(name, mime, data, meta); },
+      put:       async (name, mime, data, meta) => { await guard(meta?.id ?? name); return inner.put(name, mime, data, meta); },
       putTemp:   async (name, mime, data)       => { await guard(name); return inner.putTemp(name, mime, data); },
       get:       id       => inner.get(id),
       getByName: (n, ns)  => inner.getByName(n, ns),

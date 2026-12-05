@@ -1,5 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
-import type { FileStore, FileHandle, FileMetaData, FileFilter, MimeType } from '@matatbread/matbot-plugin-api';
+import { checkedFileId } from '@matatbread/matbot-plugin-api';
+import type { FileStore, FileHandle, FileMetaData, FileFilter, FilePutOptions, MimeType } from '@matatbread/matbot-plugin-api';
 
 const file_table_name = 'file_meta';
 
@@ -31,13 +32,13 @@ export class SQLiteFileStore implements FileStore {
     name:     string | undefined,
     mimeType: MimeType,
     data:     AsyncIterable<Uint8Array>,
-    opts?:    { sessionId?: string; messageId?: string; namespace?: string; allowed?: boolean },
+    opts?:    FilePutOptions,
   ): Promise<FileHandle> {
     const chunks: Uint8Array[] = [];
     for await (const chunk of data) chunks.push(chunk);
     const blob = Buffer.concat(chunks);
     const size = blob.length;
-    const id   = name ?? crypto.randomUUID();
+    const id   = (opts?.id !== undefined ? checkedFileId(opts.id) : name) ?? crypto.randomUUID();
     const now  = new Date().toISOString();
 
     let createdAt: string;

@@ -1,4 +1,5 @@
-import type { FileFilter, FileHandle, FileStore, MimeType } from '@matatbread/matbot-core';
+import { checkedFileId } from '@matatbread/matbot-core';
+import type { FileFilter, FileHandle, FilePutOptions, FileStore, MimeType } from '@matatbread/matbot-core';
 
 interface OPFSMeta {
   id:          string;
@@ -13,6 +14,12 @@ interface OPFSMeta {
   allowed?:    boolean;
 }
 
+// An OPFS entry name cannot hold a `/`, which an id given to `put` may. Encoding leaves the UUIDs this
+// store mints unchanged, so entries written before ids could be given are found where they were.
+const META = '.meta.json';
+const dataName = (id: string): string => `${encodeURIComponent(id)}.data`;
+const metaName = (id: string): string => `${encodeURIComponent(id)}${META}`;
+
 async function filesDir(): Promise<FileSystemDirectoryHandle> {
   const root = await navigator.storage.getDirectory();
   return root.getDirectoryHandle('matbot-files', { create: true });
@@ -22,7 +29,7 @@ function makeHandle(meta: OPFSMeta, dir: FileSystemDirectoryHandle): FileHandle 
   return {
     ...meta,
     async *stream(signal?: AbortSignal): AsyncIterable<Uint8Array> {
-      const fh   = await dir.getFileHandle(`${meta.id}.data`);
+      const fh   = await dir.getFileHandle(dataName(meta.id));
       const file = await fh.getFile();
       const rs   = file.stream();
       const reader = rs.getReader();
@@ -40,14 +47,14 @@ function makeHandle(meta: OPFSMeta, dir: FileSystemDirectoryHandle): FileHandle 
 }
 
 async function writeMeta(dir: FileSystemDirectoryHandle, meta: OPFSMeta): Promise<void> {
-  const metaFh = await dir.getFileHandle(`${meta.id}.meta.json`, { create: true });
+  const metaFh = await dir.getFileHandle(metaName(meta.id), { create: true });
   const metaW  = await metaFh.createWritable();
   await metaW.write(JSON.stringify(meta));
   await metaW.close();
 }
 
 async function writeData(dir: FileSystemDirectoryHandle, id: string, data: AsyncIterable<Uint8Array>): Promise<number> {
-  const dataFh   = await dir.getFileHandle(`${id}.data`, { create: true });
+  const dataFh   = await dir.getFileHandle(dataName(id), { create: true });
   const writable = await dataFh.createWritable();
   let size = 0;
   for await (const chunk of data) {
@@ -70,9 +77,30 @@ export class OPFSFileStore implements FileStore {
     name:     string | undefined,
     mimeType: MimeType,
     data:     AsyncIterable<Uint8Array>,
-    meta?:    { sessionId?: string; messageId?: string; namespace?: string; allowed?: boolean },
+    meta?:    FilePutOptions,
   ): Promise<FileHandle> {
     const dir = await filesDir();
+
+    // An id given is the entry: replaced if held, created under that id if not.
+    if (meta?.id !== undefined) {
+      const id       = checkedFileId(meta.id);
+      const existing = await this.get(id);
+      const size     = await writeData(dir, id, data);
+      const fileMeta: OPFSMeta = {
+        id,
+        version:   crypto.randomUUID(),
+        name:      name ?? existing?.name ?? id,
+        mimeType,
+        size,
+        createdAt: existing?.createdAt ?? new Date().toISOString(),
+        ...(meta.sessionId !== undefined ? { sessionId: meta.sessionId } : {}),
+        ...(meta.messageId !== undefined ? { messageId: meta.messageId } : {}),
+        ...(meta.namespace !== undefined ? { namespace: meta.namespace } : {}),
+        ...(meta.allowed   !== undefined ? { allowed:   meta.allowed   } : {}),
+      };
+      await writeMeta(dir, fileMeta);
+      return makeHandle(fileMeta, dir);
+    }
 
     // Upsert when name is provided: find existing entry with matching name (+ namespace).
     if (name !== undefined) {
@@ -119,7 +147,7 @@ export class OPFSFileStore implements FileStore {
   async get(id: string): Promise<FileHandle | null> {
     try {
       const dir    = await filesDir();
-      const metaFh = await dir.getFileHandle(`${id}.meta.json`);
+      const metaFh = await dir.getFileHandle(metaName(id));
       const file   = await metaFh.getFile();
       const meta   = JSON.parse(await file.text()) as OPFSMeta;
       return makeHandle(meta, dir);
@@ -138,8 +166,8 @@ export class OPFSFileStore implements FileStore {
   async delete(id: string): Promise<void> {
     const dir = await filesDir();
     await Promise.allSettled([
-      dir.removeEntry(`${id}.data`),
-      dir.removeEntry(`${id}.meta.json`),
+      dir.removeEntry(dataName(id)),
+      dir.removeEntry(metaName(id)),
     ]);
   }
 
@@ -150,8 +178,9 @@ export class OPFSFileStore implements FileStore {
     // The default async iterator is entries() — it yields [name, handle] tuples.
     type IterableDir = AsyncIterable<[string, FileSystemHandle]>;
     for await (const [name] of dir as unknown as IterableDir) {
-      if (!name.endsWith('.meta.json')) continue;
-      const id  = name.slice(0, -'.meta.json'.length);
+      if (!name.endsWith(META)) continue;
+      let id: string;
+      try { id = decodeURIComponent(name.slice(0, -META.length)); } catch { continue; }
       const fh  = await this.get(id);
       if (!fh) continue;
       if (filter?.namespace    && fh.namespace    !== filter.namespace)          continue;

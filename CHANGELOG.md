@@ -24,6 +24,13 @@ churn and less likely to affect a consumer who doesn't use them.
   installed: a remote specifier locates nothing. The node resolver locates paths and packages installed
   where it resolves; the CLI's also finds a checkout's own plugins by package name and the CLI's own
   install, as `plugin add` does; the web bundle's resolves its baked plugins through the import map.
+- **`FileStore.put` takes an `id`** (`FilePutOptions.id`): the id to keep the file under, for a caller
+  that already has one it must keep, such as a copy between backends, where a session's `file-ref` names
+  its file by id. A put with an id the store holds replaces that file. Every store in the repository
+  honours it (filesystem, SQLite, memory, OPFS, Google Drive, and through profiles). Before, two stores
+  minted ids of their own and three took the name as the id, so no caller could carry an id across.
+  `fileIdProblem(id)` and `checkedFileId(id)` are the shared rule: no empty, absolute, `.` or `..`
+  segment, backslash or control character; a store refuses such an id as `invalid`.
 
 ### Bug fixes
 
@@ -41,6 +48,9 @@ churn and less likely to affect a consumer who doesn't use them.
 
 ### Optional
 
+- **`storage-filesystem`: a file's name can no longer reach outside the file area.** A named file is
+  kept at its name under the area, so `../x` wrote beside it; a name, like an id, is now held to
+  `fileIdProblem`, and one ending in `.meta.json` (the store's own metadata suffix) is refused too.
 - **`storage-profiles`: removing another storage plugin brings profiles back.** A swap closes the backend
   it displaces, and withdrawing the displacing plugin reverts to the host's own filesystem backend, never
   to profiles, so after adding a storage plugin and removing it the machine ran on the bare filesystem
