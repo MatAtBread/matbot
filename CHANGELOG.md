@@ -41,6 +41,16 @@ churn and less likely to affect a consumer who doesn't use them.
 
 ### Optional
 
+- **`storage-profiles`: removing another storage plugin brings profiles back.** A swap closes the backend
+  it displaces, and withdrawing the displacing plugin reverts to the host's own filesystem backend, never
+  to profiles, so after adding a storage plugin and removing it the machine ran on the bare filesystem
+  with profiles loaded and every partition out of sight. Profiles now partitions the filesystem backend
+  over the installation's data directory again whenever that backend comes back into force. It no longer
+  displaces another backend when hot-loaded over one: it partitions only the filesystem backend, and says
+  it is inactive otherwise.
+- **`storage-filesystem`: `filesystemRoot(backend)`** reads the directory a filesystem backend keeps its
+  documents in (a `Symbol.for` brand, so it holds across a hot reload and through the host's proxy), or
+  `undefined` for any other backend.
 - **`function-tools`: a body still running after its call stopped asks nothing more.** A body cannot be
   stopped from outside, and only its tool calls were refused once its turn was aborted: its imports, its
   `node:fs` paths (gate-fs-node), its network and `writeSecret` went on putting questions. A body walking
