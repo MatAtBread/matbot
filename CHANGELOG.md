@@ -22,7 +22,8 @@ churn and less likely to affect a consumer who doesn't use them.
   two minted ids of their own and three took the name as the id, so no caller could carry an id across.
   `fileIdProblem(id)` and `checkedFileId(id)` are the shared rule: no empty, absolute, `.` or `..`
   segment, backslash or control character, and no more than 1024 characters; a store refuses such an id
-  as `invalid`. A caller that passes no `id` is unaffected.
+  as `invalid`. `/` is the only separator, on every platform: a `\` is one only on Windows, where `..\x`
+  would pass the segment check and escape the file area, and one id must name the same file in every store. A caller that passes no `id` is unaffected.
 
 ### API gaps filled
 
