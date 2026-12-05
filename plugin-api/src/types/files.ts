@@ -1,4 +1,5 @@
 import type { ISODate, MimeType } from './primitives.js';
+import { withFailure } from '../errors.js';
 
 // ── Files ─────────────────────────────────────────────────────────────────────
 
@@ -44,13 +45,53 @@ export interface FileFilter {
  */
 export type MediaStore = FileStore;
 
+/** What a {@link FileStore.put} may say about a file besides its name, type and bytes. */
+export interface FilePutOptions {
+  sessionId?: string;
+  messageId?: string;
+  namespace?: string;
+  allowed?:   boolean;
+  /**
+   * The id to keep the file under, for a caller that already has one it must keep — a copy between
+   * backends, where a `file-ref` in a session names the file by id. A put with an id the store holds
+   * REPLACES that file, whatever its name; nothing else is consulted. Absent, the store chooses, as it
+   * always has. Where a store's name and id are one key (filesystem, SQLite, memory) the id is both, and
+   * `name` is not kept. Refused, by every store, when {@link fileIdProblem} has a problem with it.
+   */
+  id?:        string;
+}
+
+/**
+ * Why `id` cannot be a file id, or undefined if it can. Ids become paths and object names in most
+ * stores, so one that could climb out of its directory, or that one medium could hold and another could
+ * not address, is refused at the store's door rather than by each medium in its own way.
+ */
+export function fileIdProblem(id: string): string | undefined {
+  if (id.length === 0)                         return 'it is empty';
+  if (id.length > 1024)                        return 'it is longer than 1024 characters';
+  if (/[\u0000-\u001f\u007f\\]/.test(id))       return 'it contains a control character or a backslash';
+  if (id.startsWith('/'))                      return 'it is an absolute path';
+  if (id.split('/').some(s => s === '' || s === '.' || s === '..')) return 'it has an empty, "." or ".." segment';
+  return undefined;
+}
+
+/** `id` if it can be a file id, else a throw classified `invalid` naming the problem. */
+export function checkedFileId(id: string): string {
+  const problem = fileIdProblem(id);
+  if (problem !== undefined) throw withFailure(new Error(`Invalid file id "${id}": ${problem}.`), 'invalid');
+  return id;
+}
+
 export interface FileStore {
-  /** Store a file. When `name` is provided, upserts by (name + namespace); otherwise always creates a new entry. */
+  /**
+   * Store a file. With `meta.id`, writes that id (see {@link FilePutOptions.id}); otherwise, when `name`
+   * is provided, upserts by (name + namespace), and without either always creates a new entry.
+   */
   put(
     name:     string | undefined,
     mimeType: MimeType,
     data:     AsyncIterable<Uint8Array>,
-    meta?:    { sessionId?: string; messageId?: string; namespace?: string; allowed?: boolean }
+    meta?:    FilePutOptions
   ): Promise<FileHandle>;
   get(id: string): Promise<FileHandle | null>;
   getByName(name: string, namespace?: string): Promise<FileHandle | null>;

@@ -1,4 +1,5 @@
-import type { FileFilter, FileHandle, FileStore, MimeType } from '@matatbread/matbot-core';
+import { checkedFileId } from '@matatbread/matbot-core';
+import type { FileFilter, FileHandle, FilePutOptions, FileStore, MimeType } from '@matatbread/matbot-core';
 import type { DriveClient } from './drive-client.js';
 import { collectBytes } from '@matatbread/matbot-plugin-api';
 
@@ -90,22 +91,24 @@ export class DriveFileStore implements FileStore {
     name:     string | undefined,
     mimeType: MimeType,
     data:     AsyncIterable<Uint8Array>,
-    meta?:    { sessionId?: string; messageId?: string; namespace?: string; allowed?: boolean },
+    meta?:    FilePutOptions,
   ): Promise<FileHandle> {
+    const given = meta?.id !== undefined ? checkedFileId(meta.id) : undefined;
     await this.ensureLoaded();
     const bytes = await collectBytes(data);
     return this.lock(async () => {
       const folder = await this.folderId;
 
-      // Upsert by name (+ namespace) when a name is given, matching the OPFS store's semantics.
-      const existing = name !== undefined ? this.findByName(name, meta?.namespace) : undefined;
+      // An id given is the entry; otherwise upsert by name (+ namespace), matching the OPFS store.
+      const existing = given !== undefined ? this.slots.get(given)
+                     : name  !== undefined ? this.findByName(name, meta?.namespace) : undefined;
 
-      const id        = existing?.meta.id ?? crypto.randomUUID();
+      const id        = given ?? existing?.meta.id ?? crypto.randomUUID();
       const createdAt = existing?.meta.createdAt ?? new Date().toISOString();
       const fileMeta: DriveFileMeta = {
         id,
         version:   crypto.randomUUID(),
-        name:      name ?? id,
+        name:      name ?? existing?.meta.name ?? id,
         mimeType,
         size:      bytes.byteLength,
         createdAt,

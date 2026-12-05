@@ -60,23 +60,14 @@ export async function resolvePluginSpecifiers(specifiers: readonly string[], con
         continue;
       }
     } else if (classified.kind === 'local' || classified.kind === 'missing-path') {
-      const absDir = classified.kind === 'local' ? classified.dir : classified.resolved;
-      importSpec = pathToFileURL(absDir).href;
-      try {
-        const pkg  = JSON.parse(await readFile(path.join(absDir, 'package.json'), 'utf8')) as Record<string, unknown>;
-        const main = exportsEntry(pkg['exports']);
-        if (typeof main === 'string') importSpec = pathToFileURL(path.resolve(absDir, main)).href;
-      } catch { /* no package.json or unparseable — import the directory */ }
+      importSpec = await localEntry(classified.kind === 'local' ? classified.dir : classified.resolved);
     } else {
-      // npm / pnpm-url: installed in node_modules under the package name (the stored specifier).
-      // Prefer the config dir (a package the user installed in their own project); fall back to the
-      // CLI's own install so bundled adapters referenced by bare name still resolve in a source checkout.
-      const entry = tryResolve(req, spec) ?? tryResolve(appRequire, spec);
+      const entry = installedEntry(req, spec);
       if (entry === undefined) {
         results.push({ spec, importSpec: spec });  // not on disk — let loadPlugins emit the warning
         continue;
       }
-      importSpec = pathToFileURL(entry).href;
+      importSpec = entry;
     }
 
     const meta = await readPluginMeta(importSpec, configDir);
@@ -101,6 +92,40 @@ export async function resolvePluginSpecifiers(specifiers: readonly string[], con
   }
 
   return results;
+}
+
+/** A local package directory's import URL: its `exports["."]` entry, else the directory itself. */
+async function localEntry(absDir: string): Promise<string> {
+  try {
+    const pkg  = JSON.parse(await readFile(path.join(absDir, 'package.json'), 'utf8')) as Record<string, unknown>;
+    const main = exportsEntry(pkg['exports']);
+    if (typeof main === 'string') return pathToFileURL(path.resolve(absDir, main)).href;
+  } catch { /* no package.json or unparseable — import the directory */ }
+  return pathToFileURL(absDir).href;
+}
+
+// npm / pnpm-url: installed in node_modules under the package name (the stored specifier). Prefer the
+// config dir (a package the user installed in their own project); fall back to the CLI's own install so
+// bundled adapters referenced by bare name still resolve in a source checkout.
+function installedEntry(req: ReturnType<typeof createRequire>, spec: string): string | undefined {
+  const entry = tryResolve(req, spec) ?? tryResolve(appRequire, spec);
+  return entry === undefined ? undefined : pathToFileURL(entry).href;
+}
+
+/**
+ * `PluginResolver.locate` for the CLI: what `resolvePluginSpecifiers` would import for `spec`, by the same
+ * classification — a path, a package under the checkout's `plugins/` that declares the name, a package
+ * installed beside matbot.yaml or in the CLI's own install — with acquisition left out. A remote
+ * specifier is never fetched to answer, so it locates nothing; neither does a path with nothing there.
+ */
+export async function locateSpecifier(spec: string, configDir: string): Promise<string | undefined> {
+  const classified = await classifySpecifier(spec, configDir);
+  switch (classified.kind) {
+    case 'local':        return localEntry(classified.dir);
+    case 'npm':          return installedEntry(createRequire(path.join(configDir, '_')), spec);
+    case 'missing-path':
+    case 'http':         return undefined;
+  }
 }
 
 // Whether an adapter's canonical package name is resolvable at load time — the same two-anchor

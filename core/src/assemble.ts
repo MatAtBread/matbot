@@ -11,7 +11,7 @@ import { notifyingStore, createMessage, describeProviders } from '@matatbread/ma
 import { mediumGuard } from './storage-base/medium-guard.js';
 import { MemoryStore } from './storage-base/memory-store.js';
 import { unifyServices } from './plugin.js';
-import { instantiateProvider, recordServiceKey, getPluginNameForSpecifier, getRegisteredPlugins, unloadPlugin } from './registry.js';
+import { loadProviderAdapter, recordServiceKey, getPluginNameForSpecifier, getRegisteredPlugins, unloadPlugin } from './registry.js';
 import { installSettingsDefaults, installSettingsNotifier, makePluginSettings, settingsDefaultNamespaces, storedSettingsData } from './settings.js';
 import type { SettingsDoc } from './settings.js';
 import { ToolRegistryImpl } from './tool-registry.js';
@@ -245,6 +245,8 @@ export function assembleMachine(opts: AssembleOptions): AssembledMachine {
   const mountTable = createMountTable(() => services);
   // A last-write-wins slot read at fire time, so three registers before an edge install one backend. One
   // callback also orders the swap ahead of the mount flush, so the remount it marks lands in that edge.
+  // `last`: the edge's other flushers settle first, so one still reading the outgoing backend (a copy's
+  // final pass) is not reading a backend this swap is closing.
   let pendingSwap: StorageBackend | undefined;
   const scheduleEdge = scheduleAtEdge(() => {
     if (pendingSwap !== undefined) {
@@ -253,7 +255,7 @@ export function assembleMachine(opts: AssembleOptions): AssembledMachine {
       if (swapStorage(next)) mountTable.markDirty('StorageBackend');
     }
     mountTable.flush();
-  });
+  }, { last: true });
   const stageSwap = (next: StorageBackend): void => { pendingSwap = next; scheduleEdge(); };
   const swapKnowledge = (next: KnowledgeIndex): void => {
     const prev = knowledgeImpl;
@@ -320,8 +322,7 @@ export function assembleMachine(opts: AssembleOptions): AssembledMachine {
         // Per-call overrides shallow-merged over the config's own parameters (request wins).
         ...(req.parameters !== undefined ? { parameters: { ...raw.parameters, ...req.parameters } } : {}),
       });
-      const adapter = await instantiateProvider(services, resolved);
-      if (adapter === null) throw new Error(`complete(): provider "${req.provider}" has no loadable adapter (module "${resolved.module}").`);
+      const adapter = await loadProviderAdapter(services, resolved);
       const messages = req.system !== undefined
         ? [createMessage({ role: 'system', content: [{ type: 'text', text: req.system }], traceId: crypto.randomUUID() }), ...req.messages]
         : req.messages;
@@ -366,14 +367,13 @@ export function assembleMachine(opts: AssembleOptions): AssembledMachine {
   const services: MatbotMachine = unifyServices(baseServices);
 
   // Resolved per turn, so it sees live `provider` edits, and an alias here, where the turn calls it: the
-  // runner keeps the name it was given, which is what a message records. instantiateProvider force-loads
-  // an adapter that is not registered yet, and yields null rather than throwing when it cannot.
+  // runner keeps the name it was given, which is what a message records. `null` is a name nothing
+  // configures; a configured profile whose adapter cannot be loaded throws, saying why.
   const resolveProvider = async (name: string): Promise<{ adapter: ProviderAdapter; config: ProviderConfig } | null> => {
     const cfg = providers.resolve(name);
     if (cfg === undefined) return null;
-    const config  = await resolveConfig(cfg);
-    const adapter = await instantiateProvider(services, config);
-    return adapter === null ? null : { adapter, config };
+    const config = await resolveConfig(cfg);
+    return { adapter: await loadProviderAdapter(services, config), config };
   };
 
   // Services a plugin registers after boot are resolved live, per turn.

@@ -182,6 +182,31 @@ test('a package that declares no matbotRuntime is refused unimported', async () 
   );
 });
 
+// A resolver that finds no package at all says so, and that is a load failure carrying its reason and code
+// — never "declares no matbotRuntime", which reads as "this is a library" and has `plugin add` disown it.
+test('a package the resolver cannot find is reported as not found, not as not a plugin', async () => {
+  const spec = 'no-such-adapter-anywhere';
+  const missing = {
+    ...noopServices,
+    resolver: {
+      identify: async () => spec,
+      runtimes: async () => { throw Object.assign(new Error(`Cannot find package "${spec}": it is not installed.`), { code: 'ERR_MODULE_NOT_FOUND' }); },
+    },
+  } as unknown as MatbotMachine;
+
+  assert.deepEqual(await loadPlugins([spec], missing, false, undefined, 'skip'), []);
+  const failed = getFailedPlugins().find(f => f.specifier === spec);
+  assert.ok(failed);
+  assert.match(failed.error, /not installed/);
+  assert.doesNotMatch(failed.error, /matbotRuntime/);
+
+  await assert.rejects(
+    loadPlugins([spec], missing, false, undefined, 'throw'),
+    (e: unknown) => e instanceof Error && !isNotAPluginError(e) && /not installed/.test(e.message)
+      && (e as NodeJS.ErrnoException).code === 'ERR_MODULE_NOT_FOUND',
+  );
+});
+
 // (A host with no way to read a declaration imports as before: every test above loads with no resolver.)
 test('a declared plugin loads as before', async () => {
   assert.equal((await loadPlugins([{ spec: validPlugin, importSpec: validPlugin }], declared, false, undefined, 'skip')).length, 1);

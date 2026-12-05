@@ -1,5 +1,6 @@
+import { checkedFileId } from '@matatbread/matbot-plugin-api';
 import type {
-  StorageBackend, Store, FileStore, FileHandle, FileMetaData, FileFilter, MimeType,
+  StorageBackend, Store, FileStore, FileHandle, FileMetaData, FileFilter, FilePutOptions, MimeType,
 } from '@matatbread/matbot-plugin-api';
 import { MemoryStore } from './memory-store.js';
 
@@ -14,11 +15,11 @@ export class MemoryFileStore implements FileStore {
     name:     string | undefined,
     mimeType: MimeType,
     data:     AsyncIterable<Uint8Array>,
-    opts?:    { sessionId?: string; messageId?: string; namespace?: string; allowed?: boolean },
+    opts?:    FilePutOptions,
   ): Promise<FileHandle> {
     const chunks: Uint8Array[] = [];
     for await (const chunk of data) chunks.push(chunk);
-    const id = name ?? crypto.randomUUID();
+    const id = (opts?.id !== undefined ? checkedFileId(opts.id) : name) ?? crypto.randomUUID();
     const meta: FileMetaData = {
       id, name: id, mimeType,
       version:   crypto.randomUUID(),

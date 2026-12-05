@@ -256,3 +256,42 @@ test('scheduleAtEdge does not re-enter the edge from inside its own work', { tim
   assert.equal(afterFirst, 1, 'one staging, one run');
   assert.equal(runs, 1, 'and it stayed at one — no self-sustaining edge');
 });
+
+test('scheduleAtEdge last waits for the edge\'s other flushers, and still holds the barrier', { timeout: 15000 }, async () => {
+  await quiesced();
+
+  // The host's storage swap closes the backend it displaces. A flusher registered for the same edge that is
+  // still reading that backend — a copy's final pass — must not have it closed under it, so the swap waits.
+  const order: string[] = [];
+  let finishRead: (() => void) | undefined;
+  const swap = scheduleAtEdge(() => { order.push('swap'); }, { last: true });
+
+  const entered = machineBusy(async () => {
+    swap();
+    onContextQuiesce(un => { un(); order.push('read:start'); return new Promise<void>(r => { finishRead = () => { order.push('read:end'); r(); }; }); });
+  });
+  await entered;
+  for (let i = 0; i < 5; i++) await new Promise(r => setImmediate(r));
+  assert.deepEqual(order, ['read:start'], 'the swap waits while the read is in flight');
+
+  let entrant = false;
+  const later = machineBusy(() => { entrant = true; });
+  await new Promise(r => setImmediate(r));
+  assert.equal(entrant, false, 'and nobody gets in meanwhile');
+
+  finishRead!();
+  await later;
+  assert.deepEqual(order, ['read:start', 'read:end', 'swap']);
+  assert.equal(entrant, true);
+});
+
+test('scheduleAtEdge last still lands within the call when every flusher is synchronous', { timeout: 15000 }, async () => {
+  await quiesced();
+  const order: string[] = [];
+  const swap = scheduleAtEdge(() => { order.push('swap'); }, { last: true });
+  await machineBusy(async () => {
+    swap();
+    onContextQuiesce(un => { un(); order.push('sync'); });
+  });
+  assert.deepEqual(order, ['sync', 'swap']);
+});

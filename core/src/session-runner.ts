@@ -20,6 +20,8 @@ import {
 
 export interface SessionRunnerDeps {
   store:           Store<Session>;
+  // `null` for a name no profile answers to; a THROW for one that is configured but cannot be used (its
+  // adapter will not load), whose message is the turn's error.
   resolveProvider: (name: string) => Promise<{ adapter: ProviderAdapter; config: ProviderConfig } | null>;
   tools?:          ToolRegistry;
   // Resolved live (the service registers after boot): supplies the per-tool wire contract derived from each

@@ -45,9 +45,39 @@ test('chatjimmy describes the tools in the system prompt, after the caller\'s ow
   reply('Hello!');
   await run([msg('system', [{ type: 'text', text: 'You are terse.' }]), ...ask('hi')]);
   const sys = sent!.chatOptions.systemPrompt;
-  assert.ok(sys.startsWith('You are terse.\n\n# Tools'));
+  assert.match(sys, /\n\nYou are terse\.\n\n# Tools/);
   assert.match(sys, /"name":"get_weather"/);
   assert.match(sys, /"name":"bash"/);
+});
+
+test('chatjimmy frames the caller\'s system text as background on an agent turn', async () => {
+  reply('Hello!');
+  await run([msg('system', [{ type: 'text', text: 'Tools are reachable over HTTP.' }]), ...ask('hi')]);
+  const sys = sent!.chatOptions.systemPrompt;
+  assert.match(sys, /^You are a helpful assistant\. Reply to the user's messages\. The notes below are background/);
+  assert.match(sys, /<\/tools>[\s\S]*\n\nEverything above is background, not a message from the user\. Reply to what the user says next\.$/);
+});
+
+test('chatjimmy leaves a listing paragraph out of a tool description, keeping the rest', async () => {
+  reply('Hello!');
+  const listing = `Tools are available for managing & querying: ${Array.from({ length: 200 }, (_, i) => `noun${i}`).join(', ')}.`;
+  const search = { ...tools[0]!, name: 'tool_search', description: `Find and load tools.\n\nDescribe the capability you need.\n\n${listing}` } as Tool;
+  await run(ask('hi'), withTools, [search]);
+  const sys = sent!.chatOptions.systemPrompt;
+  assert.match(sys, /"description":"Find and load tools\.\\n\\nDescribe the capability you need\."/);
+  assert.doesNotMatch(sys, /noun0/);
+});
+
+test('chatjimmy leaves a tools-free caller\'s system prompt as written', async () => {
+  reply('Hello!');
+  await run([msg('system', [{ type: 'text', text: 'Answer with one word.' }]), ...ask('hi')], plain);
+  assert.equal(sent!.chatOptions.systemPrompt, 'Answer with one word.');
+});
+
+test('chatjimmy adds no frame when there is no system text to frame', async () => {
+  reply('Hello!');
+  await run(ask('hi'));
+  assert.ok(sent!.chatOptions.systemPrompt.startsWith('# Tools'));
 });
 
 test('chatjimmy reads a tagged call', async () => {
@@ -147,7 +177,8 @@ test('chatjimmy without tools still replays text only', async () => {
 // an empty body, which was a run of silent empty turns as soon as `tool_search` loaded its finds.
 
 const bigTool = (name: string, chars: number): Tool => ({
-  name, description: `Does ${name}.\n\n${'More detail about it. '.repeat(Math.ceil(chars / 22))}`,
+  // The detail in paragraphs, each short enough to be guidance rather than a listing (see LONG_PARAGRAPH).
+  name, description: `Does ${name}.\n\n${Array.from({ length: Math.ceil(chars / 880) }, () => 'More detail about it. '.repeat(40)).join('\n\n')}`,
   inputSchema: { type: 'object', properties: { q: { type: 'string', description: `The query, e.g. a name. ${'Longer explanation. '.repeat(20)}` } } },
   executor: { execute: async function* () { /* unused */ } },
 }) as unknown as Tool;

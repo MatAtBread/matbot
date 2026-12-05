@@ -1,5 +1,5 @@
 import type { Tool, ToolRegistry, Hook, PromptFn, FrontendInfo, ProviderAdapter, ProviderConfig, FailedPlugin } from './types.js';
-import { RegistryChangeKind } from '@matatbread/matbot-plugin-api';
+import { RegistryChangeKind, failureOf, withFailure } from '@matatbread/matbot-plugin-api';
 import type { Store } from '@matatbread/matbot-plugin-api';
 import { scopedNotifier, askPermissionGate } from '@matatbread/matbot-plugin-api/host';
 import type {
@@ -146,10 +146,10 @@ export function tryResolveProviderFactory(module: string): ProviderAdapterFactor
  * registered factory. When the factory is absent (the common case now the boot pre-scan is disabled, or
  * a provider profile a storage backend replayed from its medium ahead of its adapter module) the module
  * is force-loaded and the loaded plugin's own factory is used — sidestepping the canonical-name keying the
- * factory registry uses. Returns `null` (and warns, never throws) if the module can't be loaded or carries
- * no adapter, so one unusable profile can't abort a turn.
+ * factory registry uses. Throws when the module cannot be loaded or carries no adapter, naming the profile
+ * and the reason: the profile is known, so "unknown provider" would send its reader looking for a typo.
  */
-export async function instantiateProvider(services: MatbotRuntime, config: ProviderConfig): Promise<ProviderAdapter | null> {
+export async function loadProviderAdapter(services: MatbotRuntime, config: ProviderConfig): Promise<ProviderAdapter> {
   // Resolve the factory tolerantly. `config.module` may be the canonical plugin name or any specifier that
   // identifies the plugin — the factory registry is keyed by plugin name, so when a raw specifier misses we
   // map it to the loaded plugin's name (a sibling profile sharing this adapter module may have loaded it
@@ -170,26 +170,42 @@ export async function instantiateProvider(services: MatbotRuntime, config: Provi
   }
 
   // Not loaded yet — force-load the adapter module on demand (a runtime-contributed profile, or a disabled
-  // pre-scan). Warn and return null rather than throw, so one unusable profile can't abort a turn. The next
-  // resolution hits the fast path above via specifier→name, so this loads at most once per adapter module —
-  // once SETTLED. Calls that arrive while the load is in flight share it: each starting its own lost to
-  // the first on "already registered", and boot is exactly when they arrive together (a skills reindex
-  // analyses every skill at once, all through one provider whose module `plugins:` does not list).
+  // pre-scan). The next resolution hits the fast path above via specifier→name, so this loads at most once
+  // per adapter module — once SETTLED. Calls that arrive while the load is in flight share it: each starting
+  // its own lost to the first on "already registered", and boot is exactly when they arrive together (a
+  // skills reindex analyses every skill at once, all through one provider whose module `plugins:` does not
+  // list).
   const loadKey = name ?? config.module;
   let loading = adapterLoads.get(loadKey);
   if (loading === undefined) {
     loading = services.loadPlugin(config.module).finally(() => adapterLoads.delete(loadKey));
     adapterLoads.set(loadKey, loading);
   }
+  let plugin: MatbotPlugin;
   try {
-    const plugin = await loading;
-    if (plugin.provider === undefined) {
-      console.warn(`[matbot] provider "${config.name}": module "${config.module}" loaded but registered no adapter.`);
-      return null;
-    }
-    return plugin.provider(config);
+    plugin = await loading;
   } catch (err) {
-    console.warn(`[matbot] provider "${config.name}": could not load adapter module "${config.module}":`, err);
+    const reason = err instanceof Error ? err.message : String(err);
+    throw withFailure(
+      new Error(`Provider "${config.name}" is configured, but its adapter "${config.module}" could not be loaded: ${reason}`, { cause: err }),
+      failureOf(err),
+    );
+  }
+  if (plugin.provider === undefined) {
+    throw withFailure(
+      new Error(`Provider "${config.name}" is configured, but its module "${config.module}" loaded and registered no adapter: it is not a provider adapter.`),
+      'invalid',
+    );
+  }
+  return plugin.provider(config);
+}
+
+/** {@link loadProviderAdapter} for a caller that would rather go without: warns and returns `null`. */
+export async function instantiateProvider(services: MatbotRuntime, config: ProviderConfig): Promise<ProviderAdapter | null> {
+  try {
+    return await loadProviderAdapter(services, config);
+  } catch (err) {
+    console.warn(`[matbot] ${err instanceof Error ? err.message : String(err)}`);
     return null;
   }
 }

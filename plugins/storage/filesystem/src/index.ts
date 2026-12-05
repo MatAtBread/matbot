@@ -7,7 +7,7 @@ import { FilesystemStorageBackend } from './backend.js';
 // nameable so it can be asserted to override another backend rather than only reverted to by
 // unregistering whatever is in force.
 export { FilesystemStore } from './store.js';
-export { FilesystemStorageBackend } from './backend.js';
+export { FilesystemStorageBackend, FILESYSTEM_ROOT, filesystemRoot } from './backend.js';
 export { FilesystemFileStore } from './file-store.js';
 
 export const plugin: MatbotPluginSpec = {

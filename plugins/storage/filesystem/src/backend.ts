@@ -4,6 +4,22 @@ import type { Store, FileStore, StorageBackend } from '@matatbread/matbot-plugin
 import { FilesystemFileStore } from './file-store.js';
 import { FilesystemStore } from './store.js';
 
+/**
+ * Brands a {@link FilesystemStorageBackend} with the directory it keeps documents in, so a plugin that
+ * composes this layout itself (storage-profiles) can tell that the backend in force is this one, over its
+ * own directory, without `instanceof` — a hot reload gives a module a fresh class identity, and the host's
+ * boot backend was constructed from whichever copy the host imported. `Symbol.for` is one key across every
+ * copy, and it reads through the host's forwarding proxy like any property.
+ */
+export const FILESYSTEM_ROOT: unique symbol = Symbol.for('@matatbread/matbot-storage-filesystem#root');
+
+/** The directory a filesystem backend keeps its documents in, or `undefined` for any other backend. */
+export function filesystemRoot(backend: unknown): string | undefined {
+  if (backend === null || typeof backend !== 'object') return undefined;
+  const root = (backend as { [FILESYSTEM_ROOT]?: unknown })[FILESYSTEM_ROOT];
+  return typeof root === 'string' ? root : undefined;
+}
+
 // The node host's boot backend, and the same thing as an explicit registered one: each namespace is a
 // directory `<dotData>/<namespace>` of per-id JSON files (FilesystemStore), and files live under
 // `<dotData>/files` (FilesystemFileStore).
@@ -19,6 +35,8 @@ export class FilesystemStorageBackend implements StorageBackend {
     this.dotData   = dotData;
     this.fileStore = new FilesystemFileStore(join(dotData, FILES_DIR));
   }
+
+  get [FILESYSTEM_ROOT](): string { return this.dotData; }
 
   static open(dotData: string): Promise<FilesystemStorageBackend> {
     return Promise.resolve(new FilesystemStorageBackend(dotData));

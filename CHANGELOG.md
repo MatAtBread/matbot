@@ -9,6 +9,126 @@ filled**, and **Bug fixes** cover `core` (the contract consumers depend on);
 **Optional** covers new or updated plugins, frontends, and apps — more likely to
 churn and less likely to affect a consumer who doesn't use them.
 
+## 0.5.3
+
+### Breaking changes
+
+- **A `FileStore` must keep a file under the `id` its caller gives `put`** (`FilePutOptions.id`), for a
+  caller that already has an id it must keep, such as a copy between backends, where a session's
+  `file-ref` names its file by id. A put with an id the store holds replaces that file. Nothing fails to
+  compile for an implementation that ignores it, which is why it is listed here: such a store gives a
+  copied file a new id, and every `file-ref` naming the old one then names nothing. Every store in the
+  repository honours it (filesystem, SQLite, memory, OPFS, Google Drive, and through profiles); before,
+  two minted ids of their own and three took the name as the id, so no caller could carry an id across.
+  `fileIdProblem(id)` and `checkedFileId(id)` are the shared rule: no empty, absolute, `.` or `..`
+  segment, backslash or control character, and no more than 1024 characters; a store refuses such an id
+  as `invalid`. `/` is the only separator, on every platform: a `\` is one only on Windows, where `..\x`
+  would pass the segment check and escape the file area, and one id must name the same file in every
+  store. A caller that passes no `id` is unaffected.
+
+### API gaps filled
+
+- **`loadProviderAdapter(services, config)`** (core): `instantiateProvider` that throws, naming the
+  profile, the module and the reason the adapter could not be loaded. `instantiateProvider` is now that,
+  warning and returning `null` as before.
+- **`PluginResolver.runtimes` may reject** when the specifier locates no package (not installed, no such
+  path). The loader reports that as the load's failure, with the rejection's message and `code`.
+- **`PluginResolver.locate(specifier)`**: the URL a specifier's entry module would be imported from, by
+  the host's own rules, or `undefined`. For a plugin that takes a plugin specifier as data (a storage
+  plugin to open, a package to name) and must read it as `plugins:` would. Nothing is loaded, fetched or
+  installed: a remote specifier locates nothing. The node resolver locates paths and packages installed
+  where it resolves; the CLI's also finds a checkout's own plugins by package name and the CLI's own
+  install, as `plugin add` does; the web bundle's resolves its baked plugins through the import map.
+- **A staged `StorageBackend` swap applies after the edge's other flushers have settled**
+  (`scheduleAtEdge(work, { last: true })`, `/host`). It was invoked in registration order with the rest,
+  and its synchronous apply closed the displaced backend while a flusher registered later was still
+  reading it: a copy's final pass, run just before the plugin it copied into comes into force. The swap
+  is still made before the barrier lets anyone in. Mount notifications, made in the same work, move with
+  it.
+
+### Bug fixes
+
+- **A profile whose adapter will not load is no longer reported as an unknown provider** (#120). The turn
+  failed with `Unknown provider "my-model"`, which sends its reader looking for a misspelt profile, when
+  the profile was configured and its adapter package simply was not installed. It now says
+  `Provider "my-model" is configured, but its adapter "<module>" could not be loaded: <reason>`, and
+  `complete()` says the same. `Unknown provider` remains for a name no profile answers to.
+- **A plugin that is not installed is reported as not found, not as "not a matbot plugin".** The node
+  resolver answered "declares no `matbotRuntime`" for a package it could not find at all (and, for a path
+  that does not exist, read the declaration of whichever package enclosed it). It now says the package is
+  not installed, or that nothing exists at the path, with `ERR_MODULE_NOT_FOUND`. `plugin add` therefore
+  no longer removes such an entry from `matbot.yaml` as "a library": it is left to activate once present,
+  like any other fixable activation failure.
+- **Media a provider refuses is withdrawn and the model is told, rather than ending the turn.** What an
+  endpoint decodes cannot be known in advance (DeepSeek's Anthropic-compatible endpoint refuses a base64
+  PDF that Anthropic accepts), so a refusal ended the turn with an error the model never saw, and every
+  later turn of that session failed the same way while the file stayed inside the residency budget. Now a
+  provider call refused as `invalid` before anything streamed, on a request carrying session or tool
+  media, is made again once with each item replaced by a note quoting the refusal (`withdrawMedia`). The
+  next turn sends the media again, so an endpoint that starts accepting it is used.
+
+### Optional
+
+- **`tool-router`: one noun record per tool.** The noun/width cache was keyed by a hash of each tool's
+  definition, so every revision of a description added a row and none was removed (584 rows for 157 tools
+  in one installation). A record is now keyed by the tool's name and holds the hash it was derived from;
+  a changed description re-derives and replaces it. Records under the old key are removed at boot.
+- **`storage-filesystem`: a file's name can no longer reach outside the file area.** A named file is
+  kept at its name under the area, so `../x` wrote beside it; a name, like an id, is now held to
+  `fileIdProblem`, and one ending in `.meta.json` (the store's own metadata suffix) is refused too. A
+  caller writing such a name, which was accepted before, now has its `put` refused as `invalid`.
+- **`storage-profiles`: removing another storage plugin brings profiles back.** A swap closes the backend
+  it displaces, and withdrawing the displacing plugin reverts to the host's own filesystem backend, never
+  to profiles, so after adding a storage plugin and removing it the machine ran on the bare filesystem
+  with profiles loaded and every partition out of sight. Profiles now partitions the filesystem backend
+  over the installation's data directory again whenever that backend comes back into force. It no longer
+  displaces another backend when hot-loaded over one: it partitions only the filesystem backend, and says
+  it is inactive otherwise.
+- **`storage-sqlite`: its pieces are exported, for a backend composing them differently over the same
+  database.** `openDatabase(dataDir)` opens `matbot.db` as the plugin does; `SQLiteStore` and
+  `SQLiteFileStore` take an optional `partition`, a store over that partition's rows of a table keyed by
+  partition and id (`<ns>_partition`, `partitioned_file_meta`), which `namespaces()` never lists;
+  `queryDocs(db, source, query)` answers a StoreQuery by SQL over any source yielding `id` and `doc`,
+  such as a UNION; and `compileFilter`, `compileOrderBy`, `quoteIdent` and `classified`.
+- **`storage-profiles`: the half that is not the filesystem is exported.** `ProfileRouter` holds the
+  profile registry, routing, the shared-in index `visible()` reads and the share/copy preconditions;
+  `installProfileServices(machine)` registers the `profile_action` and `share` tools, `WatchVisibility`
+  and `FilePartition` for whichever profiles backend is in force. The filesystem backend is now its
+  symlink mechanics over these, and a profiles backend over another medium needs only its own half
+  (`@matatbread/matbot-storage-sqlite-profiles`, a separate package).
+- **`storage-filesystem`: `filesystemRoot(backend)`** reads the directory a filesystem backend keeps its
+  documents in (a `Symbol.for` brand, so it holds across a hot reload and through the host's proxy), or
+  `undefined` for any other backend.
+- **`function-tools`: a body still running after its call stopped asks nothing more.** A body cannot be
+  stopped from outside, and only its tool calls were refused once its turn was aborted: its imports, its
+  `node:fs` paths (gate-fs-node), its network and `writeSecret` went on putting questions. A body walking
+  the disk with `try { readdir } catch { return; }` therefore prompted once per directory, long after its
+  turn had ended, and cancelling a prompt only moved it on to the next. Each of those gates now refuses
+  without asking once the call has stopped (aborted, or abandoned by its caller).
+- **`frontend-web`: a keystroke already in flight no longer answers a permission prompt.** A prompt with
+  buttons focused its default button as it opened, so a Space or Enter pressed a moment before landed on
+  it — usually a silent deny, found only as a permission missing later. It now focuses the prompt itself
+  (announced to a screen reader, Tab reaches the buttons), drops input reaching it in its first 300 ms, and
+  Escape cancels it as the × does. A free-text prompt still focuses its input.
+- **`provider-chatjimmy`: an agent turn answers the user, not its system prompt.** Llama 3.1 8B read
+  matbot's system context (HTTP tool access, skills, `tool_function`) as the thing to reply to: "Hello" got
+  a summary of it, then a run of tool calls looking for something to do with a greeting. It was not the
+  window — the turn was 770 tokens of 6k, and the endpoint refuses an overlong request rather than
+  truncating it. When tools are offered the system text is now framed on both sides as background that is
+  not from the user. A tools-free caller's system prompt (a classifier, the inner voice) is sent as written.
+  A tool-description paragraph over 1000 characters is also left out (the rest of the description is
+  kept): tool-router's catalogue of every domain noun, ~4KB on `tool_search`, had greetings answered with
+  a description of the tools, and a tool called by the name of one of its nouns.
+- **`function-tools`: a definition missing its closing `}` says so.** The parser reported it as
+  `not valid TypeScript (Expression expected)`, about the wrapper's own `)`, with no position, and a model
+  rewrote one body over a dozen times looking for the fault elsewhere. A definition that parses once a `}`
+  is added is now refused naming the missing brace; any other syntax error is reported as before.
+
+- **`frontend-web`: the Files panel uploads files over 1MB.** It sends a file as base64 in a
+  `workspace_action write` call, and `POST /tools/:name` (and `/stream/tools/:name`) refused a body over
+  1MB, so anything over about 750KB failed with `Request body too large`. Both routes now take up to 64MB,
+  the same as a submission.
+
 ## 0.5.2
 
 ### Bug fixes

@@ -341,7 +341,9 @@ function parseDerivation(raw: string): { nouns: string | null; specificity: 'ope
     specificity: parseWidth(widthLine ?? ''),
   };
 }
-interface NounRec { id: string; version: string; tool: string; nouns: string; source: string; specificity?: string; widthBy?: string; widthRule?: number }
+// `id` is the tool's name and `hash` the content the record was derived from. A record without `hash` is
+// from when the hash was the id, which kept a row per description revision for ever (584 rows for 157 tools).
+interface NounRec { id: string; version: string; tool: string; hash?: string; nouns: string; source: string; specificity?: string; widthBy?: string; widthRule?: number }
 
 export const plugin: MatbotPluginSpec = {
   apiVersion: PLUGIN_API_VERSION,
@@ -577,10 +579,11 @@ search. \`get\` reports what is in effect, and \`libraryTools\`, the count compa
     await services.register('ToolPresenter', presenter);
 
     // ── Per-tool derivation: nouns (catalogue) + width (open/specific → pin/rank), content-hash cached ──
-    // hash(name+description) → store → single-turn(s) on miss. The CACHE READ runs always, so `derivedWide`
-    // and the catalogue are live even in sub-agents (the `background` tool's detached one-shots); only the
-    // LLM warm-up on a genuine miss is skipped there (they must exit promptly, not linger doing N single-
-    // turns). Content-hash key ⇒ a changed description re-derives; identical ones reuse across hot-reloads.
+    // name → store → single-turn(s) on miss. The CACHE READ runs always, so `derivedWide` and the catalogue
+    // are live even in sub-agents (the `background` tool's detached one-shots); only the LLM warm-up on a
+    // genuine miss is skipped there (they must exit promptly, not linger doing N single-turns). One record
+    // per tool, holding the hash of what it was derived from: a changed description re-derives and replaces
+    // it, an unchanged one reuses it across restarts and hot-reloads.
     // A blank/parse-fail is not cached, so it retries on the next full (non-sub-agent) boot.
     const nounStore = services.createStore<NounRec>('tool_router_nouns');
     const isSub    = services.isSubAgent();
@@ -598,19 +601,18 @@ search. \`get\` reports what is in effect, and \`libraryTools\`, the count compa
     // query failed, so `extractOne` falls back to per-key `get` — never to "uncached", which would be an LLM
     // call per tool. A key absent from a SUCCESSFUL result is a genuine miss and is not read again.
     const prime = async (names: string[]): Promise<Map<string, NounRec> | undefined> => {
-      const keys = new Set<string>();
+      const ids = new Set<string>();
       for (const n of names) {
         const tool = services.tools.resolve(n);
         if (!tool || tool.name === SEARCH) continue;
-        const key = keyOf(tool);
-        if (!seen.has(key)) keys.add(key);
+        if (!seen.has(keyOf(tool))) ids.add(tool.name);
       }
       const found = new Map<string, NounRec>();
-      if (!keys.size) return found;
+      if (!ids.size) return found;
       try {
         let cursor: string | undefined;
         do {
-          const page = await nounStore.query({ where: { op: 'in', field: 'id', value: [...keys] }, immutable: true, cursor });
+          const page = await nounStore.query({ where: { op: 'in', field: 'id', value: [...ids] }, immutable: true, cursor });
           for (const r of page.items) found.set(r.id, r);
           cursor = page.cursor;
         } while (cursor !== undefined);
@@ -627,7 +629,8 @@ search. \`get\` reports what is in effect, and \`libraryTools\`, the count compa
       const key = keyOf(tool);
       if (seen.has(key)) return;
       seen.add(key);
-      const cached    = primed ? primed.get(key) ?? null : await nounStore.get(key).catch(() => null);
+      const stored    = primed ? primed.get(tool.name) ?? null : await nounStore.get(tool.name).catch(() => null);
+      const cached    = stored?.hash === key ? stored : null;
       let nouns       = cached?.nouns;
       const stale     = cached?.widthBy === 'llm' && cached.widthRule !== WIDTH_RULE && !isSub;
       let specificity = stale ? undefined : cached?.specificity;
@@ -649,7 +652,7 @@ search. \`get\` reports what is in effect, and \`libraryTools\`, the count compa
           } catch { /* keep fallbacks below */ }
           // Not judged again: keep the earlier verdict, unstamped, so the next boot asks once more.
           if (specificity === undefined && stale) { specificity = cached?.specificity; widthBy = cached?.widthBy; }
-          await nounStore.set(key, { id: key, version: key, tool: tool.name, nouns: nouns ?? humanize(tool.name), source,
+          await nounStore.set(tool.name, { id: tool.name, version: key, tool: tool.name, hash: key, nouns: nouns ?? humanize(tool.name), source,
             ...(specificity !== undefined ? { specificity } : {}), ...(widthBy !== undefined ? { widthBy } : {}),
             ...(judged ? { widthRule: WIDTH_RULE } : {}) }).catch(() => {});
         }
@@ -674,6 +677,19 @@ search. \`get\` reports what is in effect, and \`libraryTools\`, the count compa
     };
     const enqueue = (...names: string[]): void => { queue.push(...names); void pump(); };
     enqueue(...services.tools.list().map(t => t.name));
+    // Records from when the hash was the id are never read again. Swept once per boot, by the process that
+    // writes records; after the first it finds nothing.
+    if (!isSub) void (async () => {
+      const legacy: string[] = [];
+      let cursor: string | undefined;
+      do {
+        const page = await nounStore.query({ where: { op: 'exists', field: 'hash', value: false }, cursor });
+        for (const r of page.items) legacy.push(r.id);
+        cursor = page.cursor;
+      } while (cursor !== undefined);
+      for (const id of legacy) await nounStore.delete(id);
+      if (legacy.length) console.warn(`${TAG} removed ${legacy.length} noun record(s) kept under an old key`);
+    })().catch(e => console.warn(`${TAG} could not remove old noun records: ${e instanceof Error ? e.message : String(e)}`));
     services.Notifier.consume(n => {
       if (n.kind !== RegistryChangeKind) return;
       idx = null;                                                        // tool set changed → rebuild BM25 index lazily

@@ -11,7 +11,7 @@ import { HookRegistry } from './hooks.js';
 import { appendMessage, createMessage } from './session.js';
 import { foldOntoUserTurn, bindPluginOps, bindGate, defaultingPrompt, failureOf, isRoboSubmit, withSenderShown } from '@matatbread/matbot-plugin-api';
 import { addUsage } from './usage.js';
-import { MEDIA_RESIDENCY_BYTES, resolveSessionMedia, withAttachmentsShown } from './media.js';
+import { MEDIA_RESIDENCY_BYTES, resolveSessionMedia, withAttachmentsShown, withdrawMedia } from './media.js';
 
 // Establish a usage call site across an async iteration. Wrapping the *loop* would not work: this
 // runner is itself an async generator, so it suspends at every `yield` and resumes under the consumer's
@@ -450,9 +450,11 @@ export async function* runSession(opts: RunSessionOpts): AsyncIterable<TurnEvent
     // to cancel the in-flight request and stop backend generation, without aborting the whole turn.
     const callAc = new AbortController();
     const callSignal = AbortSignal.any([signal, callAc.signal]);
+    let received = false;
     try {
       roundStartedAt = Date.now();
       for await (const ev of provider.complete(outgoing, providerConfig, advertised, callSignal)) {
+        received = true;
         // A raced verdict firing mid-generation changes the premise: discard this doomed response and
         // restart the loop with the correction folded in. Polled BEFORE the event is emitted, so a
         // classifier faster than time-to-first-token is caught before any token reaches the frontend.
@@ -528,6 +530,17 @@ export async function* runSession(opts: RunSessionOpts): AsyncIterable<TurnEvent
         // than the session — but it commits first, exactly like every other exit.
         bookRound();
         const failure = failureOf(e);
+        // Refused before anything streamed, and the request carried media: the media is the likeliest
+        // cause, and only the endpoint knows what it decodes. The call is made again with each item
+        // replaced by a note quoting the refusal, so the model sees it and the turn goes on. This is not
+        // the retry matbot refuses: nothing ran, the second request differs from the first, and the
+        // failure is reported to the one party that can act on it in this turn. It happens at most
+        // once per item, since a withdrawn item is a note; if the media was not the cause the next
+        // call fails the same way and ends the turn.
+        if (failure === 'invalid' && !received && withdrawMedia(sessionMedia, attachments, errorText(e))) {
+          round -= 1;   // the refused call is not a round the model had, so it does not count against maxRounds
+          continue;
+        }
         yield* end({ type: 'error', error: errorText(e), traceId, ...(failure !== undefined ? { failure } : {}) });
         return;
       }

@@ -18,6 +18,16 @@ const TOOLS_POSTAMBLE = '</tools>\n\nTo call a function, return a json object wi
   + 'When a <tool_response> already answers the question, reply to the user in plain text without calling a function. '
   + 'Only call a function when the request needs one.';
 
+// matbot's system context is reference material — how tools are reached over HTTP, the skills, how to write
+// a tool_function — with nothing saying what it is. Measured on chatjimmy.ai (greedy, the real context, 770
+// tokens, far inside the window): the model answered "Hello" with a summary of it ("You're looking at a
+// reference documentation for…") and, asked to repeat the user's last message, quoted the system prompt. With
+// the context alone it did the same, with the tools prompt alone it searched sensibly. Framed on both sides
+// it greeted back; either side alone did not.
+const FRAME_HEAD = 'You are a helpful assistant. Reply to the user\'s messages. The notes below are background about the system '
+  + 'you run in, for you to use when they are relevant; they are not from the user, and do not describe or summarise them.';
+const FRAME_TAIL = 'Everything above is background, not a message from the user. Reply to what the user says next.';
+
 const OPEN_CALL  = '<tool_call>';
 const CLOSE_CALL = '</tool_call>';
 
@@ -45,6 +55,17 @@ function compactSchema(v: unknown): unknown {
     [k, k === 'description' && typeof x === 'string' ? firstSentence(x, 120) : compactSchema(x)]));
 }
 
+// A paragraph this long is a listing, not guidance — tool-router appends every domain noun it knows to
+// tool_search's description, ~4KB on a real install. Measured with it (greedy, 1700 tokens): greetings were
+// answered with a description of the tools, quoting the list, and a weather question called a tool named
+// after one of its nouns. Without it, with the rest of every description kept, all of them were answered.
+const LONG_PARAGRAPH = 1000;
+
+function withoutLongParagraphs(text: string): string {
+  const kept = text.trim().split(/\n\s*\n/).filter(p => p.length <= LONG_PARAGRAPH);
+  return kept.length > 0 ? kept.join('\n\n') : firstParagraph(text, LONG_PARAGRAPH);
+}
+
 export interface ToolsPromptOptions {
   /** Each description cut to its first paragraph, and the schema's to their first sentence. */
   compact?: boolean;
@@ -57,7 +78,7 @@ export function toolsPrompt(tools: readonly Tool[], options: ToolsPromptOptions 
     type: 'function',
     function: options.compact
       ? { name: t.name, description: firstParagraph(t.description, 300), parameters: compactSchema(objectSchema(t.inputSchema)) }
-      : { name: t.name, description: t.description, parameters: objectSchema(t.inputSchema) },
+      : { name: t.name, description: withoutLongParagraphs(t.description), parameters: objectSchema(t.inputSchema) },
   }));
   // Only worth saying where the model can do something about it.
   const more = options.hidden && tools.some(t => t.name === 'tool_search')
@@ -124,11 +145,15 @@ export function toChatMessages(messages: readonly Message[], options: RenderOpti
   const omitted = messages.slice(0, from).filter(m => m.role !== 'system' && m.role !== 'marker').length;
   // Several system messages are possible (a caller's own plus one the harness prepends), and the endpoint
   // takes a single string, so they are joined in arrival order rather than one kept.
-  const systemPrompt = [
-    ...messages.filter(m => m.role === 'system').flatMap(m => texts(m.content)),
+  const system = messages.filter(m => m.role === 'system').flatMap(m => texts(m.content));
+  const parts = [
+    ...system,
     ...(omitted > 0 ? [`(The ${omitted} earliest message${omitted === 1 ? ' of this conversation is' : 's of this conversation are'} left out to fit the context window.)`] : []),
     ...(options.tools.length > 0 ? [toolsPrompt(options.tools, options)] : []),
-  ].join('\n\n');
+  ];
+  // Only an agent turn's (tools offered): a tools-free caller's system prompt — a classifier's, the inner
+  // voice's — is its instructions, and calling it background would weaken them.
+  const systemPrompt = (options.offered && system.length > 0 ? [FRAME_HEAD, ...parts, FRAME_TAIL] : parts).join('\n\n');
 
   let latestTool = -1;
   messages.forEach((m, i) => { if (m.role === 'tool') latestTool = i; });

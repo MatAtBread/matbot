@@ -389,6 +389,18 @@ test('a definition ending in a line comment compiles, in both shapes', async () 
   }
 });
 
+test('a definition missing its closing brace says so, in both shapes', async () => {
+  // The parser reports this as "Expression expected" at the wrapper's own `)`, which a model read as a
+  // fault somewhere in its code and rewrote a dozen times without finding.
+  const host: CompileHost = { TypeScriptStripper: stripper };
+  const missing = /closing `}` of the definition is missing/;
+  await assert.rejects(buildBodyFn(host, "{\n  const n: string[] = ['a'];\n  return n[0];"), missing);
+  await assert.rejects(buildAsyncFn(host, 'probe(): number {\n  if (1) { return 2; }\n  return 3;', []), missing);
+  // Any other fault keeps the parser's own words, and so does one a brace would not mend.
+  await assert.rejects(buildBodyFn(host, '{ const x = ; return x; }'), (e: Error) => !missing.test(e.message) && /not valid TypeScript \(/.test(e.message));
+  await assert.rejects(buildBodyFn(host, '{ const x = ; return x;'), (e: Error) => !missing.test(e.message));
+});
+
 test('an unprefixed builtin is asked about as the builtin it loads', async () => {
   // Node loads `os` as `node:os` whatever is installed. Asked about as written, it was described as a
   // package running "with everything it imports", offered no "any builtin", and was a second question

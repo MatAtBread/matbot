@@ -171,7 +171,7 @@ test('a provider\'s secrets resolve through the host\'s resolver when it supplie
   const seen: string[] = [];
   const { services } = await machine(t, { resolveSecret: async ref => { seen.push(ref); return 'asked'; } });
   services.providers.register({ name: 'p', module: 'no-such-adapter', model: 'm', credentials: { apiKey: '${KEY}' } });
-  await assert.rejects(services.complete({ provider: 'p', messages: [] }), /no loadable adapter/);
+  await assert.rejects(services.complete({ provider: 'p', messages: [] }), /is configured, but its adapter "no-such-adapter" could not be loaded/);
   assert.deepEqual(seen, ['${KEY}']);
 });
 

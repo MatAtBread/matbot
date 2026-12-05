@@ -134,7 +134,10 @@ plugins added at run time builds that against its own persistence, as the web bu
 
 The seam a future split would use already exists and is deliberately short of acquisition:
 `PluginResolver` (`plugin-api/src/plugin.ts`) is the host-injected `identify`/`version`/`runtimes`, for
-exactly the reason above — host-specific, so injected rather than in the neutral core. Extending it with
+exactly the reason above — host-specific, so injected rather than in the neutral core. Its `locate` is the
+half of acquisition that runs no code: where a specifier's entry module is, by the host's own rules (the
+CLI's includes a checkout's `plugins/` scan and its own install), for a plugin that takes a specifier as
+data. A specifier that would have to be fetched or installed locates nothing. Extending it with
 `acquire()` is the shape to reach for IF a second node host ever needs acquisition without the tools.
 
 ### The `/host` boundary
@@ -395,7 +398,7 @@ A **context switch** is the machine analogue of an OS one — "page in pending m
 
 **Scheduling edge work is one call.** `onContextQuiesce` registers *and announces*, so the barrier engages and the edge is guaranteed to arrive — a one-shot is `onContextQuiesce(un => { un(); work() })` (the closure holds the work; no pending flag), and a standing flusher is the same without the `un()`, which then MUST be idempotent since it runs at every edge. Repeated announcements that should collapse into **one** apply — the host's staged `StorageBackend` swap, a dirty mount key — use `scheduleAtEdge(work)`, a guarded one-shot: the guard coalesces the stagings and the work reads a last-write-wins slot, so three registers before an edge install one backend rather than three in turn. Continuous delivery is a *standing registration*, never a callback re-registering itself — registering means "I have work now", so a self-re-registering callback would announce fresh work from inside the sweep answering the last lot and re-enter forever; there is no independent clock to wait for. `onContextQuiesce` is a *subscription* (ask twice, run twice — each call carries its own work); `scheduleAtEdge` is a *dirty flag* (poke it N times, run once, reading a slot at fire time). `flushIfQuiescent` is private: announcing is what registering does, so exposing "force an edge" only offered callers a way to reason about firing that they should not need. Registering also schedules its own edge attempt on a microtask, never inline: a callback must not run before the statement registering it has returned.
 
-**A flusher may suspend the edge.** `onContextQuiesce` takes `(un) => void | Promise<void>`; returning a promise makes the edge *wait*. Flushers are invoked in registration order and then settle together; the synchronous prefix runs inline, so synchronous work registered on an idle machine is in effect by the time the sweep returns. Serialising flushers against *each other* is deliberately not done — it would remove one source of concurrent mutation and leave every other, at the price of every flusher waiting on the slowest.
+**A flusher may suspend the edge.** `onContextQuiesce` takes `(un) => void | Promise<void>`; returning a promise makes the edge *wait*. Flushers are invoked in registration order and then settle together; the synchronous prefix runs inline, so synchronous work registered on an idle machine is in effect by the time the sweep returns. The host's own staged swap and mount flush are the exception: `scheduleAtEdge(…, { last: true })` runs them once the others have settled, still inside the barrier, because a flusher still reading the outgoing backend (a copy's final pass) must not have it closed under it. Serialising flushers against *each other* is deliberately not done — it would remove one source of concurrent mutation and leave every other, at the price of every flusher waiting on the slowest.
 
 **The edge is a barrier, not a counter — for liveness, not for coherence.** `machineBusy` waits for staged work to land before taking the hold, so a flusher runs with the machine to itself for its whole extent (an entrant can no longer walk in through a flusher's `await`). The reason is *not* CAS coherence: that belongs to `mediumGuard`, which fails a write whose read came from another backend on the version stamp, and to the `Store`'s own CAS — contention over a service is the service's to resolve. It is that **a counter cannot force `depth` to reach zero**. Under continuously overlapping holds — several sessions on a busy server, each pump holding across its own queue — the edge never arrives, and a staged swap that never applies and a remount that is never announced are both failures with no symptom. Barring entry is the only way to make the drain reachable.
 
@@ -533,6 +536,15 @@ that shape is picked up, with no import and no plugin-api change — which is wh
 need hoisting out of the plugin that currently implements it. `storage/profiles` is one implementation,
 the filesystem one; it composes `FilesystemStorageBackend` directly rather than wrapping the active
 service, and therefore does not combine with SQLite or any other backend.
+
+**What is not the medium is exported, and a backend over another medium composes it.** `ProfileRouter`
+(the registry, routing an operation to a partition, the shared-in index `visible` answers from, the
+share/copy preconditions) and `installProfileServices` (the tools, `WatchVisibility`, `FilePartition`)
+are the profiles plugin's; a backend supplies where a partition's documents and files are and what
+sharing is. `matbot-storage-sqlite-profiles` (its own repository) is the SQLite one, built from
+`storage-sqlite`'s stores, which take an optional `partition` (rows keyed by partition and id, in tables
+the plain backend never lists), and its `queryDocs`, which pushes a StoreQuery down over any row source —
+a partition's own rows UNIONed with those shared into it.
 
 ---
 
@@ -1187,7 +1199,10 @@ to cancel a promise, so model-written fire-and-forget code (`Promise.all` of app
 at random, and once a call made LATER (from a timer) had to run anyway, the rule bounded nothing and only
 punished the natural spelling. A body that wants a call stopped says so the ordinary way, an
 `AbortController`'s signal through `toolInContext({ signal })`. The one stop is a body whose CALLER stops reading before it settles: it has been abandoned, and
-every call it starts from then on is refused.
+every call it starts from then on is refused. Once its call has stopped (that, or the turn's abort), every
+gate it reaches — an import, a `node:fs` path, a connection, `writeSecret` — refuses without asking: the
+body runs on, and one that caught each refusal and moved on (a directory walk) otherwise put a fresh
+question for every step, each cancel only advancing it.
 
 **A failure a body leaves behind is contained, not the process's.** A body can schedule work that outlives
 it (`setTimeout`) and fail there: a throw, or a rejection nothing awaits. Node's default for an unhandled rejection or
@@ -1862,6 +1877,15 @@ the wire is the client's word about which bytes to send and the resolver inlines
 live at the submission boundary for the same reason as the size caps: it is the only point that knows the
 session *and* has a channel to say no — the runner could only drop a block silently, mid-turn, for
 something the user watched itself attach.
+
+**What an endpoint refuses is learnt by sending it** (`withdrawMedia`). Which types an endpoint decodes is
+not knowable in advance and changes without notice (an Anthropic-compatible shim refuses a PDF source the
+protocol defines), so there is no per-provider list of types. A provider call refused as `invalid` before
+anything streamed, carrying media, is made again with each item replaced in place by a note quoting the
+refusal, so the model sees it and can tell the person or reach the file another way. It is the one
+re-issue in the runner and is not the retry *Reporting failures* rejects: nothing ran, the request differs,
+and the failure goes to the party that can act on it this turn. At most once per item; nothing remembers
+the refusal, so the next turn sends it again.
 
 **`UserContent` is a narrow subset of `MessageContent`, deliberately.** A submission crosses a wire
 boundary; widening it to the full union would let a client post a forged `tool-result`, `thinking` block

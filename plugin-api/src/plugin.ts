@@ -120,8 +120,28 @@ export interface PluginResolver {
    * package a plugin. Reading the declaration is host-specific (walk package.json on node; consult
    * the baked manifest in the browser), so it lives here, not in the core loader — and a host that
    * supplies no `runtimes` has nothing to check, so its loads are imported as before.
+   *
+   * Rejects when the specifier locates no package at all (not installed, no such path), with an error
+   * saying so: the loader reports it as the load's failure, where `undefined` would report a package
+   * that is missing as one that is not a plugin.
    */
   runtimes?(specifier: string): Promise<readonly Runtime[] | undefined>;
+  /**
+   * Where the code a specifier names is, as this host would load it: the URL its entry module would be
+   * imported from, or `undefined` when nothing on hand answers to it. For a plugin that takes a plugin
+   * specifier as DATA — a package to open, compile against, or tell a person to install — and must read
+   * it exactly as `plugins:` would rather than re-deriving the host's rules: a source checkout finds a
+   * package under its own tree by the name it declares, an installed deployment through node_modules,
+   * and the browser through its import map. A copy of those rules in a plugin would drift from the host's.
+   *
+   * Resolution only: nothing is loaded, fetched or installed, and no code runs. Acquisition — fetching a
+   * remote plugin, installing a package — is the host's own business, so a specifier that would need it
+   * is `undefined` here until the host has acquired it.
+   *
+   * Optional because a host may have no answer it can give without acquiring; a caller degrades to its
+   * own lookup or to asking for a path.
+   */
+  locate?(specifier: string): Promise<string | undefined>;
 }
 
 /** A plugin's own loader-established identity, exposed to its setup() via scoped services. */
@@ -294,7 +314,8 @@ export interface MatbotRuntime {
   /** @internal Remove a service entry — called by the runtime when the registering plugin is unloaded. */
   unregister(key: string): void;
 
-  /** Host-injected name deriver, used by the loader to stamp plugin identity. */
+  /** Host-injected plugin resolution: the loader stamps identity with it, and a plugin taking a specifier as
+   *  data locates it with {@link PluginResolver.locate}. */
   readonly resolver?:       PluginResolver;
   /** The calling plugin's own loader-established identity. Bound per-plugin inside setup(). */
   readonly self?:           PluginSelf;

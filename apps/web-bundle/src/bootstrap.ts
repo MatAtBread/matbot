@@ -224,6 +224,13 @@ export async function boot(env: BootEnv): Promise<void> {
     async version(specifier: string): Promise<string | undefined> {
       return specVersions[specifier];
     },
+    // A baked plugin is importable through the bundle's import map, which is what resolves it here. A
+    // remote one is fetched and type-stripped into a per-load blob by loadPlugin, i.e. acquired, so it
+    // locates nothing.
+    async locate(specifier: string): Promise<string | undefined> {
+      if (specNames[specifier] === undefined) return undefined;
+      try { return import.meta.resolve(specifier); } catch { return undefined; }
+    },
   };
 
   const host = (machine: () => MatbotMachine) => ({

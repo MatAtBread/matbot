@@ -247,6 +247,51 @@ export function withAttachmentsShown(message: Message, refs: ReadonlyMap<string,
   ]) };
 }
 
+/** How much of a provider's refusal a note quotes. Enough for any real error body; a cap because it is
+ *  repeated per withdrawn item and re-sent every remaining round. */
+const REFUSAL_QUOTE_CHARS = 1000;
+
+/**
+ * Withdraws every piece of media on the outgoing copy — session media resolved for this turn, and tool
+ * media pinned so far — replacing each with a note quoting the provider's refusal, in place. Answers
+ * whether there was anything to withdraw, which is how the runner knows another call can differ from
+ * the one refused.
+ *
+ * It exists because what an endpoint decodes is not knowable in advance: an Anthropic-compatible shim
+ * may take the protocol and refuse a PDF source, and a provider may start or stop accepting a type
+ * without notice, so no list of types per provider would stay true. The request is therefore sent as
+ * is, and a refusal is put in front of the model, which can tell the person or reach the file another
+ * way with whatever tools it has (a `single_turn` to another provider, attaching it by id). Before
+ * this, the refusal ended the turn as an error the model never saw, and every later turn of the
+ * session failed the same way while the file stayed inside the residency budget.
+ *
+ * Nothing records which media was withdrawn: the next turn sends it again, so an endpoint that starts
+ * accepting it is used without anything to clear.
+ */
+export function withdrawMedia(
+  session: Map<string, Map<string, MessageContent>>,
+  tool:    Map<string, Message>,
+  error:   string,
+): boolean {
+  const reason = error.length > REFUSAL_QUOTE_CHARS ? `${error.slice(0, REFUSAL_QUOTE_CHARS)}…` : error;
+  let withdrawn = false;
+  for (const refs of session.values()) {
+    for (const [fileId, arm] of refs) {
+      if (arm.type === 'text') continue;
+      refs.set(fileId, { type: 'text',
+        text: `[Not sent: the provider refused the request carrying this attachment. It is still in the session under its id. The provider said: ${reason}]` });
+      withdrawn = true;
+    }
+  }
+  for (const [id, msg] of tool) {
+    if (msg.content.every(c => c.type === 'text')) continue;
+    tool.set(id, { ...msg, content: [{ type: 'text',
+      text: `[Not sent: the provider refused the request carrying the media this tool returned. The provider said: ${reason}]` }] });
+    withdrawn = true;
+  }
+  return withdrawn;
+}
+
 /**
  * Turn-side resolution: which `file-ref`s get swapped for inline bytes on the outgoing copy. Returns
  * message-id → (file-id → the inline arm to stand in for that ref); a message with nothing resolvable

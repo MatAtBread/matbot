@@ -1,4 +1,4 @@
-import type { FileFilter, FileHandle, FileStore, MimeType } from '@matatbread/matbot-plugin-api';
+import type { FileFilter, FileHandle, FilePutOptions, FileStore, MimeType } from '@matatbread/matbot-plugin-api';
 
 /**
  * A {@link FileStore} that routes every op to a per-principal partition's file store, mirroring how
@@ -23,7 +23,7 @@ export class ProfilesFileStore implements FileStore {
     name:     string | undefined,
     mimeType: MimeType,
     data:     AsyncIterable<Uint8Array>,
-    meta?:    { sessionId?: string; messageId?: string; namespace?: string; allowed?: boolean },
+    meta?:    FilePutOptions,
   ): Promise<FileHandle> {
     return this.pick().put(name, mimeType, data, meta);
   }

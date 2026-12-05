@@ -1,6 +1,6 @@
 import type { Tool, ToolExecutor, ToolContract, ToolResultOf, ToolContext } from '@matatbread/matbot-plugin-api';
 import { runAs } from '@matatbread/matbot-core';
-import type { ProfileDirectory } from './backend.js';
+import type { ProfileDirectory } from './directory.js';
 
 // Minimal structural view of the SkillManager service (from @matatbread/matbot-skills), read LOOSELY so
 // this plugin needn't depend on skills (offer loosely). `copy` routes skills through save() — under

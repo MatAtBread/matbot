@@ -4,7 +4,12 @@ import { stripTypeScriptTypes } from 'node:module';
 import { buildAsyncFn, runFunction } from '@matatbread/matbot-function-tools';
 import { makeToolBox } from '@matatbread/matbot-core';
 import type { MatbotMachine, Tool, ToolContext, ToolEvent } from '@matatbread/matbot-plugin-api';
-import { createVmFunctionRunner } from '@matatbread/matbot-function-runner-node';
+import { createVmFunctionRunner, hideFromBody } from '@matatbread/matbot-function-runner-node';
+import { decisionsFor, wrapFsModule } from '@matatbread/matbot-gate-fs-node';
+import { permitted } from '@matatbread/matbot-core';
+import * as realFs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
 
 // Issue #114: a body's tool calls run under the calling turn's signal, and run to completion like any
 // promise whether or not the body awaited them. Stopping them when the body settled was tried and removed:
@@ -165,4 +170,58 @@ test('a body whose caller stopped reading before it settled starts nothing more'
   await events.return?.(undefined);   // the caller abandons the call while the body is still waiting
   await new Promise(r => setTimeout(r, 60));
   assert.equal(ran, 0, 'refused: the body was abandoned, not settled');
+});
+
+// A body searching the disk wraps each `readdir` in a catch and moves on, so a refused directory is only a
+// skipped one. Its turn stopped, the body runs on (nothing can stop it from outside), and each question it
+// put was another prompt: cancelling one moved the walk on to the next. Once its call has stopped, every
+// gate it reaches refuses without asking, so the walk ends at once.
+test('a body still walking the disk after its turn stopped asks nothing more', async () => {
+  const root = realFs.mkdtempSync(path.join(os.tmpdir(), 'walk-'));
+  try {
+    for (let i = 0; i < 20; i++) realFs.mkdirSync(path.join(root, `d${i}`, 'inner'), { recursive: true });
+    const fsRunner = createVmFunctionRunner(2000, {
+      wrapModule: async (spec, mod, caller) =>
+        spec === 'node:fs/promises' ? wrapFsModule(mod as object, 'promises', await decisionsFor(caller), caller, hideFromBody) : mod,
+    });
+    const fn = await buildAsyncFn({ TypeScriptStripper: stripper, FunctionRunner: fsRunner }, `(args: {}) {
+      const fs = await import('node:fs/promises');
+      let seen = 0;
+      async function walk(dir: string): Promise<void> {
+        let names: string[] = [];
+        try { names = await fs.readdir(dir); } catch { return; }
+        seen++;
+        for (const n of names) await walk(dir + '/' + n);
+      }
+      await walk(${JSON.stringify(root)});
+      return seen;
+    }`, ['args']);
+
+    const turn = new AbortController();
+    const asked: string[] = [];
+    let done!: (n: number) => void;
+    const finished = new Promise<number>(r => { done = r; });
+    const ctx = {
+      ...ctxFor(turn.signal),
+      // A person answering each directory's question after a pause; the turn stops after the third.
+      gate: async (req: { gate: string; subject: string }) => {
+        asked.push(req.subject);
+        if (asked.length === 3) turn.abort();
+        await new Promise(r => setTimeout(r, 5));
+        return permitted('user');
+      },
+      gateSnapshot: async () => () => ({ allowed: false, source: 'fallback' }),
+    } as unknown as ToolContext;
+    // A spy on the body's return, since the call stops reporting it once aborted.
+    const watched: typeof fn = (...a) => fn(...a).then(v => { done(v as number); return v; });
+
+    const machine = { ...machineWith([]), FunctionRunner: fsRunner } as MatbotMachine;
+    const final = await last(runFunction(machine, ctx, watched, [{}]));
+    assert.equal(final?.type, 'error', `the call reports that it was stopped (${JSON.stringify(final)}, asked ${asked.length})`);
+    const seen = await within(finished, 2000, 'the walk ended');
+    assert.equal(asked.length, 3, `nothing was asked once the turn stopped (asked: ${asked.join(', ')})`);
+    assert.ok(seen < 41, 'the directories after the stop were refused, not read');
+  } finally {
+    realFs.rmSync(root, { recursive: true, force: true });
+  }
 });

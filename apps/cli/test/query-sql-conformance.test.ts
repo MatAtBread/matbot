@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { executeQuery } from '@matatbread/matbot-core/storage-base';
 import { StoreQueryError } from '@matatbread/matbot-core';
 import { SQLiteStorageBackend } from '../../../plugins/storage/sqlite/src/backend.ts';
+import { SQLiteStore } from '../../../plugins/storage/sqlite/src/store.ts';
 import type { StoreQuery, Store } from '@matatbread/matbot-plugin-api';
 
 // The StoreQuery grammar claims to be a translation target rather than an engine: the SQLite backend
@@ -129,20 +130,33 @@ const queries: Array<[string, StoreQuery]> = [
   ['count form with a filter',          { where: { op: 'eq', field: 'flag', value: true }, limit: 0 }],
 ];
 
+// Each test runs against the plain store and against one partition of a partitioned table (the layout a
+// partitioning backend composes from SQLiteStore). The neighbouring partition holds a copy of every
+// document under the same ids, and one more, so a statement missing its `part` clause shows up as a
+// duplicate, a stray, or a wrong total.
+const variants = ['plain', 'partition'] as const;
+
 async function withStore(fn: (sqlite: Store<Doc>) => Promise<void>): Promise<void> {
-  const dir = await mkdtemp(join(tmpdir(), 'matbot-query-sql-'));
-  const backend = await SQLiteStorageBackend.open(dir);
-  try {
-    const store = backend.createStore<Doc>('conformance');
-    // Inserted OUT of id order on purpose. The grammar appends `id` as a final sort tiebreaker so the
-    // order is total (without which a cursor cannot point at a stable boundary), and this corpus has
-    // real ties on every sorted field. Inserted in id order, SQLite's scan order would coincide with
-    // that tiebreak and a backend that omitted it would still agree — certifying an unstable order.
-    for (const d of [...docs].reverse()) await store.set(d.id, d);
-    await fn(store);
-  } finally {
-    await backend.close();
-    await rm(dir, { recursive: true, force: true });
+  for (const variant of variants) {
+    const dir = await mkdtemp(join(tmpdir(), 'matbot-query-sql-'));
+    const backend = await SQLiteStorageBackend.open(dir);
+    try {
+      const db = (backend as unknown as { db: ConstructorParameters<typeof SQLiteStore>[0] }).db;
+      const store = variant === 'plain' ? backend.createStore<Doc>('conformance') : new SQLiteStore<Doc>(db, 'conformance', 'mine');
+      if (variant === 'partition') {
+        const neighbour = new SQLiteStore<Doc>(db, 'conformance', 'theirs');
+        for (const d of [...docs, { id: 'd0', version: 'v1', name: 'alpha', size: 10 }]) await neighbour.set(d.id, d);
+      }
+      // Inserted OUT of id order on purpose. The grammar appends `id` as a final sort tiebreaker so the
+      // order is total (without which a cursor cannot point at a stable boundary), and this corpus has
+      // real ties on every sorted field. Inserted in id order, SQLite's scan order would coincide with
+      // that tiebreak and a backend that omitted it would still agree — certifying an unstable order.
+      for (const d of [...docs].reverse()) await store.set(d.id, d);
+      await fn(store);
+    } finally {
+      await backend.close();
+      await rm(dir, { recursive: true, force: true });
+    }
   }
 }
 

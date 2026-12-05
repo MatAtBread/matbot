@@ -104,7 +104,20 @@ export interface Definition { ts: string; js: string }
 
 export async function erase(host: CompileHost, ts: string): Promise<Definition> {
   try { return { ts, js: await host.TypeScriptStripper.strip(ts) }; }
-  catch (e) { throw new DefinitionError(`not valid TypeScript (${msg(e)})`); }
+  catch (e) {
+    // A definition that stops one `}` short is a common model slip, and the parser reports it as
+    // "Expression expected" at the wrapper's own `)`, a character the author never wrote, with no
+    // position in the message. Asked again with the brace added: if that parses, the brace is the fault,
+    // and saying so is the repair. It is not added for them, since that would be guessing at their code.
+    if (ts.endsWith('\n)') && await strips(host, `${ts.slice(0, -2)}\n}\n)`)) {
+      throw new DefinitionError('not valid TypeScript: the closing `}` of the definition is missing — it ends before the block it opened is closed. Add the `}` at the end and send it again.');
+    }
+    throw new DefinitionError(`not valid TypeScript (${msg(e)})`);
+  }
+}
+
+async function strips(host: CompileHost, ts: string): Promise<boolean> {
+  try { await host.TypeScriptStripper.strip(ts); return true; } catch { return false; }
 }
 
 export function compileUnder(
@@ -206,6 +219,32 @@ function gatedImport(machine: MatbotMachine, ctx: ToolContext, asker: Asker): Im
     await decision;
     const runner = machine.FunctionRunner;
     return runner?.import !== undefined ? runner.import(spec, caller, options) : import(spec, options);
+  };
+}
+
+const STOPPED = 'Refused: this function call was stopped, so nothing it asks for from now on is anyone\'s to grant.';
+
+/**
+ * The gates a body reaches — its imports, a module's per-path `node:fs` gate, its network, `writeSecret` —
+ * refused without asking once its call has stopped (aborted, or abandoned by its caller). A body cannot be
+ * stopped from outside, so one still running after its turn went on asking, and a body that caught the
+ * refusal (a directory walk: `try { readdir } catch { return; }`) put a fresh question for every directory,
+ * each cancel only moving it on to the next. A question a standing allow would answer is refused too: what an
+ * abandoned body does is nobody's, which is the rule its tool calls already follow. (An answer this
+ * invocation already obtained is held where it was asked for, and still stands.) Thrown rather than answered,
+ * because no policy decided it, and a thrown gate is never remembered as an answer.
+ */
+function refusingOnceStopped(ctx: ToolContext, signal: AbortSignal): ToolContext {
+  return {
+    ...ctx,
+    gate: req => signal.aborted ? Promise.reject(new Error(STOPPED)) : ctx.gate(req),
+    // The snapshot's queries are checked too: a module mediator takes one snapshot per invocation and
+    // answers the body's synchronous calls from it for as long as the body runs.
+    gateSnapshot: async () => {
+      if (signal.aborted) throw new Error(STOPPED);
+      const snapshot = await ctx.gateSnapshot();
+      return req => { if (signal.aborted) throw new Error(STOPPED); return snapshot(req); };
+    },
   };
 }
 
@@ -367,12 +406,13 @@ export async function* runFunction(
   // refused.
   const lifetime = new AbortController();
   const signal = AbortSignal.any([ctx.signal, lifetime.signal]);
+  const gated = refusingOnceStopped(ctx, signal);
   // `gateSubject` marks an `execute` body, whose label is prose ("tool_function execute"), not a name.
   const asker = await askerFor(label === undefined || label.gateSubject !== undefined ? undefined
                                : { tool: label.tool, compiled: label.compiled ?? label.source, ...(label.resolve !== undefined ? { resolve: label.resolve } : {}) });
   // Every value the body stores is redacted from what leaves this call from then on: its events, its result
   // and its error.
-  const secrets = gatedSecretWriter(ctx, asker, `${label?.source ?? ''}\n${label?.compiled ?? ''}`);
+  const secrets = gatedSecretWriter(gated, asker, `${label?.source ?? ''}\n${label?.compiled ?? ''}`);
   const { tool, toolInContext } = makeToolBox(machine, {
     session: ctx.session,
     signal,
@@ -430,8 +470,8 @@ export async function* runFunction(
   // is not interruptible — but its tool calls now refuse to start, and nothing waits on it any longer.
   const onAbort = (): void => { cancelled = true; settle(); };
   ctx.signal.addEventListener('abort', onAbort, { once: true });
-  const importModule = gatedImport(machine, ctx, asker);
-  const network = gatedNetwork(ctx, asker);
+  const importModule = gatedImport(machine, gated, asker);
+  const network = gatedNetwork(gated, asker);
   void fn({ importModule, ...network, ...(settings !== undefined ? { settings } : {}) },
           tool, toolInContext, context, ...argValues)
     .then(v => { result = v; }, e => { errored = true; error = e; })
