@@ -480,6 +480,19 @@ services.mounted.observe({ key: 'StorageBackend' }, () => void manager.load());
 services.mounted.observe({ key: 'SkillManager', replay: true }, m => seed(m));   // m.SkillManager narrowed present
 ```
 
+**A service can be remounted without being replaced** (`mounted.invalidate(key)`): the same object, but
+what it holds changed wholesale, so what was built from it must be built again. The case is a restore into
+the live `StorageBackend` (`matbot-storage-copy`): it writes through the stores, each write announcing one
+item, and nothing says "re-read everything" to a plugin that cached a namespace at setup. Re-registering
+the backend could not say it: an identical register is a no-op (`swapStorage` compares), and a wrapper
+would close the live backend and leave the registration the restoring plugin's, to be withdrawn at its
+unload. It marks the key exactly as a register does, so the edge reads present→present and delivers a
+remount — handlers and the bus — and an absent key nothing. Any plugin may call it, as it costs a rebuild
+and handlers are already idempotent. Optional on `Mounted`, because a host must have an edge to deliver it
+at: `createMountTable` offers it only when handed a scheduler, and a host from before 0.5.4 not at all, so a
+caller says what needs a restart instead. It does not reach a background job's parent, whose channel
+relays `ItemChange` only.
+
 `replay` fires the handler on the next microtask against the current machine if the key is present (the deferred-dependency latch); handlers must be idempotent (a remount re-fires). A cacher that reads straight through a store proxy on each call (e.g. `persist-ki-bge`) needs no subscription — the proxy already follows the swap.
 
 **An interest cannot outlive its owner.** The host binds every plugin-scoped `observe()` to that plugin's load extent, so `unloadPlugin` drops its interests with its tools and hooks. `signal` is therefore a *narrowing* option — "end this subscription earlier than my unload" (a per-session cache, a one-shot latch) — not the cleanup path. It was the cleanup path, and optional, which meant an author who omitted it left a live handler firing into a torn-down closure, one per reload generation, silently (the table logs and swallows a handler throw). Lifetime the host can know is the host's to enforce.

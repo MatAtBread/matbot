@@ -493,7 +493,9 @@ A few members worth calling out:
   needed if your `setup()` reads another service's *current state* to build cached/derived state (e.g.
   skills/triggers caching the `StorageBackend`'s documents, cognition seeding from the `SkillManager`);
   a pure map that resolves its dependency per-invocation through the member/proxy subscribes to
-  nothing. See CLAUDE.md's *mount table* for the full contract.
+  nothing. `mounted.invalidate?.(key)` is the producer's side: it says a service is the same object but
+  what it holds changed wholesale (a restore into the live backend), and is delivered to that key's
+  observers as a remount. See CLAUDE.md's *mount table* for the full contract.
 - **`Notifier`** — the one fan-out for every "something changed" fact. Always present; see
   [Notifications](#notifications) below.
 

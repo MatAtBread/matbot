@@ -3,7 +3,7 @@ import { RegistryChangeKind, failureOf, withFailure } from '@matatbread/matbot-p
 import type { Store } from '@matatbread/matbot-plugin-api';
 import { scopedNotifier, askPermissionGate } from '@matatbread/matbot-plugin-api/host';
 import type {
-  MatbotPlugin, MatbotMachine, MatbotRuntime, Mounted,
+  MatbotPlugin, MatbotMachine, MatbotRuntime, MatbotServices, Mounted,
   ProviderAdapterFactory,
 } from './plugin.js';
 import { PLUGIN_API_VERSION, unifyServices } from './plugin.js';
@@ -403,6 +403,9 @@ export async function setupPlugin(plugin: MatbotPlugin, services: MatbotMachine,
       };
       services.mounted.observe(forwarded, () => handler(scoped as never));
     },
+    ...(services.mounted.invalidate !== undefined ? {
+      invalidate: (key: keyof MatbotServices) => services.mounted.invalidate!(key),
+    } : {}),
   };
 
   scoped = unifyServices({

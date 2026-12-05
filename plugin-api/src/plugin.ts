@@ -423,6 +423,18 @@ export interface Mounted {
     options: MountConsumeOptions<K>,
     handler: (machine: MountedMachine<K>) => void | Promise<void>,
   ): void;
+  /**
+   * Announce that `key`'s service is the same object but what it holds has changed wholesale, so whatever
+   * was built from it must be built again: a restore that rewrote many namespaces of the live
+   * `StorageBackend` through its stores, where each write announces one item and nothing says "re-read
+   * everything". Delivered as a remount, at the next quiescent edge, to that key's observers and on the
+   * bus; a key that is absent then is not delivered. Costs a rebuild and nothing else, since a remount's
+   * handlers must already be idempotent.
+   *
+   * Optional because a host may have no edge to deliver it at, and one built before it existed has none:
+   * absent, nothing can be told, and a caller says what needs a restart instead.
+   */
+  invalidate?(key: keyof MatbotServices): void;
 }
 
 

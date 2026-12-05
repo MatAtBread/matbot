@@ -11,6 +11,17 @@ churn and less likely to affect a consumer who doesn't use them.
 
 ## 0.5.4
 
+### API gaps filled
+
+- **`services.mounted.invalidate(key)`: remount a service without replacing it.** For a service that is
+  the same object but whose contents changed wholesale, such as a restore written into the live
+  `StorageBackend`. Delivered at the next quiescent edge as a remount: the key's observers run again
+  (function-tools and skills reload what they read at setup) and the bus carries the usual `services`
+  `RegistryChange`. Several calls before an edge are one remount; an absent key is not delivered.
+  Re-registering the same backend did nothing, because a swap to the current backend is a no-op.
+  Optional on `Mounted`, since a host needs an edge to deliver it: `createMountTable` takes a second
+  argument, the function that brings an edge about, and offers `invalidate` only when given one.
+
 ### Optional
 
 - **`storage-sqlite`: a write waits for another process's write to finish.** The database was opened

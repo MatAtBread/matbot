@@ -242,7 +242,7 @@ export function assembleMachine(opts: AssembleOptions): AssembledMachine {
   // split a compare-and-swap across two backends. The mount table batches mount notifications to it:
   // register/unregister mark a key dirty, and the edge multicasts each key's net transition, so a
   // reload within one turn collapses to a single remount.
-  const mountTable = createMountTable(() => services);
+  const mountTable = createMountTable(() => services, () => scheduleEdge());
   // A last-write-wins slot read at fire time, so three registers before an edge install one backend. One
   // callback also orders the swap ahead of the mount flush, so the remount it marks lands in that edge.
   // `last`: the edge's other flushers settle first, so one still reading the outgoing backend (a copy's
