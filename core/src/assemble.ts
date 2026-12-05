@@ -245,6 +245,8 @@ export function assembleMachine(opts: AssembleOptions): AssembledMachine {
   const mountTable = createMountTable(() => services);
   // A last-write-wins slot read at fire time, so three registers before an edge install one backend. One
   // callback also orders the swap ahead of the mount flush, so the remount it marks lands in that edge.
+  // `last`: the edge's other flushers settle first, so one still reading the outgoing backend (a copy's
+  // final pass) is not reading a backend this swap is closing.
   let pendingSwap: StorageBackend | undefined;
   const scheduleEdge = scheduleAtEdge(() => {
     if (pendingSwap !== undefined) {
@@ -253,7 +255,7 @@ export function assembleMachine(opts: AssembleOptions): AssembledMachine {
       if (swapStorage(next)) mountTable.markDirty('StorageBackend');
     }
     mountTable.flush();
-  });
+  }, { last: true });
   const stageSwap = (next: StorageBackend): void => { pendingSwap = next; scheduleEdge(); };
   const swapKnowledge = (next: KnowledgeIndex): void => {
     const prev = knowledgeImpl;

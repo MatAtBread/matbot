@@ -31,6 +31,12 @@ churn and less likely to affect a consumer who doesn't use them.
   minted ids of their own and three took the name as the id, so no caller could carry an id across.
   `fileIdProblem(id)` and `checkedFileId(id)` are the shared rule: no empty, absolute, `.` or `..`
   segment, backslash or control character; a store refuses such an id as `invalid`.
+- **A staged `StorageBackend` swap applies after the edge's other flushers have settled**
+  (`scheduleAtEdge(work, { last: true })`, `/host`). It was invoked in registration order with the rest,
+  and its synchronous apply closed the displaced backend while a flusher registered later was still
+  reading it: a copy's final pass, run just before the plugin it copied into comes into force. The swap
+  is still made before the barrier lets anyone in. Mount notifications, made in the same work, move with
+  it.
 
 ### Bug fixes
 

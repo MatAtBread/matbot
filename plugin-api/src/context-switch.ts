@@ -122,7 +122,9 @@ export type Quiescer = (unregister: () => void) => void | Promise<void>;
  * What the edge guarantees a flusher:
  *
  * - Flushers are **invoked in registration order**, in one synchronous sweep; one that goes async is
- *   started in that order and then left to settle alongside the rest.
+ *   started in that order and then left to settle alongside the rest. The host's own `last` work (its
+ *   storage swap, see {@link scheduleAtEdge}) follows once they have, so a flusher reads the backend that
+ *   was in force when its edge began.
  * - **The synchronous prefix lands within the call.** As long as flushers are synchronous nothing yields at
  *   all, so a host can stage a mutation and have it in effect before the staging call returns.
  * - **No second sweep begins until the current one has completely settled**, and a mutation staged
@@ -202,7 +204,30 @@ function sweep(): Promise<void> | undefined {
   // Snapshot: a one-shot flusher unregisters itself as it fires, and a flusher may register another.
   // Iterating a copy makes both safe and settles what a mid-sweep registration means — it was not
   // registered when this edge began, so it runs at the next one.
-  const settling = [...cs.quiescers]
+  const offered = [...cs.quiescers];
+  const settling = invoke(offered.filter(q => !runsLast(q)));
+  // Work that changes what the others are working ON (the host's storage swap) waits until they have
+  // settled, so a flusher reading the outgoing backend is not reading one being closed under it.
+  const last = offered.filter(runsLast);
+  const tail = (): Promise<void>[] => invoke(last.filter(q => cs.quiescers.has(q)));
+
+  if (settling.length === 0) {
+    const late = tail();
+    if (late.length === 0) {
+      // Every flusher was synchronous, so the edge is complete on return — which is what lets the host
+      // stage a mutation and land it with a bare `flushIfQuiescent()`, in effect before the call returns.
+      cs.flushing = false;
+      cs.inflight = undefined;
+      wake();
+      return undefined;
+    }
+    return settleEdge(settled(late));
+  }
+  return settleEdge(settled(settling).then(() => settled(tail())));
+}
+
+function invoke(qs: Quiescer[]): Promise<void>[] {
+  return qs
     .map(q => {
       // A synchronous throw is the flusher's own business, never that of the operation whose release
       // happened to reach the edge. A rejection is handled below, by allSettled.
@@ -210,22 +235,20 @@ function sweep(): Promise<void> | undefined {
       catch (e) { console.error('[matbot] context-quiesce flush threw:', e instanceof Error ? e.message : e); return undefined; }
     })
     .filter((p): p is Promise<void> => p !== undefined);
+}
 
-  if (settling.length === 0) {
-    // Every flusher was synchronous, so the edge is complete on return — which is what lets the host
-    // stage a mutation and land it with a bare `flushIfQuiescent()`, in effect before the call returns.
-    cs.flushing = false;
-    cs.inflight = undefined;
-    wake();
-    return undefined;
-  }
-
-  // allSettled, not all: one flusher's rejection must not deny the others their completion, and the
-  // aggregate must never reject — the release below depends on it, and there is nobody to catch it.
-  const all = Promise.allSettled(settling).then(results => {
+// allSettled, not all: one flusher's rejection must not deny the others their completion, and the
+// aggregate must never reject — the release below depends on it, and there is nobody to catch it.
+function settled(ps: Promise<void>[]): Promise<void> {
+  return Promise.allSettled(ps).then(results => {
     for (const r of results) {
       if (r.status === 'rejected') console.error('[matbot] context-quiesce flush rejected:', r.reason instanceof Error ? r.reason.message : r.reason);
     }
+  });
+}
+
+function settleEdge(settling: Promise<void>): Promise<void> {
+  const all = settling.then(() => {
     cs.flushing = false;
     cs.inflight = undefined;
     // A stager that announced DURING this settle got `wanted` raised and no edge, and if the machine is
@@ -238,6 +261,14 @@ function sweep(): Promise<void> | undefined {
   });
   cs.inflight = all;
   return all;
+}
+
+// A mark on the function rather than a second set in the shared slot: a sweep in an older copy of this
+// module that knows nothing of it runs the flusher in registration order with the rest — the ordering
+// before the mark existed — instead of never running it.
+const LAST = Symbol.for('matbot.context-switch.last');
+function runsLast(q: Quiescer): boolean {
+  return (q as Quiescer & { [LAST]?: true })[LAST] === true;
 }
 
 /**
@@ -278,19 +309,25 @@ export async function quiesced(): Promise<void> {
  * cannot be built out of `setTimeout` here, because there is no independent clock to wait for: the edge is
  * driven by demand, and re-registration is unbounded demand. Want every edge? Register once and don't
  * unregister — and then be idempotent, since you will be called after every operation.
+ *
+ * **`last`** runs `work` once every other flusher offered the same edge has settled, still before the barrier
+ * lets anyone in. It is for work that changes what the others are working on — the host's `StorageBackend`
+ * swap, which a flusher still reading the outgoing backend (a copy's final pass) must not see land under it.
  */
-export function scheduleAtEdge(work: () => void | Promise<void>): () => void {
+export function scheduleAtEdge(work: () => void | Promise<void>, opts?: { last?: boolean }): () => void {
   let scheduled = false;
   return () => {
     if (scheduled) return;
     scheduled = true;
     // Lowered before `work`, so work that itself stages more (a mount handler registering a service)
     // schedules a fresh edge rather than finding this one still claiming to be pending.
-    onContextQuiesce(un => {
+    const flush: Quiescer = un => {
       un();
       scheduled = false;
       return work();
-    });
+    };
+    if (opts?.last === true) Object.defineProperty(flush, LAST, { value: true });
+    onContextQuiesce(flush);
   };
 }
 

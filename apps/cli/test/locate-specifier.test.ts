@@ -9,7 +9,7 @@ import { locateSpecifier } from '../src/specifiers.js';
 
 // `PluginResolver.locate` answers "where is the code this specifier names" the way the host would load it,
 // for a plugin that takes a specifier as data. The CLI's answer has to be its acquisition rules minus the
-// acquiring: a data-move plugin asked for `@matatbread/matbot-storage-sqlite` in this checkout found
+// acquiring: a storage-copy plugin asked for `@matatbread/matbot-storage-sqlite` in this checkout found
 // nothing, while `plugin add` of the same name loaded it from `plugins/storage/sqlite`.
 
 const repo = fileURLToPath(new URL('../../../', import.meta.url));
