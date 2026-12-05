@@ -134,7 +134,10 @@ plugins added at run time builds that against its own persistence, as the web bu
 
 The seam a future split would use already exists and is deliberately short of acquisition:
 `PluginResolver` (`plugin-api/src/plugin.ts`) is the host-injected `identify`/`version`/`runtimes`, for
-exactly the reason above — host-specific, so injected rather than in the neutral core. Extending it with
+exactly the reason above — host-specific, so injected rather than in the neutral core. Its `locate` is the
+half of acquisition that runs no code: where a specifier's entry module is, by the host's own rules (the
+CLI's includes a checkout's `plugins/` scan and its own install), for a plugin that takes a specifier as
+data. A specifier that would have to be fetched or installed locates nothing. Extending it with
 `acquire()` is the shape to reach for IF a second node host ever needs acquisition without the tools.
 
 ### The `/host` boundary

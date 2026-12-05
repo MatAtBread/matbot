@@ -18,6 +18,12 @@ churn and less likely to affect a consumer who doesn't use them.
   warning and returning `null` as before.
 - **`PluginResolver.runtimes` may reject** when the specifier locates no package (not installed, no such
   path). The loader reports that as the load's failure, with the rejection's message and `code`.
+- **`PluginResolver.locate(specifier)`**: the URL a specifier's entry module would be imported from, by
+  the host's own rules, or `undefined`. For a plugin that takes a plugin specifier as data (a storage
+  plugin to open, a package to name) and must read it as `plugins:` would. Nothing is loaded, fetched or
+  installed: a remote specifier locates nothing. The node resolver locates paths and packages installed
+  where it resolves; the CLI's also finds a checkout's own plugins by package name and the CLI's own
+  install, as `plugin add` does; the web bundle's resolves its baked plugins through the import map.
 
 ### Bug fixes
 

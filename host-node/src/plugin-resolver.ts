@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import type { PluginResolver, Runtime } from '@matatbread/matbot-core';
 import { startDir } from './plugin-description.js';
+import { installedEntry, packageEntry } from './package-entry.js';
 
 const VALID_RUNTIMES: readonly Runtime[] = ['node', 'browser'];
 
@@ -47,6 +48,15 @@ function located(specifier: string, baseDir: string): string | undefined {
  */
 export function nodePluginResolver(baseDir: string): PluginResolver {
   return {
+    // What `nodePluginMembers().loadPlugin` would import: a path's package entry, or a package installed
+    // where `baseDir` resolves. A host that acquires plugins (the CLI) has wider rules and supplies its own.
+    async locate(specifier: string): Promise<string | undefined> {
+      const target = located(specifier, baseDir);
+      if (target === undefined) return installedEntry((specifier.split('?')[0]) ?? specifier, [baseDir]);
+      if (!await access(target).then(() => true, () => false)) return undefined;
+      return packageEntry(target);
+    },
+
     async identify(specifier: string): Promise<string> {
       const bare = (specifier.split('?')[0]) ?? specifier;
       const isPathLike = bare.startsWith('file://') || bare.startsWith('./') ||

@@ -16,7 +16,7 @@ import type { CliOpts }             from './args.js';
 import { resolveBootPrincipal }     from './args.js';
 import { selfVersion, versionBanner } from './banner.js';
 import { runSetupWizard }           from './setup-wizard.js';
-import { resolvePluginSpecifiers, packageNameResolves } from './specifiers.js';
+import { resolvePluginSpecifiers, packageNameResolves, locateSpecifier } from './specifiers.js';
 import { isBackground, stamp, yellow } from './terminal.js';
 import { createPluginTool }         from './plugins/tools/plugin.js';
 import { createProviderTool }       from './plugins/tools/provider.js';
@@ -170,7 +170,7 @@ export async function bootMachine(opts: CliOpts, config: MatbotConfig, configPat
         }
         return unloadPluginFn(name, machine());
       },
-      resolver:   nodePluginResolver(configDir),
+      resolver:   { ...nodePluginResolver(configDir), locate: spec => locateSpecifier(spec, configDir) },
       workdir:    path.join(dotData, 'bash-cwd'),
       // The CLI's layout: relative specifiers and packages resolve beside matbot.yaml, state lives in
       // `.data` beside it. Plugins are handed both and derive neither.

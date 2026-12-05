@@ -1,48 +1,13 @@
-import { readFile } from 'node:fs/promises';
-import { createRequire, stripTypeScriptTypes } from 'node:module';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { stripTypeScriptTypes } from 'node:module';
+import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { getPluginNameForSpecifier, getRegisteredPlugins, unloadPlugin } from '@matatbread/matbot-core';
 import type { HostMembers, MatbotMachine, MatbotPlugin, PromptFn } from '@matatbread/matbot-core';
 import { loadPluginsWithDescriptions, readPluginMeta, type PluginLoadRequest } from './plugin-description.js';
 import { nodePluginResolver } from './plugin-resolver.js';
+import { installedEntry, packageEntry } from './package-entry.js';
 
-/**
- * Given a package exports field (or any nested value), return the first
- * string entry point, preferring "import" > "default" > first value.
- */
-function resolveExportsEntry(value: unknown): string | undefined {
-  if (typeof value === 'string') return value;
-  if (typeof value !== 'object' || value === null) return undefined;
-  const obj = value as Record<string, unknown>;
-  // Subpath map: { ".": ... } → unwrap the "." entry
-  if ('.' in obj) return resolveExportsEntry(obj['.']);
-  // Condition map: prefer import > default > first
-  for (const key of ['import', 'default', ...Object.keys(obj)]) {
-    if (key in obj) return resolveExportsEntry(obj[key]);
-  }
-  return undefined;
-}
-
-/** The import URL of a package directory: its `exports["."]` entry, else the directory itself. So config
- *  can name the package folder rather than a deep `src/` path. */
-export async function packageEntry(dir: string): Promise<string> {
-  try {
-    const pkg  = JSON.parse(await readFile(path.join(dir, 'package.json'), 'utf8')) as Record<string, unknown>;
-    const main = resolveExportsEntry(pkg['exports']);
-    if (typeof main === 'string') return pathToFileURL(path.resolve(dir, main)).href;
-  } catch { /* no package.json or unparseable — import the directory */ }
-  return pathToFileURL(dir).href;
-}
-
-/** The import URL of an installed package, resolved from each of `fromDirs` in turn; undefined when none
- *  has it on disk. */
-export function installedEntry(spec: string, fromDirs: readonly string[]): string | undefined {
-  for (const dir of fromDirs) {
-    try { return pathToFileURL(createRequire(path.join(dir, '_')).resolve(spec)).href; } catch { /* try the next */ }
-  }
-  return undefined;
-}
+export { installedEntry, packageEntry } from './package-entry.js';
 
 /** A load request for `importSpec`, carrying the name, version and runtimes its package.json declares. */
 export async function loadRequest(spec: string, importSpec: string, baseDir: string): Promise<PluginLoadRequest> {
