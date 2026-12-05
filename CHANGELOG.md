@@ -48,6 +48,10 @@ churn and less likely to affect a consumer who doesn't use them.
 
 ### Optional
 
+- **`tool-router`: one noun record per tool.** The noun/width cache was keyed by a hash of each tool's
+  definition, so every revision of a description added a row and none was removed (584 rows for 157 tools
+  in one installation). A record is now keyed by the tool's name and holds the hash it was derived from;
+  a changed description re-derives and replaces it. Records under the old key are removed at boot.
 - **`storage-filesystem`: a file's name can no longer reach outside the file area.** A named file is
   kept at its name under the area, so `../x` wrote beside it; a name, like an id, is now held to
   `fileIdProblem`, and one ending in `.meta.json` (the store's own metadata suffix) is refused too.

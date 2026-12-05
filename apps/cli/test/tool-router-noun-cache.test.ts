@@ -18,7 +18,8 @@ function counting(inner: Store<Rec>, failQuery = false): Store<Rec> & { gets: nu
     gets: 0, queries: 0, sets: 0,
     get:    (id: string) => { s.gets++; return inner.get(id); },
     query:  async (q: StoreQuery): Promise<QueryResult<Rec>> => {
-      s.queries++;
+      // The batch reads; the boot's sweep for records under an old key is its own query, counted apart.
+      if (q.where?.op === 'in') s.queries++;
       if (failQuery) throw new Error('query unavailable');
       return inner.query(q);
     },
@@ -29,17 +30,17 @@ function counting(inner: Store<Rec>, failQuery = false): Store<Rec> & { gets: nu
   return s;
 }
 
-const tool = (name: string): Tool => ({
+const tool = (name: string, description = `Does the ${name} thing`): Tool => ({
   name,
-  description: `Does the ${name} thing`,
+  description,
   inputSchema: { type: 'object', properties: { q: { type: 'string' } } },
   executor: { async *execute() { return undefined; } },
 } as unknown as Tool);
 
 const settle = async (): Promise<void> => { for (let i = 0; i < 40; i++) await new Promise(r => setImmediate(r)); };
 
-async function boot(store: Store<Rec>, names: string[]): Promise<{ derivations: () => number; add: (name: string) => Promise<void> }> {
-  const tools = new Map(names.map(n => [n, tool(n)]));
+async function boot(store: Store<Rec>, names: string[], describe?: (name: string) => string): Promise<{ derivations: () => number; add: (name: string) => Promise<void> }> {
+  const tools = new Map(names.map(n => [n, tool(n, describe?.(n))]));
   let derivations = 0;
   let onChange: ((n: Notification) => void) | undefined;
   const services = {
@@ -115,4 +116,25 @@ test('a query that throws falls back to per-key get, not to deriving every tool'
   const { derivations } = await boot(store, NAMES);
   assert.equal(store.gets, LIBRARY);
   assert.equal(derivations(), 0);
+});
+
+// The record was keyed by a hash of the tool's definition, so each revision of a description added a row and
+// none was ever removed: 584 rows for 157 tools in one installation. It is now one record per tool.
+test('a changed description replaces its tool\'s record rather than adding one', async () => {
+  const inner = await warmed();
+  const { derivations } = await boot(inner, NAMES, n => n === 'alpha' ? 'Does alpha differently' : `Does the ${n} thing`);
+  assert.equal(derivations(), 1, 'only the changed tool re-derived');
+  const all = await inner.query({});
+  assert.equal(all.items.length, LIBRARY);
+  assert.deepEqual(all.items.map(r => r.id).sort(), [...NAMES, 'tool_router_config'].sort());
+});
+
+test('records kept under the old hash key are removed at boot, and nothing else is', async () => {
+  const inner = await warmed();
+  await inner.set('1vnh3r0', { id: '1vnh3r0', version: '1vnh3r0', tool: 'alpha', nouns: 'old' } as Rec);
+  const { derivations } = await boot(inner, NAMES);
+  await settle();
+  assert.equal(derivations(), 0);
+  assert.equal(await inner.get('1vnh3r0'), null);
+  assert.equal((await inner.query({})).items.length, LIBRARY);
 });
