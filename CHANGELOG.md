@@ -9,7 +9,7 @@ filled**, and **Bug fixes** cover `core` (the contract consumers depend on);
 **Optional** covers new or updated plugins, frontends, and apps — more likely to
 churn and less likely to affect a consumer who doesn't use them.
 
-## Unreleased
+## 0.5.3
 
 ### API gaps filled
 
@@ -51,6 +51,13 @@ churn and less likely to affect a consumer who doesn't use them.
   not installed, or that nothing exists at the path, with `ERR_MODULE_NOT_FOUND`. `plugin add` therefore
   no longer removes such an entry from `matbot.yaml` as "a library": it is left to activate once present,
   like any other fixable activation failure.
+- **Media a provider refuses is withdrawn and the model is told, rather than ending the turn.** What an
+  endpoint decodes cannot be known in advance (DeepSeek's Anthropic-compatible endpoint refuses a base64
+  PDF that Anthropic accepts), so a refusal ended the turn with an error the model never saw, and every
+  later turn of that session failed the same way while the file stayed inside the residency budget. Now a
+  provider call refused as `invalid` before anything streamed, on a request carrying session or tool
+  media, is made again once with each item replaced by a note quoting the refusal (`withdrawMedia`). The
+  next turn sends the media again, so an endpoint that starts accepting it is used.
 
 ### Optional
 
@@ -103,21 +110,6 @@ churn and less likely to affect a consumer who doesn't use them.
   A tool-description paragraph over 1000 characters is also left out (the rest of the description is
   kept): tool-router's catalogue of every domain noun, ~4KB on `tool_search`, had greetings answered with
   a description of the tools, and a tool called by the name of one of its nouns.
-
-## 0.5.3
-
-### Bug fixes
-
-- **Media a provider refuses is withdrawn and the model is told, rather than ending the turn.** What an
-  endpoint decodes cannot be known in advance (DeepSeek's Anthropic-compatible endpoint refuses a base64
-  PDF that Anthropic accepts), so a refusal ended the turn with an error the model never saw, and every
-  later turn of that session failed the same way while the file stayed inside the residency budget. Now a
-  provider call refused as `invalid` before anything streamed, on a request carrying session or tool
-  media, is made again once with each item replaced by a note quoting the refusal (`withdrawMedia`). The
-  next turn sends the media again, so an endpoint that starts accepting it is used.
-
-### Optional
-
 - **`function-tools`: a definition missing its closing `}` says so.** The parser reported it as
   `not valid TypeScript (Expression expected)`, about the wrapper's own `)`, with no position, and a model
   rewrote one body over a dozen times looking for the fault elsewhere. A definition that parses once a `}`
