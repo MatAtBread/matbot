@@ -1,16 +1,33 @@
 import { DatabaseSync } from 'node:sqlite';
 import { checkedFileId } from '@matatbread/matbot-plugin-api';
 import type { FileStore, FileHandle, FileMetaData, FileFilter, FilePutOptions, MimeType } from '@matatbread/matbot-plugin-api';
+import type { SqlParam } from './query-sql.js';
 
 const file_table_name = 'file_meta';
+// Not `file_meta` + PARTITION_SUFFIX: that is the partitioned table of a document namespace named
+// `file_meta`. A fixed table must end in neither suffix.
+const partitioned_file_table_name = 'partitioned_file_meta';
 
 export class SQLiteFileStore implements FileStore {
-  private readonly db:     DatabaseSync;
+  private readonly db:    DatabaseSync;
+  private readonly tbl:   string;
+  private readonly part:  string | undefined;
+  // As SQLiteStore: every statement keys through `scope`, so a partitioned file store sees one partition.
+  private readonly scope: string;
+  private readonly scoped: SqlParam[];
 
-  constructor(db: DatabaseSync) {
-    this.db = db;
-    db.exec(`CREATE TABLE IF NOT EXISTS ${file_table_name} (
-      id          TEXT    PRIMARY KEY NOT NULL,
+  /**
+   * The plain file table, or — with a `partition` — that partition's rows of the partitioned one, where
+   * each partition holds its own ids.
+   */
+  constructor(db: DatabaseSync, partition?: string) {
+    this.db     = db;
+    this.part   = partition;
+    this.tbl    = partition === undefined ? file_table_name : partitioned_file_table_name;
+    this.scope  = partition === undefined ? '1' : 'part = ?';
+    this.scoped = partition === undefined ? [] : [partition];
+    const t = this.tbl;
+    const columns = `
       name        TEXT    NOT NULL,
       mime_type   TEXT    NOT NULL,
       size        INTEGER NOT NULL,
@@ -19,13 +36,23 @@ export class SQLiteFileStore implements FileStore {
       session_id  TEXT,
       message_id  TEXT,
       allowed     INTEGER,
-      data        BLOB    NOT NULL
+      data        BLOB    NOT NULL`;
+    db.exec(partition === undefined
+      ? `CREATE TABLE IF NOT EXISTS ${t} (
+      id          TEXT    PRIMARY KEY NOT NULL,${columns}
+    )`
+      : `CREATE TABLE IF NOT EXISTS ${t} (
+      part        TEXT    NOT NULL,
+      id          TEXT    NOT NULL,${columns},
+      PRIMARY KEY (part, id)
     )`);
-    db.exec(`CREATE INDEX IF NOT EXISTS idx_${file_table_name}_name      ON ${file_table_name} (name)`);
-    db.exec(`CREATE INDEX IF NOT EXISTS idx_${file_table_name}_namespace ON ${file_table_name} (namespace)`);
-    db.exec(`CREATE INDEX IF NOT EXISTS idx_${file_table_name}_session   ON ${file_table_name} (session_id)`);
+    db.exec(`CREATE INDEX IF NOT EXISTS idx_${t}_name      ON ${t} (name)`);
+    db.exec(`CREATE INDEX IF NOT EXISTS idx_${t}_namespace ON ${t} (namespace)`);
+    db.exec(`CREATE INDEX IF NOT EXISTS idx_${t}_session   ON ${t} (session_id)`);
     // Add `allowed` to tables created before this column existed; ignore the error if already present.
-    try { db.exec(`ALTER TABLE ${file_table_name} ADD COLUMN allowed INTEGER`); } catch { /* column exists */ }
+    if (partition === undefined) {
+      try { db.exec(`ALTER TABLE ${t} ADD COLUMN allowed INTEGER`); } catch { /* column exists */ }
+    }
   }
 
   async put(
@@ -40,17 +67,20 @@ export class SQLiteFileStore implements FileStore {
     const size = blob.length;
     const id   = (opts?.id !== undefined ? checkedFileId(opts.id) : name) ?? crypto.randomUUID();
     const now  = new Date().toISOString();
+    const t    = this.tbl;
 
     let createdAt: string;
     let prevMeta:  MetaRow | undefined;
     this.db.exec('BEGIN IMMEDIATE');
     try {
-      prevMeta  = this.db.prepare(META_SELECT + ` WHERE id = ?`).get(id) as unknown as MetaRow | undefined;
+      prevMeta  = this.db.prepare(`${this.select()} AND id = ?`).get(...this.scoped, id) as unknown as MetaRow | undefined;
       createdAt = prevMeta?.created_at ?? now;
-      this.db.prepare(`
-        INSERT OR REPLACE INTO ${file_table_name} (id, name, mime_type, size, created_at, namespace, session_id, message_id, allowed, data)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `).run(id, id, mimeType, size, createdAt,
+      const values: SqlParam[] = [id, id, mimeType, size, createdAt];
+      const cols = 'id, name, mime_type, size, created_at, namespace, session_id, message_id, allowed, data';
+      this.db.prepare(this.part === undefined
+        ? `INSERT OR REPLACE INTO ${t} (${cols}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        : `INSERT OR REPLACE INTO ${t} (part, ${cols}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(...this.scoped, ...values,
              opts?.namespace ?? null, opts?.sessionId ?? null, opts?.messageId ?? null,
              opts?.allowed ? 1 : null, blob);
       this.db.exec('COMMIT');
@@ -70,23 +100,23 @@ export class SQLiteFileStore implements FileStore {
   }
 
   async get(id: string): Promise<FileHandle | null> {
-    const row = this.db.prepare(META_SELECT + ` WHERE id = ?`).get(id) as unknown as MetaRow | undefined;
+    const row = this.db.prepare(`${this.select()} AND id = ?`).get(...this.scoped, id) as unknown as MetaRow | undefined;
     return row !== undefined ? this.buildHandle(row) : null;
   }
 
   async getByName(name: string, namespace?: string): Promise<FileHandle | null> {
     const row = namespace !== undefined
-      ? this.db.prepare(META_SELECT + ` WHERE name = ? AND namespace = ?`).get(name, namespace) as unknown as MetaRow | undefined
-      : this.db.prepare(META_SELECT + ` WHERE name = ?`).get(name) as unknown as MetaRow | undefined;
+      ? this.db.prepare(`${this.select()} AND name = ? AND namespace = ?`).get(...this.scoped, name, namespace) as unknown as MetaRow | undefined
+      : this.db.prepare(`${this.select()} AND name = ?`).get(...this.scoped, name) as unknown as MetaRow | undefined;
     return row !== undefined ? this.buildHandle(row) : null;
   }
 
   async delete(id: string): Promise<void> {
-    this.db.prepare(`DELETE FROM ${file_table_name} WHERE id = ?`).run(id);
+    this.db.prepare(`DELETE FROM ${this.tbl} WHERE ${this.scope} AND id = ?`).run(...this.scoped, id);
   }
 
   async *list(filter?: FileFilter): AsyncIterable<FileHandle> {
-    const rows = this.db.prepare(META_SELECT).all() as unknown as MetaRow[];
+    const rows = this.db.prepare(this.select()).all(...this.scoped) as unknown as MetaRow[];
     for (const row of rows) {
       const h = this.buildHandle(row);
       if (filter?.namespace     !== undefined && h.namespace  !== filter.namespace)       continue;
@@ -102,8 +132,13 @@ export class SQLiteFileStore implements FileStore {
     return this.put(name, mimeType, data);
   }
 
+  // Every metadata column except the blob — data is fetched lazily in stream().
+  private select(): string {
+    return `SELECT id, name, mime_type, size, created_at, namespace, session_id, message_id, allowed FROM ${this.tbl} WHERE ${this.scope}`;
+  }
+
   private buildHandle(row: MetaRow): FileHandle {
-    const db = this.db;
+    const { db, tbl, scope, scoped } = this;
     const meta: FileMetaData = {
       id:        row.id,
       version:   row.size.toString(),
@@ -121,16 +156,13 @@ export class SQLiteFileStore implements FileStore {
       stream(_signal?: AbortSignal): AsyncIterable<Uint8Array> {
         const id = row.id;
         return (async function*() {
-          const dataRow = db.prepare(`SELECT data FROM ${file_table_name} WHERE id = ?`).get(id) as unknown as { data: Buffer } | undefined;
+          const dataRow = db.prepare(`SELECT data FROM ${tbl} WHERE ${scope} AND id = ?`).get(...scoped, id) as unknown as { data: Buffer } | undefined;
           if (dataRow !== undefined) yield dataRow.data;
         })();
       },
     };
   }
 }
-
-// Selects all metadata columns except the blob — data is fetched lazily in stream().
-const META_SELECT = `SELECT id, name, mime_type, size, created_at, namespace, session_id, message_id, allowed FROM ${file_table_name}`;
 
 interface MetaRow {
   id:         string;

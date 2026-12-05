@@ -7,6 +7,20 @@ import { SQLiteStore, quoteIdent, TABLE_SUFFIX } from './store.js';
 import { SQLiteFileStore } from './file-store.js';
 import { classified } from './failure.js';
 
+/**
+ * The database a backend over `dotData` keeps everything in, opened as this plugin opens it. Exported so a
+ * backend composing these stores itself (a partitioning one) shares the file, and the plain backend can
+ * be swapped for it and back over the same data.
+ */
+export function openDatabase(dotData: string): DatabaseSync {
+  mkdirSync(dotData, { recursive: true });
+  const db = new DatabaseSync(join(dotData, 'matbot.db'));
+  // WAL mode: readers don't block writers and vice versa.
+  db.exec('PRAGMA journal_mode=WAL');
+  db.exec('PRAGMA synchronous=NORMAL');
+  return db;
+}
+
 export class SQLiteStorageBackend implements StorageBackend {
   private readonly db: DatabaseSync;
   readonly fileStore:  FileStore;
@@ -17,12 +31,7 @@ export class SQLiteStorageBackend implements StorageBackend {
   }
 
   static open(dotData: string): Promise<SQLiteStorageBackend> {
-    mkdirSync(dotData, { recursive: true });
-    const db = new DatabaseSync(join(dotData, 'matbot.db'));
-    // WAL mode: readers don't block writers and vice versa.
-    db.exec('PRAGMA journal_mode=WAL');
-    db.exec('PRAGMA synchronous=NORMAL');
-    return Promise.resolve(new SQLiteStorageBackend(db));
+    return Promise.resolve(new SQLiteStorageBackend(openDatabase(dotData)));
   }
 
   createStore<T extends { id: string; version: string }>(namespace: string): Store<T> {

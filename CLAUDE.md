@@ -537,6 +537,15 @@ need hoisting out of the plugin that currently implements it. `storage/profiles`
 the filesystem one; it composes `FilesystemStorageBackend` directly rather than wrapping the active
 service, and therefore does not combine with SQLite or any other backend.
 
+**What is not the medium is exported, and a backend over another medium composes it.** `ProfileRouter`
+(the registry, routing an operation to a partition, the shared-in index `visible` answers from, the
+share/copy preconditions) and `installProfileServices` (the tools, `WatchVisibility`, `FilePartition`)
+are the profiles plugin's; a backend supplies where a partition's documents and files are and what
+sharing is. `matbot-storage-sqlite-profiles` (its own repository) is the SQLite one, built from
+`storage-sqlite`'s stores, which take an optional `partition` (rows keyed by partition and id, in tables
+the plain backend never lists), and its `queryDocs`, which pushes a StoreQuery down over any row source —
+a partition's own rows UNIONed with those shared into it.
+
 ---
 
 ## Security principal

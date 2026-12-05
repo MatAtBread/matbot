@@ -68,6 +68,18 @@ churn and less likely to affect a consumer who doesn't use them.
   over the installation's data directory again whenever that backend comes back into force. It no longer
   displaces another backend when hot-loaded over one: it partitions only the filesystem backend, and says
   it is inactive otherwise.
+- **`storage-sqlite`: its pieces are exported, for a backend composing them differently over the same
+  database.** `openDatabase(dataDir)` opens `matbot.db` as the plugin does; `SQLiteStore` and
+  `SQLiteFileStore` take an optional `partition`, a store over that partition's rows of a table keyed by
+  partition and id (`<ns>_partition`, `partitioned_file_meta`), which `namespaces()` never lists;
+  `queryDocs(db, source, query)` answers a StoreQuery by SQL over any source yielding `id` and `doc`,
+  such as a UNION; and `compileFilter`, `compileOrderBy`, `quoteIdent` and `classified`.
+- **`storage-profiles`: the half that is not the filesystem is exported.** `ProfileRouter` holds the
+  profile registry, routing, the shared-in index `visible()` reads and the share/copy preconditions;
+  `installProfileServices(machine)` registers the `profile_action` and `share` tools, `WatchVisibility`
+  and `FilePartition` for whichever profiles backend is in force. The filesystem backend is now its
+  symlink mechanics over these, and a profiles backend over another medium needs only its own half
+  (`@matatbread/matbot-storage-sqlite-profiles`, a separate package).
 - **`storage-filesystem`: `filesystemRoot(backend)`** reads the directory a filesystem backend keeps its
   documents in (a `Symbol.for` brand, so it holds across a hot reload and through the host's proxy), or
   `undefined` for any other backend.

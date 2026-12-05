@@ -41,8 +41,12 @@ The shared surface is `ProfileDirectory`, and consumers reach it by duck-typing 
 `asProfileDirectory(services.StorageBackend)`, method presence, never `instanceof`, so it survives hot
 reload and follows swaps. The check takes `unknown` and is purely structural, so **any** backend exposing
 that shape is picked up by the existing `profile_action`/`share` tools and the `WatchVisibility` layer,
-with no import from this package and no change to `plugin-api`. A partitioning SQLite backend is therefore
-a thing someone can write; it just isn't this plugin.
+with no import from this package and no change to `plugin-api`.
+
+What is not the medium is exported for exactly that: `ProfileRouter` (the registry, routing, the shared-in
+index and the share/copy preconditions) and `installProfileServices` (the tools, `WatchVisibility`,
+`FilePartition`). This plugin is the filesystem's half over them; `@matatbread/matbot-storage-sqlite-profiles`
+is SQLite's, partitioning rows of one database and sharing by a row instead of a symlink.
 
 **Consequence: this plugin does not combine with another storage backend.** Only one backend is ever
 active. Configure this alongside (say) `matbot-storage-sqlite` and whichever loses still opens its
