@@ -1,5 +1,5 @@
 import { refusalMessage, type PluginSettings, type Tool, type ToolContext, type ToolContract, type ToolResultOf } from '@matatbread/matbot-plugin-api';
-import { DEFAULT_GATE_SETTINGS_NS, EVERYWHERE, SESSION_STORE_KEY, denyKey, isPolicyOption, migratedFor, persistSessionMemory, rememberStanding, serialised, sessionMemory, toScopedAnswers, type ScopedAnswers, type StandingAnswer } from './gate.js';
+import { DEFAULT_GATE_SETTINGS_NS, EVERYWHERE, SESSION_STORE_KEY, answersFor, denyKey, isPolicyOption, migratedFor, persistSessionMemory, rememberStanding, serialised, sessionMemory, toScopedAnswers, type ScopedAnswers, type StandingAnswer } from './gate.js';
 
 /** A standing answer in force for one gate in one scope: `always` allows every subject, `subjects` allows
  *  exactly those. There is no arm for "no answer" — a gate with none simply is not reported, because an
@@ -128,13 +128,14 @@ const named = (e: GateEntry): string =>
   (e.session !== undefined ? ` in ${e.session}` : '');
 
 export function makeGateActionTool(settings: PluginSettings): Tool<ToolResultOf<'gate_action'>> {
-  // Every standing answer in force in settings, in ONE document read: `entries()` layers the stored document
-  // over the installation's configured defaults exactly as `get` does, so an answer an install SHIPPED is
-  // listed beside one someone gave at a prompt. A value that is not a scoped answer is simply not one, so a
-  // stray key (or one of the policy's own `#` options) is never reported as a permission.
+  // Every standing answer in force in settings, in ONE document read: the policy's own store, which combines
+  // the stored answers with the installation's configured ones scope by scope exactly as the policy reads
+  // them, so an answer an install SHIPPED is listed beside one someone gave at a prompt. Resolved per call,
+  // being registered by the policy, which need not be built first. A value that is not a scoped answer is
+  // simply not one, so a stray key (or one of the policy's own `#` options) is never reported as a permission.
   const stored = async (): Promise<Map<string, ScopedAnswers>> => {
     const found = new Map<string, ScopedAnswers>();
-    for (const [key, value] of Object.entries(await settings.entries())) {
+    for (const [key, value] of Object.entries(await answersFor(settings).entries())) {
       if (isPolicyOption(key)) continue;
       const answers = toScopedAnswers(value);
       if (answers !== undefined) found.set(key, answers);
@@ -152,27 +153,35 @@ export function makeGateActionTool(settings: PluginSettings): Tool<ToolResultOf<
   // read for the listing (an answer given meanwhile, another clear), and writing back a filtered STALE map
   // would restore a subject someone else removed — on an allow, a grant nobody gave. `whole` deletes the key,
   // reverting to the configured default; otherwise only the named subjects go, scope by scope, and a scope
-  // allowing every subject goes only when that is what was named.
+  // allowing every subject goes only when that is what was named. What is left is written through the
+  // policy's store, which keeps only what differs from the configuration.
   interface Removal { every: boolean; subjects: Set<string> }
   const removeStored = (key: string, whole: boolean, scopes: ReadonlyMap<string, Removal>): Promise<void> =>
     serialised(async () => {
       if (whole) { await settings.delete(key); return; }
-      const current = toScopedAnswers(await settings.get<unknown>(key));
+      const answers = answersFor(settings);
+      const current = toScopedAnswers(await answers.get(key));
       if (current === undefined) return;
+      const configured = answers.configured(key);
       const next = new Map(current);
       for (const [scope, { every, subjects }] of scopes) {
         const answer = next.get(scope);
-        if (answer === true) { if (every) next.delete(scope); continue; }
+        if (answer === true) {
+          if (!every) continue;
+          // Forgetting "every subject" reverts the scope to the subjects configured there, unless "every
+          // subject" is itself what is configured — that one is forgotten, so the scope asks.
+          const floor = configured?.get(scope);
+          if (floor !== undefined && floor !== true) next.set(scope, floor); else next.delete(scope);
+          continue;
+        }
         if (answer !== undefined) next.set(scope, answer.filter(s => !subjects.has(s)));
       }
-      // Stored, not deleted — including when the answers came from `default_settings:`: the result is an
-      // override that keeps the rest and drops these subjects, which is what was asked for. An empty list is
-      // stored too; it means "ask about every subject", a different fact from "revert to the configured
-      // default".
-      // A key left with no scope at all held only "every subject" answers, and forgetting those reverts to
-      // the configured default, as forgetting the whole gate does.
-      if (next.size === 0) await settings.delete(key);
-      else if (JSON.stringify([...next]) !== JSON.stringify([...current])) await settings.set(key, Object.fromEntries(next));
+      // Forgetting a subject the installation configured is an override that keeps the rest of the scope
+      // and drops it, which is what was asked for: the store keeps it as the scope's stored answer. A subject
+      // someone gave is simply gone, and a scope left as configured is not stored at all. Without the
+      // policy's readers, an emptied list is stored (it says "ask", which is not "revert to the configured
+      // default") and a key left with no scope is deleted, reverting it whole.
+      if (JSON.stringify([...next]) !== JSON.stringify([...current])) await answers.set(key, Object.fromEntries(next));
     });
 
   const removeHeld = (key: string, whole: boolean, scopes: ReadonlyMap<string, Removal>): void => {
@@ -361,7 +370,7 @@ export function makeGateActionTool(settings: PluginSettings): Tool<ToolResultOf<
           }
           if (refusals.length > 0) parts.push(...refusals);
           if (stayed.length > 0) {
-            parts.push(`Still in force from the installation's configured defaults, which this tool cannot change: ${stayed.map(named).join('; ')}. Change those in the installation's default settings for '${DEFAULT_GATE_SETTINGS_NS}' (the CLI's \`default_settings:\`).`);
+            parts.push(`Still in force from the installation's configured defaults, which forgetting a whole gate returns to: ${stayed.map(named).join('; ')}. Clear one by its id ("list" gives it) to override it here, or change them in the installation's default settings for '${DEFAULT_GATE_SETTINGS_NS}' (the CLI's \`default_settings:\`).`);
           }
           if (unknown.length > 0) parts.push(`No entry has id ${unknown.join(', ')} — it may have been cleared already; "list" again for current ids.`);
           if (parts.length === 0) {
@@ -404,7 +413,7 @@ export function makeGateActionTool(settings: PluginSettings): Tool<ToolResultOf<
           }
           const key = denyKey(gate);
           const what = subject !== undefined ? `"${subject}" at ${gate}` : `EVERY ${gate}`;
-          const held = toScopedAnswers(await settings.get<unknown>(key))?.get(EVERYWHERE);
+          const held = toScopedAnswers(await answersFor(settings).get(key))?.get(EVERYWHERE);
           if (held === true || (subject !== undefined && held?.includes(subject) === true)) {
             yield { type: 'result', value: { message: `${what} is already denied everywhere${held === true && subject !== undefined ? ` (every subject of ${gate} is)` : ''}; nothing was changed.` } };
             return;

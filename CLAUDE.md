@@ -267,7 +267,9 @@ every existing `clear` action already meant.
 
 Merging is per **key**; a value is opaque (the only addressable unit `PluginSettings` has, and deep
 merge has no bounded semantics). No `${NAME}` resolution — secrets are the Vault's, and resolving at
-`get` time would give the settings facade a Vault dependency.
+`get` time would give the settings facade a Vault dependency. The default permission policy is the one
+reader that combines the two more finely, and does it itself rather than through the facade (see
+*Permission gates*: a gate's answers combine scope by scope).
 
 **The defaults are consulted INSIDE `makePluginSettings`, not passed to it.** A parameter is a thing a
 call site forgets with no error and no symptom, and one already would: the web bundle builds its own
@@ -928,6 +930,21 @@ where it stays until forgotten, sessions never being deleted. `gate_action sessi
 it decides how long an answer a human gave is kept, never what is allowed, and switching to `settings`
 moves the answers already held in memory so they survive the restart the switch is for. Memory is keyed by principal as well as
 session, because a session can be shared and one principal's answer for their work is not another's.
+
+**Configured and stored answers combine scope by scope.** Settings layer per key, and a gate's key is
+a map of scopes, so per key an answer given for one subject everywhere hid an installation's
+`'#http': true` for that gate, which is the exact answer that lets a dashboard call it unattended, and
+clearing that answer stored `'*': []`, which hid it just the same. So the policy reads the stored
+document and the configured defaults apart (`HostGate.create`'s `stored`, and core's own
+`configuredSettingsData`) and combines them per scope: a stored scope replaces the configured one for that
+scope alone. Writes go through the same store (`AnswerStore`, shared with `gate_action` by the settings
+it is built over, as the migration is) and keep only what differs from the configuration: a scope left
+as configured is not stored, so a later edit of the yaml applies to it; a configured scope taken away is
+stored as `[]` (ask); a key with nothing left to say is deleted. Answering a scope still writes that
+scope's configured subjects with the new one, since within a scope the list is the unit. Forgetting a
+stored "every subject" reverts its scope to the subjects configured there. Deleting the key is still how
+a gate reverts to its configuration whole. A policy built without both readers (`createDefaultGate(settings,
+previous)`) keeps the per-key layering.
 
 **The most specific answer wins**, and the policy still parses nothing to find it: the call site lists an
 act's subjects narrowest first, so a match ranks by how far below the stored subject the nearest subject it

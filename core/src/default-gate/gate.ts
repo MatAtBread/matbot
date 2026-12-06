@@ -86,6 +86,95 @@ function scopedOf(key: string, value: unknown): ScopedAnswers | undefined {
   return toScopedAnswers(value);
 }
 
+// ── Standing answers, scope by scope over the configured ones ─────────────────
+
+/**
+ * A gate key's answers as the policy reads and writes them. Settings layer per KEY — a stored key hides the
+ * configured value wholesale — and a gate key is a map of scopes, so answering for one subject everywhere
+ * hid an installation's `'#http': true` for that gate, and so did clearing that answer again (an emptied
+ * scope is stored, to say "ask"). Here the unit is the SCOPE: a stored scope replaces the configured one for
+ * that scope alone, and the other configured scopes stay live from the installation's config.
+ *
+ * Writing stores only what differs from the configuration, scope by scope: a scope equal to the configured
+ * one is not stored (a later edit of the config then applies to it), a configured scope taken away is stored
+ * as `[]` (ask), and a key with nothing left to say is deleted. Deleting a key is still how a gate reverts
+ * to its configured answers whole.
+ */
+export interface AnswerStore {
+  /** One key's value in force: its scopes, configured and stored combined. */
+  get(key: string): Promise<unknown>;
+  /** Every key's value in force, as {@link get} reads each. */
+  entries(): Promise<Record<string, unknown>>;
+  /** Make `value` the key's value in force, storing only what differs from the configuration. */
+  set(key: string, value: Readonly<Record<string, unknown>>): Promise<void>;
+  /** The key's configured scopes alone; `undefined` where this store cannot tell them from stored ones. */
+  configured(key: string): ScopedAnswers | undefined;
+}
+
+const isScopeMap = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
+
+/** One key: stored scopes over configured ones where both are scope maps, else the stored value whole. */
+function combined(configured: unknown, stored: unknown, isStored: boolean): unknown {
+  if (!isStored) return configured;
+  return isScopeMap(configured) && isScopeMap(stored) ? { ...configured, ...stored } : stored;
+}
+
+/** Two answers that admit the same subjects. Absent is `[]`: either way nothing is answered, so it is asked. */
+function sameAnswer(a: unknown, b: unknown): boolean {
+  const x = toStandingAnswer(a) ?? [], y = toStandingAnswer(b) ?? [];
+  if (x === true || y === true) return x === y;
+  const xs = new Set(x), ys = new Set(y);
+  return xs.size === ys.size && [...xs].every(s => ys.has(s));
+}
+
+/**
+ * The scope-by-scope store over `settings`, given readers for what is stored and what is configured, each
+ * alone. Without both it is the plain layered settings — a stored key wins over the configured one whole —
+ * which is what a policy built without them (`createDefaultGate(settings, previous)`) has always had.
+ */
+export function answerStore(
+  settings:    PluginSettings,
+  stored?:     () => Promise<Record<string, unknown>>,
+  configured?: () => Readonly<Record<string, unknown>>,
+): AnswerStore {
+  if (stored === undefined || configured === undefined) {
+    return {
+      get:        key => settings.get<unknown>(key),
+      entries:    () => settings.entries(),
+      set:        (key, value) => Object.keys(value).length === 0 ? settings.delete(key) : settings.set(key, value),
+      configured: () => undefined,
+    };
+  }
+  return {
+    async get(key) {
+      const held = await stored();
+      return combined(configured()[key], held[key], key in held);
+    },
+    async entries() {
+      const held = await stored(), floor = configured();
+      const out: Record<string, unknown> = { ...floor, ...held };
+      for (const key of Object.keys(held)) if (key in floor) out[key] = combined(floor[key], held[key], true);
+      return out;
+    },
+    async set(key, value) {
+      const floor = configured()[key];
+      const base = isScopeMap(floor) ? floor : {};
+      const differs: Record<string, unknown> = {};
+      for (const [scope, answer] of Object.entries(value)) if (!sameAnswer(answer, base[scope])) differs[scope] = answer;
+      for (const [scope, answer] of Object.entries(base)) if (!(scope in value) && !sameAnswer(answer, [])) differs[scope] = [];
+      if (Object.keys(differs).length === 0) await settings.delete(key);
+      else await settings.set(key, differs);
+    },
+    configured: key => toScopedAnswers(configured()[key]),
+  };
+}
+
+// Each policy's answer store, by the settings it was built over, so `gate_action` — built separately, over
+// the same settings — reads and writes scope by scope exactly as the policy does. Only a policy given both
+// readers registers one, so a composing policy built without them cannot replace the host's.
+const answerStores = new WeakMap<PluginSettings, AnswerStore>();
+export const answersFor = (settings: PluginSettings): AnswerStore => answerStores.get(settings) ?? answerStore(settings);
+
 /**
  * Serialises every standing-answer write by this policy — the gate's and `gate_action`'s — across
  * gate instances.
@@ -138,14 +227,15 @@ export function sessionMemory(): Map<string, Map<string, StandingAnswer>> {
  * how many answers (session × key) moved.
  */
 export function persistSessionMemory(settings: PluginSettings): Promise<number> {
+  const answers = answersFor(settings);
   return serialised(async () => {
     const sessions = sessionMemory();
     let moved = 0;
     for (const [session, keys] of sessions) {
       for (const [key, answer] of keys) {
-        const current = new Map(toScopedAnswers(await settings.get<unknown>(key)));
+        const current = new Map(toScopedAnswers(await answers.get(key)));
         current.set(session, answer === true ? true : answer.reduce<StandingAnswer>(adding, current.get(session) ?? []));
-        await settings.set(key, Object.fromEntries(current));
+        await answers.set(key, Object.fromEntries(current));
         moved++;
       }
     }
@@ -158,15 +248,17 @@ export function persistSessionMemory(settings: PluginSettings): Promise<number> 
  * Add `subject` to the answers stored under `key` in `scope`, inside the write queue.
  *
  * Re-read INSIDE the queue: the answers may have grown since the prompt was rendered (a concurrent answer,
- * given first). Persist the answers IN EFFECT plus this one, never this one alone — they may come from
- * `default_settings`, and a stored key wins over the floor wholesale, so writing just the new subject would
- * silently start asking again about everything the install had exempted.
+ * given first). The scope's answers IN EFFECT plus this one, never this one alone — they may come from
+ * `default_settings`, and a stored scope replaces the configured one, so writing just the new subject would
+ * silently start asking again about everything the install had exempted there. The other scopes are
+ * written as they are in force, which the store keeps only where they differ from the configuration.
  */
 export function rememberStanding(settings: PluginSettings, key: string, scope: string, subject: string | true): Promise<void> {
+  const answers = answersFor(settings);
   return serialised(async () => {
-    const current = new Map(toScopedAnswers(await settings.get<unknown>(key)));
+    const current = new Map(toScopedAnswers(await answers.get(key)));
     current.set(scope, adding(current.get(scope), subject));
-    await settings.set(key, Object.fromEntries(current));
+    await answers.set(key, Object.fromEntries(current));
   });
 }
 
@@ -408,8 +500,18 @@ export const migratedFor = (settings: PluginSettings): Promise<void> => migratio
  * `stored` reads the namespace's stored document alone, for the one-off migration of answers written in the
  * unscoped format: read from the stored document, so a configured default is never copied into it. Without
  * it nothing is migrated, and an unscoped stored answer is ignored and warned about like a configured one.
+ *
+ * `configured` reads the installation's configured answers alone. With both readers, answers are combined
+ * scope by scope ({@link AnswerStore}); without either, a stored key replaces the configured one whole.
  */
-export function createDefaultGate(settings: PluginSettings, previous?: PermissionGate, stored?: () => Promise<Record<string, unknown>>): PermissionGate {
+export function createDefaultGate(
+  settings:    PluginSettings,
+  previous?:   PermissionGate,
+  stored?:     () => Promise<Record<string, unknown>>,
+  configured?: () => Readonly<Record<string, unknown>>,
+): PermissionGate {
+  const standing = answerStore(settings, stored, configured);
+  if (stored !== undefined && configured !== undefined) answerStores.set(settings, standing);
   // Once per principal, settings being partitioned by principal where a backend does that. Awaited by every
   // read, so nothing decides on a document still in the old format. Removed in 0.6.0. A failure is reported and not retried
   // per call — the unscoped answers then fall to the warning, which says what to do.
@@ -434,12 +536,12 @@ export function createDefaultGate(settings: PluginSettings, previous?: Permissio
     req.fallback ? permitted('fallback') : refused('fallback');
 
   return {
-    // One `entries()` read — the whole namespace, layered over the configured floor — and this session's
+    // One `entries()` read — the whole namespace, configured and stored combined scope by scope — and this session's
     // memory as it stands, so the returned function consults only what was read. The displaced gate's
     // snapshot is taken beside it, so a nothing-stored answer delegates exactly as `decide` does.
     async snapshot(context) {
       await migrated();
-      const [entries, before] = await Promise.all([settings.entries(), previous?.snapshot(context)]);
+      const [entries, before] = await Promise.all([standing.entries(), previous?.snapshot(context)]);
       const held = new Map([...sessionMemory()].map(([s, keys]) => [s, new Map(keys)]));
       const read = (key: string): ScopedAnswers | undefined => inEffect(scopedOf(key, entries[key]), key, context, held);
       return req => standingDecision(read, req, context) ?? before?.(req) ?? fallback(req);
@@ -448,7 +550,7 @@ export function createDefaultGate(settings: PluginSettings, previous?: Permissio
     async decide(req, ask, context) {
       await migrated();
       const keys = [req.gate, denyKey(req.gate)];
-      const values = await Promise.all(keys.map(k => settings.get<unknown>(k)));
+      const values = await Promise.all(keys.map(k => standing.get(k)));
       const held = sessionMemory();
       const answers = new Map(keys.map((k, i) => [k, inEffect(scopedOf(k, values[i]), k, context, held)]));
       const known = standingDecision(k => answers.get(k), req, context);

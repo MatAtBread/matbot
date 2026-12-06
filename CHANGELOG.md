@@ -40,6 +40,16 @@ churn and less likely to affect a consumer who doesn't use them.
 
 ### Bug fixes
 
+- **A standing permission answer no longer hides the installation's answers for other scopes.** The
+  default policy read a gate's stored answers in place of its configured ones whole, so answering
+  "Always" for one subject hid a configured `'#http': true` for that gate, and clearing that answer
+  stored `'*': []`, which hid it just the same: a dashboard calling the gate over `POST /tools/:name` was
+  refused with the configuration plainly allowing it. Configured and stored answers now combine scope by
+  scope (`'*'`, a session, a door), and a write stores only what differs from the configuration: a scope
+  left as configured is not stored, so later edits of `default_settings` apply to it; a configured
+  answer forgotten is stored as an override for its scope alone; a gate with nothing left to override is
+  deleted. Forgetting a stored "every subject" reverts its scope to the subjects configured there.
+  `gate_action` lists and clears through the same store.
 - **Unloading a displaced storage plugin no longer reverts the backend in force to the host's.** A
   displaced backend is closed by the swap, so its plugin holds nothing to withdraw; but the pre-scanned
   plugin was attributed without its backend, and a plugin's record of what it registered was dropped

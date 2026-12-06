@@ -81,11 +81,18 @@ const lateBoundNotifier: Notifier = {
   consume:   (handler, signal, filter) => settingsNotifier?.consume(handler, signal, filter),
 };
 
+/** The install's configured defaults for one namespace, alone: the other half of {@link storedSettingsData},
+ *  for a reader that combines the two more finely than per key. Read when called, like the layering. */
+export function configuredSettingsData(namespace: string): () => Readonly<Record<string, unknown>> {
+  return () => installDefaults.get(namespace) ?? {};
+}
+
 /**
  * What is STORED for a namespace, with no installation default layered under it — for a one-off migration of
  * a stored format, which must rewrite what was written and never copy a configured default into the stored
- * document (the seeding {@link makePluginSettings} refuses). Not a `PluginSettings` method: a plugin has no
- * business telling a configured value from a stored one, which is the whole design of the layering.
+ * document (the seeding {@link makePluginSettings} refuses), and for a host's own policy that combines the
+ * two more finely than per key (the default gate, scope by scope). Not a `PluginSettings` method: a plugin
+ * has no business telling a configured value from a stored one, which is the whole design of the layering.
  */
 export function storedSettingsData(rawStore: Store<SettingsDoc>, namespace: string): () => Promise<Record<string, unknown>> {
   const id = slugSettingsNamespace(namespace);

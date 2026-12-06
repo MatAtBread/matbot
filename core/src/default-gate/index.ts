@@ -18,6 +18,7 @@
 import type { PluginSettings, Tool } from '@matatbread/matbot-plugin-api';
 import { makeGateActionTool } from './tool.js';
 import { createDefaultGate, DEFAULT_GATE_SETTINGS_NS } from './gate.js';
+import { configuredSettingsData } from '../settings.js';
 
 export { createDefaultGate, denyKey, toStandingAnswer, toScopedAnswers, DEFAULT_GATE_SETTINGS_NS, EVERYWHERE, SESSION_STORE_KEY } from './gate.js';
 export type { StandingAnswer, ScopedAnswers } from './gate.js';
@@ -33,6 +34,7 @@ export function createGateTools(settings: PluginSettings): Tool[] {
 /** The policy in the shape `assembleMachine` takes as `gate`, and its default. */
 export const defaultGate = {
   namespace: DEFAULT_GATE_SETTINGS_NS,
-  create:    (settings: PluginSettings, stored: () => Promise<Record<string, unknown>>) => createDefaultGate(settings, undefined, stored),
+  create:    (settings: PluginSettings, stored: () => Promise<Record<string, unknown>>) =>
+    createDefaultGate(settings, undefined, stored, configuredSettingsData(DEFAULT_GATE_SETTINGS_NS)),
   tools:     createGateTools,
 };
