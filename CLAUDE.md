@@ -872,6 +872,14 @@ therefore render `refusalMessage(decision)`, which names the layer and — for t
 the turn can change — says there is nothing here to work around. `fallback` deliberately says the
 opposite, because that one *can* change: a human present, or a standing answer.
 
+**A refusal by the policy names what an answer would be stored under.** The host stamps the qualified
+`gate` and the `subject` on every decision `ctx.gate` and `ctx.gateSnapshot()` return, and
+`refusalMessage` names them for `fallback`, `configuration` and a policy's own layers, not for a person's
+no, which nothing in the policy would change. The host stamps them, never the policy, because only the host
+qualifies the gate; a policy's own value is overwritten. Without them a caller at a door with nobody behind
+it (a dashboard over `POST /tools/:name`) read "nobody could be asked" and had to guess which gate, and the
+only record of it was a server log line.
+
 The vocabulary is **open** (`PermissionSource` is `… | (string & {})`): a replacement policy has layers
 of its own (`user-stored-preference`, an org directory, a rule table) and a closed union would mean a
 policy could not report truthfully without a plugin-api change. So nothing switches on `source` for an

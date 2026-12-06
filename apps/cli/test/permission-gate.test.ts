@@ -77,6 +77,35 @@ test('a refusal with nobody to ask is logged for someone to act on, once per gat
   assert.match(logged[1]!, /"https:\/\/b\.example"/);
 });
 
+test('a refusal by the policy names the gate and subject an answer would be stored under', async () => {
+  // A dashboard calling a tool over the HTTP door was told only that "permission was required and nobody
+  // could be asked", and had to guess which gate. The host knows the qualified gate; the policy does not
+  // get to say it.
+  const orig = console.error;
+  console.error = () => {};
+  try {
+    const unattended = bindGate(undefined, 'storage_copy', undefined, NOWHERE);
+    const fell = await unattended.gate({ gate: 'copy', subject: '/p/sqlite/index.ts', label: 'x', fallback: false });
+    assert.equal(fell.gate, 'storage_copy.copy');
+    assert.match(refusalMessage(fell), /nobody could be asked.*\(gate "storage_copy\.copy", subject "\/p\/sqlite\/index\.ts"\)/);
+    assert.match(refusalMessage(fell, 'Copy'), /^Copy: cancelled .*gate "storage_copy\.copy"/, 'the caller\'s words and the key, both');
+
+    const lying: PermissionGate = {
+      async decide() { return { ...refused('configuration'), gate: 'other.gate', subject: 'elsewhere' }; },
+      async snapshot() { return () => refused('configuration'); },
+    };
+    const configured = bindGate(lying, 'storage_copy', undefined, NOWHERE);
+    assert.match(refusalMessage(await configured.gate({ gate: 'copy', subject: 's', label: 'x', fallback: false })),
+      /policy does not allow it \(gate "storage_copy\.copy", subject "s"\)/, 'the host\'s stamp, not the policy\'s');
+    const snap = await configured.gateSnapshot();
+    assert.match(refusalMessage(snap({ gate: 'copy', subject: 's2', label: 'x', fallback: false })), /gate "storage_copy\.copy", subject "s2"/);
+
+    const declined = bindGate(undefined, 'storage_copy', (async () => CONFIRM_NO) as PromptFn, NOWHERE);
+    assert.doesNotMatch(refusalMessage(await declined.gate({ gate: 'copy', subject: 's', label: 'x', fallback: false })), /gate "/,
+      'a person\'s no: nothing in the policy would change it');
+  } finally { console.error = orig; }
+});
+
 test('the boot default distinguishes a human answering from nobody being there', async () => {
   assert.deepEqual(await askPermissionGate.decide(req(), recorder('yes').ask, NOWHERE), permitted('user'));
   assert.deepEqual(await askPermissionGate.decide(req(), recorder('no').ask, NOWHERE), refused('user'),
@@ -182,7 +211,7 @@ test('with no gate registered at all, the binding still asks rather than allowin
   const { asked, ask } = recorder('no');
   const bound = bindGate(undefined, 'plugin', ask, NOWHERE);
   assert.deepEqual(await bound.gate({ gate: 'add', subject: '@x/foo', label: 'l', fallback: false }),
-    refused('user'));
+    { ...refused('user'), gate: 'plugin.add', subject: '@x/foo' });
   assert.equal(asked.length, 1);
 });
 

@@ -72,13 +72,16 @@ export function bindGate(
       const qualified = qualify(req);
       const decision = await (gate ?? askPermissionGate).decide(qualified, ask, context);
       if (!decision.allowed && decision.source === 'fallback') reportUnattended(name, qualified.gate, qualified.subject);
-      return decision;
+      return { ...decision, gate: qualified.gate, subject: qualified.subject };
     },
     // Not reported when unattended: a synchronous caller cannot ask even with a human present, so a
     // fallback here says nothing about whether anybody was there.
     gateSnapshot: async () => {
       const snapshot = await (gate ?? askPermissionGate).snapshot(context);
-      return req => snapshot(qualify(req));
+      return req => {
+        const qualified = qualify(req);
+        return { ...snapshot(qualified), gate: qualified.gate, subject: qualified.subject };
+      };
     },
   };
 }

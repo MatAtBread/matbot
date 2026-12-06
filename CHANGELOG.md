@@ -32,6 +32,11 @@ churn and less likely to affect a consumer who doesn't use them.
   another was badged `StorageBackend` exactly like the one serving.
 - **`about_matbot` reports `services`:** every service in force (`StorageBackend`, `Vault`, …) and the
   plugin providing it, or `(host)`. "Which storage backend is in use?" had no tool that answered it.
+- **A refusal says which gate and subject refused it.** `PermissionDecision` gains optional `gate` and
+  `subject`, stamped by the host on what `ctx.gate` and `ctx.gateSnapshot()` return (a policy's own values
+  are overwritten), and `refusalMessage` names them when the policy refused rather than a person: nobody
+  could be asked, a standing answer, or a policy's own layer. A call over `POST /tools/:name` was told only
+  "nobody could be asked", and which gate needed a standing answer was in the server log alone.
 
 ### Bug fixes
 
