@@ -211,9 +211,9 @@ export interface MatbotServices {
    *  `file-ref` degrades to the converters' `[Attached file: x]` note. A text-only deployment is
    *  unaffected either way. See {@link MediaStore}. */
   readonly MediaStore?: MediaStore | undefined;
-  /** Optional bound on how long model-authored code may compute synchronously (node's runner: only up to
-   *  its first await). Registered by a plugin, `@matatbread/matbot-function-runner-node`; absent ⇒ such
-   *  code runs unbounded, as it must where synchronous code cannot be interrupted.
+  /** Optional: where model-authored code runs, and what bounds it (node's runner: a worker thread per
+   *  call, stopped when it stops yielding). Registered by a plugin, `@matatbread/matbot-function-runner-node`;
+   *  absent ⇒ such code runs unbounded on the host's own loop, as it must where nothing can interrupt it.
    *  See {@link FunctionRunner}. */
   readonly FunctionRunner?: FunctionRunner | undefined;
   /** Appends messages to a session once no turn holds it — and submits a user message as a turn (a

@@ -26,12 +26,12 @@ export interface TypeScriptStripper {
  * business; the rest of this interface is one value it is GIVEN per call, and two facts about its
  * environment that nothing else can know.
  *
- * Its first job is bounding a body's SYNCHRONOUS execution. Model-authored code runs on the one event
- * loop every session, frontend and schedule shares, so a loop that never awaits freezes all of them —
- * and nothing in-process can stop it, an abort signal included, since stopping needs the loop to yield.
- * Which stretches a runner bounds is its own: node's bounds only the run up to a call's first await, and
- * code after it runs unbounded (#123). Time spent awaiting is never counted: a body waiting on a slow tool
- * call is not doing work.
+ * Its first job is keeping a body from stopping everything else. Run on the one event loop every session,
+ * frontend and schedule shares, a loop that never yields freezes all of them — and nothing on that loop can
+ * stop it, an abort signal included, since stopping needs the loop to yield. How a runner prevents that is
+ * its own: node's runs each call in a worker thread of its own, which it terminates when the worker's loop
+ * stops turning, before an await or after one (#123). Time spent awaiting is never counted: a body waiting
+ * on a slow tool call is not doing work.
  *
  * Absent ⇒ a consumer compiles the code itself however it can, which drops every part of this at once
  * and not just the bound: nothing is withheld from the body, `import()` reaches whatever the platform
@@ -105,7 +105,7 @@ export interface FunctionRunner {
   /**
    * Compile `source` — a TypeScript expression evaluating to an async function — and return something
    * that calls it. Throws on a syntax error. A call stopped at the limit rejects with an error whose
-   * `code` is {@link FUNCTION_TIMEOUT}.
+   * `code` is {@link FUNCTION_TIMEOUT}, or {@link FUNCTION_MEMORY} for a memory bound.
    *
    * An EXPRESSION, complete with its own parameter list, rather than a body plus names to bind: a body is
    * not valid alone — `return` at its top level is a syntax error — so every runner would have to wrap it
@@ -162,13 +162,14 @@ export interface FunctionRunner {
    */
   canonicalImport?(spec: string): string;
   /**
-   * Run `fn` as host code acting for a body — a tool call the body made. A runner that tells a body's code
-   * from the host's (node's refuses a body the function constructors and `process.getBuiltinModule`,
-   * however it reaches them) must not count `fn` as the body's, or a tool that compiles code of its own
-   * would be refused for being called from one.
+   * Run `fn` as host code acting for a body — a tool call the body made. A runner that runs bodies on the
+   * consumer's own thread and tells a body's code from the host's (refusing a body the function
+   * constructors, say) must not count `fn` as the body's, or a tool that compiles code of its own would be
+   * refused for being called from one.
    *
    * The consumer copies what the body handed it BEFORE calling this, so nothing of the body's — a getter,
-   * a `toString`, a `toJSON` — runs inside `fn`. Absent ⇒ the consumer calls `fn` directly.
+   * a `toString`, a `toJSON` — runs inside `fn`. Absent ⇒ the consumer calls `fn` directly, which is right
+   * for a runner whose bodies run elsewhere (node's, in a worker): nothing of theirs is on this thread.
    */
   hostCall?<T>(fn: () => T): T;
   /**
@@ -189,6 +190,10 @@ export interface FunctionRunner {
 /** The `code` on the error a {@link FunctionRunner} rejects with when it stops a run at its limit, so a
  *  consumer can tell a stopped runaway from an ordinary failure without matching message text. */
 export const FUNCTION_TIMEOUT = 'FUNCTION_TIMEOUT';
+
+/** The `code` on the error a {@link FunctionRunner} rejects with when it stops a run for exceeding its memory
+ *  bound — a runaway of a different kind, told apart for the same reason. */
+export const FUNCTION_MEMORY = 'FUNCTION_MEMORY';
 
 
 /**
