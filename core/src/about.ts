@@ -14,6 +14,9 @@ declare module '@matatbread/matbot-plugin-api' {
       systemPrompt:    string | null;
       /** The same text kept apart and attributed, so a contribution can be traced to its plugin. */
       systemContext:   SystemContextPart[];
+      /** Each service in force (`StorageBackend`, `Vault`, …) and the plugin providing it, by package
+       *  name; `(host)` for the host's own. Absent when the tool was built with no way to enumerate them. */
+      services?:       Record<string, string>;
     }, NoParams>;
   }
 }
@@ -33,12 +36,14 @@ const ABOUT = 'Matbot composable LLM harness';
  * changed mid-turn — a skill added, a plugin loaded — in which case it correctly reports what the NEXT
  * call will carry.
  */
-export function createAboutMatbotTool(version: string, services: MatbotMachine): Tool<ToolResultOf<'about_matbot'>> {
+export function createAboutMatbotTool(version: string, services: MatbotMachine,
+                                      inForce?: () => Record<string, string>): Tool<ToolResultOf<'about_matbot'>> {
   const executor: ToolExecutor<ToolResultOf<'about_matbot'>> = {
     async *execute(_input: unknown, ctx: ToolContext) {
       const systemContext = await services.systemContext.parts({ session: ctx.session, signal: ctx.signal });
       const systemPrompt  = joinSystemContext(systemContext);
-      yield { type: 'result', value: { version, about: ABOUT, currentProvider: ctx.provider, systemPrompt, systemContext } };
+      yield { type: 'result', value: { version, about: ABOUT, currentProvider: ctx.provider, systemPrompt, systemContext,
+                                         ...(inForce !== undefined ? { services: inForce() } : {}) } };
     },
   };
 
@@ -52,7 +57,9 @@ export function createAboutMatbotTool(version: string, services: MatbotMachine):
       'or "what is in your system prompt?". Use it whenever asked "what model / LLM are you using?", "which ' +
       'provider is this?", what version of matbot this is, what your instructions or system prompt are, or ' +
       'for an "about" of the harness itself — distinct from the `provider` tool (which lists all configured ' +
-      'provider profiles) and the `plugin` tool (which lists loaded plugins).',
+      'provider profiles) and the `plugin` tool (which lists loaded plugins). `services` names the plugin ' +
+      'providing each service in force, which answers "which storage backend is in use?" (StorageBackend) ' +
+      'and the like.',
     inputSchema: { type: 'object', properties: {} },
     executor,
   };

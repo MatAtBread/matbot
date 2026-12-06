@@ -1,6 +1,6 @@
 import type { Tool, ToolRegistry, Hook, PromptFn, FrontendInfo, ProviderAdapter, ProviderConfig, FailedPlugin } from './types.js';
 import { RegistryChangeKind, failureOf, withFailure } from '@matatbread/matbot-plugin-api';
-import type { Store } from '@matatbread/matbot-plugin-api';
+import type { ServiceOrigin, Store } from '@matatbread/matbot-plugin-api';
 import { scopedNotifier, askPermissionGate } from '@matatbread/matbot-plugin-api/host';
 import type {
   MatbotPlugin, MatbotMachine, MatbotRuntime, MatbotServices, Mounted,
@@ -263,6 +263,21 @@ export function recordServiceKey(pluginName: string, key: string, value?: unknow
   const layers = state.serviceLayers.get(key) ?? [];
   if (value !== undefined && !layers.some(l => l.owner === pluginName)) state.serviceLayers.set(key, [{ owner: pluginName, value }, ...layers]);
 }
+
+/** The plugin whose registration of `key` is `value`. The latest, should two have registered one object:
+ *  that one is in force. */
+export function registrantOf(key: string, value: unknown): string | undefined {
+  const layers = state.serviceLayers.get(key) ?? [];
+  for (let i = layers.length - 1; i >= 0; i--) if (layers[i]!.value === value) return layers[i]!.owner;
+  return undefined;
+}
+
+// What `registeredBy` answers needs the values in force, which the assembled machine holds; installed by it
+// so a reader with no machine to hand (`plugin list`'s report) can ask too. One machine per process.
+let originOf: ((key: string) => ServiceOrigin | undefined) | undefined;
+export function installServiceOrigins(fn: ((key: string) => ServiceOrigin | undefined) | undefined): void { originOf = fn; }
+/** `registeredBy` for the assembled machine; `undefined` with none assembled, which a reader treats as unknown. */
+export function serviceOriginResolver(): ((key: string) => ServiceOrigin | undefined) | undefined { return originOf; }
 
 // A displaced StorageBackend is closed by the swap, so there is nothing beneath to reinstate.
 const CLOSED_WHEN_DISPLACED = new Set(['StorageBackend']);

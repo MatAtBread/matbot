@@ -22,6 +22,17 @@ churn and less likely to affect a consumer who doesn't use them.
   Optional on `Mounted`, since a host needs an edge to deliver it: `createMountTable` takes a second
   argument, the function that brings an edge about, and offers `invalidate` only when given one.
 
+- **`services.registeredBy(key)`: which plugin holds a service.** The plugin whose registration is the
+  one in force (its name and the specifier it was loaded by), `'host'` for the host's own, or `undefined`
+  when nothing is registered. It reports the service in force, so a `StorageBackend` swap still waiting for
+  the quiescent edge is not reported until it lands. Optional on `MatbotRuntime`.
+- **`plugin list` says which plugin holds a service, and which was displaced.** A service key appears in a
+  plugin's `types` only while its registration is the one in force; one it registered that another now
+  holds is listed under the new `displaced`. A storage plugin opened at startup and then displaced by
+  another was badged `StorageBackend` exactly like the one serving.
+- **`about_matbot` reports `services`:** every service in force (`StorageBackend`, `Vault`, …) and the
+  plugin providing it, or `(host)`. "Which storage backend is in use?" had no tool that answered it.
+
 ### Optional
 
 - **`storage-sqlite`: a write waits for another process's write to finish.** The database was opened

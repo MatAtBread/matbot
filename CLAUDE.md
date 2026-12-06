@@ -380,6 +380,20 @@ type MediaStore   = FileStore;      // session media; see Media
 
 **A plugin's unload withdraws its own registration, not the key.** The registry holds one value per key, but core remembers each plugin's registration in order, for every key. Withdrawing the current one reinstates the one it displaced; withdrawing a displaced one changes nothing; only the last one out reverts to the host (above). It was `unregister(key)`, which removed whatever was current, so where plugins stack by capturing what they displace (`ts-validation` over `json-validation`, a gate over a gate), unloading the one underneath took the one on top with it. `StorageBackend` is the exception on one side only: a displaced backend was closed by the swap, so withdrawing the live one reverts to the host's — but withdrawing a displaced one still leaves the live one alone.
 
+**Who holds a key is reported, not inferred** (`services.registeredBy(key)`: the plugin, `'host'`, or
+nothing). The holder is the registration whose value is the one in force, found by identity in the per-key
+record above. The storage pre-scan's backend has no registration (it was opened before the loader knew the
+plugin), so it is matched against the pre-scanned backend; anything else matching no plugin's registration
+is the host's (its boot values, its seeds, an embedder's direct `register`). It reports what is IN FORCE, so a
+staged `StorageBackend` swap is not reported until it lands. It exists because the record was there and
+said nowhere: `plugin list` badged every plugin that had ever registered a key, so a storage plugin opened at
+startup and then displaced looked exactly like the one serving, and a model asked which backend was in use
+guessed from file timestamps. `plugin list` now puts a key in `types` only while that plugin holds it and
+lists the rest as `displaced`; `about_matbot` reports every service in force and its plugin, the swap-members
+and the registry's keys alike. A plain `Object.keys(services)` cannot: the services object resolves registry
+keys through `get`, and lists only its own members. `registeredBy` is optional on `MatbotRuntime`, absent
+from a host before 0.5.4.
+
 **Tools draw the line at the host.** A tool name holds one tool, and a plugin's tool that displaced the
 host's own (`plugin`, `provider`, a core tool — anything registered with no `pluginName`) is withdrawn back
 to it, by `remove` or the plugin's unload. A plugin's tool that displaced *another plugin's* is not: that one

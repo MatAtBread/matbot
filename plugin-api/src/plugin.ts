@@ -280,6 +280,20 @@ export interface MatbotRuntime {
   readonly mounted: Mounted;
 
   /**
+   * Who put the service in force under `key`: the plugin whose registration it is, or `'host'` for the
+   * host's own (its boot storage, the seeded media store, an embedder's direct register). `undefined` when
+   * nothing is registered under the key. The service IN FORCE, so a `StorageBackend` swap staged for the
+   * next quiescent edge is not reported until it lands.
+   *
+   * The registry knew this and said it nowhere: a plugin's `register` is remembered per key, but a reader
+   * could only see that a key had been registered, not by whom it is now held, and a plugin that had been
+   * displaced looked exactly like the one serving.
+   *
+   * Optional because a host from before 0.5.4 has none.
+   */
+  registeredBy?(key: keyof MatbotServices): ServiceOrigin | undefined;
+
+  /**
    * Register a service under a MatbotServices key (the key is the interface name it carries).
    * Well-known keys have dedicated behaviour:
    *   'StorageBackend' — replaces the active storage backend and re-wires all Store proxies.
@@ -370,6 +384,10 @@ export interface MatbotRuntime {
    */
   isSubAgent(): boolean;
 }
+
+/** Who holds a service: see {@link MatbotRuntime.registeredBy}. `specifier` is the plugin as its host
+ *  loaded it (a `plugins:` entry), `plugin` its name (the package name). */
+export type ServiceOrigin = { plugin: string; specifier: string } | 'host';
 
 // ── Mount table ─────────────────────────────────────────────────────────────────
 

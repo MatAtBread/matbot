@@ -1,6 +1,6 @@
 import type {
   MatbotMachine, MatbotServices, MatbotPlugin, Store, Session, FileStore, StorageBackend, Vault, Notifier,
-  KnowledgeIndex, PermissionGate, PluginSettings, ProviderConfig, ProviderAdapter, SessionRunner, SessionAppender, Tool, Usage,
+  KnowledgeIndex, PermissionGate, PluginSettings, ProviderConfig, ProviderAdapter, SessionRunner, SessionAppender, ServiceOrigin, Tool, Usage,
 } from '@matatbread/matbot-plugin-api';
 import {
   forwardingProxy, makeSwappable, createMountTable, scheduleAtEdge, createNotifier, recordUsage, singleTurnRequest,
@@ -11,7 +11,9 @@ import { notifyingStore, createMessage, describeProviders } from '@matatbread/ma
 import { mediumGuard } from './storage-base/medium-guard.js';
 import { MemoryStore } from './storage-base/memory-store.js';
 import { unifyServices } from './plugin.js';
-import { loadProviderAdapter, recordServiceKey, getPluginNameForSpecifier, getRegisteredPlugins, unloadPlugin } from './registry.js';
+import {
+  loadProviderAdapter, recordServiceKey, getPluginNameForSpecifier, getRegisteredPlugins, unloadPlugin, registrantOf, installServiceOrigins,
+} from './registry.js';
 import { installSettingsDefaults, installSettingsNotifier, makePluginSettings, settingsDefaultNamespaces, storedSettingsData } from './settings.js';
 import type { SettingsDoc } from './settings.js';
 import { ToolRegistryImpl } from './tool-registry.js';
@@ -280,7 +282,46 @@ export function assembleMachine(opts: AssembleOptions): AssembledMachine {
 
   let runner: SessionRunner | undefined;
 
+  // ── Who holds each service ────────────────────────────────────────────────────────────────────────
+  // The registry remembers each plugin's registration with the value it registered, so the holder of a
+  // key is the registration whose value is the one in force. The storage pre-scan's backend has no such
+  // registration (it was opened before the loader knew the plugin), and the host's own values none at all.
+  const SWAP_MEMBERS = ['StorageBackend', 'KnowledgeIndex', 'Vault', 'Notifier', 'PermissionGate'] as const;
+  const inForce = (key: string): unknown => {
+    switch (key) {
+      case 'StorageBackend': return activeBackend;
+      case 'KnowledgeIndex': return knowledgeImpl;
+      case 'Vault':          return activeVault;
+      case 'Notifier':       return activeNotifier;
+      case 'PermissionGate': return activeGate;
+      default:               return serviceRegistry.get(key);
+    }
+  };
+  const byPlugin = (name: string): ServiceOrigin =>
+    ({ plugin: name, specifier: getRegisteredPlugins().find(p => p.name === name)?.specifier ?? name });
+  const registeredBy = (key: string): ServiceOrigin | undefined => {
+    const value = inForce(key);
+    if (value === undefined) return undefined;
+    const owner = registrantOf(key, value);
+    if (owner !== undefined) return byPlugin(owner);
+    if (key === 'StorageBackend' && preScanned !== undefined && value === preScanned.backend) {
+      const name = getPluginNameForSpecifier(preScanned.spec);
+      return name !== undefined ? byPlugin(name) : { plugin: preScanned.spec, specifier: preScanned.spec };
+    }
+    return 'host';
+  };
+  installServiceOrigins(registeredBy);
+  const servicesInForce = (): Record<string, string> => {
+    const out: Record<string, string> = {};
+    for (const key of [...SWAP_MEMBERS, ...[...serviceRegistry.keys()].sort()]) {
+      const o = registeredBy(key);
+      if (o !== undefined) out[key] = o === 'host' ? '(host)' : o.plugin;
+    }
+    return out;
+  };
+
   const baseServices: MatbotMachine = {
+    registeredBy: key => registeredBy(key as string),
     // Plugins always receive the plugin-scoped override built in setupPlugin; the base is never called.
     settings(): PluginSettings {
       throw new Error('settings() is only available within a plugin scope (use the services passed to setup()).');
@@ -402,7 +443,7 @@ export function assembleMachine(opts: AssembleOptions): AssembledMachine {
   for (const tool of gate.tools(gateSettings)) tools.register(tool);
   tools.register(createSingleTurnTool(services));
   // The harness is not a plugin (no `plugin list` row), so its version gets a tool of its own.
-  tools.register(createAboutMatbotTool(opts.version, services));
+  tools.register(createAboutMatbotTool(opts.version, services, servicesInForce));
 
   const loaded = (): void => {
     // A defaults key is a plugin NAME — loader-derived, not necessarily what `plugins:` spells. One
@@ -425,6 +466,7 @@ export function assembleMachine(opts: AssembleOptions): AssembledMachine {
 
   const dispose = async (): Promise<void> => {
     for (const plugin of [...getRegisteredPlugins()].reverse()) await unloadPlugin(plugin.name, services);
+    installServiceOrigins(undefined);
     assembled = false;
   };
 
