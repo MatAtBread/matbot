@@ -174,6 +174,9 @@ export function assembleMachine(opts: AssembleOptions): AssembledMachine {
   // the displaced backend is closed in the background, because a slow or throwing close() (node:sqlite's
   // rejecting on a still-open statement) must never gate the swap or suppress its mount notification.
   // Driven only from the quiescent edge, never mid-turn.
+  const closeBackend = (b: StorageBackend): void => {
+    void Promise.resolve(b.close?.()).catch(e => console.error('[matbot] closing displaced StorageBackend:', e));
+  };
   const swapStorage = (next: StorageBackend): boolean => {
     const removed = activeBackend;
     if (removed === next) return false;
@@ -192,7 +195,8 @@ export function assembleMachine(opts: AssembleOptions): AssembledMachine {
     storageGeneration++;
     for (const [ns, [, swap]] of storeProxies) swap(next.createStore(ns));
     swapFiles(next.fileStore);
-    void Promise.resolve(removed.close?.()).catch(e => console.error('[matbot] closing displaced StorageBackend:', e));
+    // The host's own is what every revert goes back to, so it stays open for as long as the machine does.
+    if (removed !== bootBackend) closeBackend(removed);
     return true;
   };
 
@@ -258,7 +262,14 @@ export function assembleMachine(opts: AssembleOptions): AssembledMachine {
     }
     mountTable.flush();
   }, { last: true });
-  const stageSwap = (next: StorageBackend): void => { pendingSwap = next; scheduleEdge(); };
+  // A backend staged and then superseded before the edge was opened for a swap that will never land, and
+  // nothing else holds it: closed here, or it stays open for the life of the process (a database handle).
+  const stageSwap = (next: StorageBackend): void => {
+    const superseded = pendingSwap;
+    pendingSwap = next;
+    if (superseded !== undefined && superseded !== next && superseded !== activeBackend && superseded !== bootBackend) closeBackend(superseded);
+    scheduleEdge();
+  };
   const swapKnowledge = (next: KnowledgeIndex): void => {
     const prev = knowledgeImpl;
     if (prev === next) return;

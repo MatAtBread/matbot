@@ -41,6 +41,13 @@ churn and less likely to affect a consumer who doesn't use them.
   when whatever displaced it was withdrawn. Either way its unload fell through to unregistering
   `StorageBackend`, which reverted the backend actually serving — sqlite, say, displaced by another and
   then unloaded, put the machine back on the host's filesystem.
+- **A storage backend staged and then superseded before the quiescent edge is closed.** Only the last
+  register before an edge lands, and a swap closes only what it displaces, so one that never landed was
+  held by nothing and stayed open for the life of the process — an open database handle for SQLite. Two
+  storage plugins hot-loaded together, or listed together in `plugins:`, did it at every boot.
+- **The host's boot backend is no longer closed when another displaces it**, since every revert goes back
+  to it. The filesystem and browser backends close nothing, so only an embedder booting on a backend with
+  a real `close()` (SQLite) was handed a closed one when a storage plugin was unloaded.
 - **`registeredBy` is right when a `StorageBackend` remount is delivered.** A plugin's registration was
   recorded once its `register` had settled, and a staged backend lands at an edge that can run its mount
   handlers before that, so a handler asking who held the backend it had just been told about heard
