@@ -75,6 +75,10 @@ churn and less likely to affect a consumer who doesn't use them.
   await, and nothing after it; the timeout error, `function_runner_config`'s description and its
   permission prompt said "without awaiting" or "between awaits", which reads as every stretch. A loop
   after an await is not stopped and freezes the process (#123).
+- **CLI: `PluginResolver.locate` finds a remote plugin already in `.plugins/`.** It refused every github or
+  http specifier, so `matbot-storage-copy` could not open a cached remote storage plugin, the very one
+  `plugin discover_local` offers by that specifier. It now answers from the mirrored manifest and entry,
+  asking the network nothing; one not yet cached still locates nothing.
 
 ## 0.5.3
 

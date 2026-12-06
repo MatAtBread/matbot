@@ -311,6 +311,37 @@ export async function fetchRemoteManifest(spec: string, dotPlugins: string, live
   return manifest;
 }
 
+/**
+ * The local file a remote specifier's entry is mirrored at, read from the mirrored tree alone: undefined
+ * unless its manifest and entry are both already there. Never asks the network, so it is not
+ * `fetchRemoteManifest` (which fetches on a miss, and whose memo may hold a live read). The import itself
+ * is the module hook's, as at a warm boot, which fetches only an import nothing has needed before.
+ */
+export async function mirroredRemoteEntry(spec: string, dotPlugins: string): Promise<string | undefined> {
+  try {
+    const url = spec.startsWith('github:') ? githubToHttps(spec) : spec;
+    let entryUrl: string;
+    if (CODE_EXT.test((url.split('?')[0]) ?? url)) {
+      const text = await readMirrored(new URL('./package.json', url).href, dotPlugins);
+      if (text === undefined || typeof safeJson(text, url)['name'] !== 'string') return undefined;
+      entryUrl = url;
+    } else {
+      const pkgUrl = url.endsWith('/package.json') ? url : url.endsWith('/') ? url + 'package.json' : url + '/package.json';
+      const text = await readMirrored(pkgUrl, dotPlugins);
+      if (text === undefined) return undefined;
+      const pkg = safeJson(text, pkgUrl);
+      const entryRel = exportsEntry(pkg['exports']) ?? pkg['module'] ?? pkg['main'];
+      if (typeof pkg['name'] !== 'string' || typeof entryRel !== 'string') return undefined;
+      entryUrl = new URL(entryRel, pkgUrl).href;
+    }
+    for (const candidate of candidatesFor(entryUrl)) {
+      const file = mirroredFile(candidate, dotPlugins);
+      if (file !== undefined) return file;
+    }
+  } catch { /* a specifier the cache cannot hold (a refused shorthand, a path outside it) is not cached */ }
+  return undefined;
+}
+
 function safeJson(text: string, url: string): Record<string, unknown> {
   try { return JSON.parse(text) as Record<string, unknown>; }
   catch { throw new Error(`package.json at ${url} is not valid JSON`); }

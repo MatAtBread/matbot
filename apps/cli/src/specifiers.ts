@@ -3,7 +3,7 @@ import { readFile }                 from 'node:fs/promises';
 import { createRequire }            from 'node:module';
 import { pathToFileURL }            from 'node:url';
 import path                         from 'node:path';
-import { classifySpecifier, materializeRemote, remoteDependencyNotes,
+import { classifySpecifier, materializeRemote, mirroredRemoteEntry, remoteDependencyNotes,
          type MaterializedRemote } from './plugins/remote-cache.js';
 import { exportsEntry }             from './plugins/package-exports.js';
 
@@ -115,16 +115,20 @@ function installedEntry(req: ReturnType<typeof createRequire>, spec: string): st
 /**
  * `PluginResolver.locate` for the CLI: what `resolvePluginSpecifiers` would import for `spec`, by the same
  * classification — a path, a package under the checkout's `plugins/` that declares the name, a package
- * installed beside matbot.yaml or in the CLI's own install — with acquisition left out. A remote
- * specifier is never fetched to answer, so it locates nothing; neither does a path with nothing there.
+ * installed beside matbot.yaml or in the CLI's own install, a remote one already in `.plugins/` — with
+ * acquisition left out. A remote specifier is never fetched to answer, so one not yet cached locates
+ * nothing; neither does a path with nothing there.
  */
 export async function locateSpecifier(spec: string, configDir: string): Promise<string | undefined> {
   const classified = await classifySpecifier(spec, configDir);
   switch (classified.kind) {
     case 'local':        return localEntry(classified.dir);
     case 'npm':          return installedEntry(createRequire(path.join(configDir, '_')), spec);
-    case 'missing-path':
-    case 'http':         return undefined;
+    case 'http': {
+      const entry = await mirroredRemoteEntry(spec, path.join(configDir, '.plugins'));
+      return entry === undefined ? undefined : pathToFileURL(entry).href;
+    }
+    case 'missing-path': return undefined;
   }
 }
 
