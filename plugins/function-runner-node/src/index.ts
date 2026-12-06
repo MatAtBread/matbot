@@ -49,7 +49,7 @@ function createRunner(services: MatbotMachine): { runner: FunctionRunner; wrappe
       const { timeoutMs, problems } = await readRunnerConfig(services.settings(), FUNCTION_SYNC_LIMIT_MS);
       for (const p of problems) warnOnce(p);
       if (timeoutMs === 0) {
-        warnOnce('timeout_ms is 0 — tool_function bodies run unbounded, and one that loops without awaiting will freeze this process. The withheld globals and the import gate are unaffected.');
+        warnOnce('timeout_ms is 0 — tool_function bodies run unbounded, and one that loops before its first await will freeze this process, as one that loops after it always can. The withheld globals and the import gate are unaffected.');
       }
       return { timeoutMs };
     },

@@ -226,7 +226,7 @@ test('a change is a decision, and a refusal changes nothing', async () => {
   assert.equal('timeout_ms' in s.stored, false, 'nothing is written before the gate answers');
   assert.deepEqual(s.asked.map(r => [r.gate, r.subject]), [['set', 'timeout_ms']]);
   // The label is the question, not the key, and names what is in force now.
-  assert.match(s.asked[0]!.label, /compute without awaiting\? Currently 10000ms/);
+  assert.match(s.asked[0]!.label, /compute before its first await\? Currently 10000ms/);
   assert.deepEqual(s.asked[0]!.standing?.map(a => a.subject), ['timeout_ms', '*'], 'narrowest first');
 
   // A set that asks for nothing, and a bad value, are refused before any gate is raised.

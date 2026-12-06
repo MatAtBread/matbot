@@ -29,7 +29,9 @@ export interface TypeScriptStripper {
  * Its first job is bounding a body's SYNCHRONOUS execution. Model-authored code runs on the one event
  * loop every session, frontend and schedule shares, so a loop that never awaits freezes all of them —
  * and nothing in-process can stop it, an abort signal included, since stopping needs the loop to yield.
- * Only the stretches between awaits are bounded: a body waiting on a slow tool call is not doing work.
+ * Which stretches a runner bounds is its own: node's bounds only the run up to a call's first await, and
+ * code after it runs unbounded (#123). Time spent awaiting is never counted: a body waiting on a slow tool
+ * call is not doing work.
  *
  * Absent ⇒ a consumer compiles the code itself however it can, which drops every part of this at once
  * and not just the bound: nothing is withheld from the body, `import()` reaches whatever the platform

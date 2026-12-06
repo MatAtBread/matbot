@@ -2,7 +2,8 @@ import { refusalMessage } from '@matatbread/matbot-plugin-api';
 import type { MatbotMachine, PluginSettings, Tool, ToolContext, ToolContract, ToolExecutor, ToolResultOf } from '@matatbread/matbot-plugin-api';
 
 /**
- * How long a body may compute without awaiting, in milliseconds. `0` removes the TIME bound and nothing
+ * How long a body may compute from its start to its first await, in milliseconds; code after an await is
+ * not bounded (see `createVmFunctionRunner`). `0` removes the TIME bound and nothing
  * else — not the withheld globals, not the import routing — because a setting about how long a body may
  * compute is not an answer to what a body may reach. Absent ⇒ `FUNCTION_SYNC_LIMIT_MS`.
  */
@@ -68,7 +69,7 @@ declare module '@matatbread/matbot-plugin-api' {
 
 /** Prose for the gate: a subject is a key and keys make terrible questions. */
 function labelFor(now: RunnerConfig): string {
-  return `Change how long a \`tool_function\` body may compute without awaiting? Currently ${
+  return `Change how long a \`tool_function\` body may compute before its first await? Currently ${
     now.timeoutMs === 0 ? 'unbounded' : `${now.timeoutMs}ms`}.`;
 }
 
@@ -163,7 +164,8 @@ export function createRunnerConfigTool(
     name: 'function_runner_config',
     description:
       'Read or change how `tool_function` bodies are run by this installation (the node FunctionRunner). '
-      + '`timeoutMs` is how long a body may compute WITHOUT awaiting; 0 removes that bound and nothing else '
+      + '`timeoutMs` is how long a body may compute from its start to its FIRST await; code after an await is '
+      + 'not bounded. 0 removes that bound and nothing else '
       + '(the withheld globals and the import gate are unaffected). `get` reports what is in effect, the '
       + 'coded default, and the globals the runner does not bind. `set` takes `timeoutMs`, null reverting it '
       + 'to the installation default, as `clear` does (which also forgets a stored `permit_imports`, a '
@@ -175,7 +177,7 @@ export function createRunnerConfigTool(
       required:   ['action'],
       properties: {
         action:    { type: 'string', enum: ['get', 'set', 'clear'], description: 'The operation to perform.' },
-        timeoutMs: { type: ['integer', 'null'], description: 'For "set": the synchronous time bound in ms, 0 for none, or null to revert to the installation default.' },
+        timeoutMs: { type: ['integer', 'null'], description: 'For "set": the bound in ms on a body\'s run up to its first await, 0 for none, or null to revert to the installation default.' },
       },
     },
     executor,

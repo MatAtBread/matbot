@@ -12,7 +12,7 @@ import { createVmFunctionRunner } from '@matatbread/matbot-function-runner-node'
 
 const stripper = { strip: (s: string) => stripTypeScriptTypes(s) };
 const runner = createVmFunctionRunner(200);
-const LIMIT = /synchronous work without an await/;
+const LIMIT = /synchronous work before the function's first await/;
 
 function machineWith(tools: Tool[] = []): MatbotMachine {
   const reg = new Map(tools.map(t => [t.name, t]));

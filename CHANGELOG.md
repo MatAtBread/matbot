@@ -41,6 +41,10 @@ churn and less likely to affect a consumer who doesn't use them.
   then runs once. Kept short because the wait is synchronous and holds every session on the thread; a lock
   held longer than that still fails as `unavailable`. `matbot-storage-sqlite-profiles` opens the database
   through the same function, so it waits too.
+- **`function-runner-node` says what its time bound covers.** It bounds a body's run up to its first
+  await, and nothing after it; the timeout error, `function_runner_config`'s description and its
+  permission prompt said "without awaiting" or "between awaits", which reads as every stretch. A loop
+  after an await is not stopped and freezes the process (#123).
 
 ## 0.5.3
 

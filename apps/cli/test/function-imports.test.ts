@@ -313,7 +313,7 @@ test('a body has no `this`, so the global it would be cannot hand back what is w
 test('the synchronous bound still holds with the shadow wrapper in place', async () => {
   const runner = createVmFunctionRunner(150);
   const spin = runner.compile(`(async function () { while (true) {} })`);
-  await assert.rejects(spin(noLoader), /synchronous work without an await/);
+  await assert.rejects(spin(noLoader), /synchronous work before the function's first await/);
 });
 
 test('removing the time bound removes the TIME bound and nothing else', async () => {

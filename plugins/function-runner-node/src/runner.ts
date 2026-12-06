@@ -195,7 +195,7 @@ export function createVmFunctionRunner(
         } catch (e) {
           if ((e as { code?: unknown }).code !== 'ERR_SCRIPT_EXECUTION_TIMEOUT') return Promise.reject(e);
           pending = Promise.reject(Object.assign(
-            new Error(`Stopped after ${limit / 1000}s of synchronous work without an await — most likely a loop that never ends. A function may compute between awaits, but not for this long.`),
+            new Error(`Stopped after ${limit / 1000}s of synchronous work before the function's first await — most likely a loop that never ends. Only that first stretch is bounded: code after an await is not, and a loop there freezes every session until a restart.`),
             { code: FUNCTION_TIMEOUT },
           ));
         } finally {
