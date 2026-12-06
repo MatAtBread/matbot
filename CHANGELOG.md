@@ -33,8 +33,31 @@ churn and less likely to affect a consumer who doesn't use them.
 - **`about_matbot` reports `services`:** every service in force (`StorageBackend`, `Vault`, …) and the
   plugin providing it, or `(host)`. "Which storage backend is in use?" had no tool that answered it.
 
+### Bug fixes
+
+- **Unloading a displaced storage plugin no longer reverts the backend in force to the host's.** A
+  displaced backend is closed by the swap, so its plugin holds nothing to withdraw; but the pre-scanned
+  plugin was attributed without its backend, and a plugin's record of what it registered was dropped
+  when whatever displaced it was withdrawn. Either way its unload fell through to unregistering
+  `StorageBackend`, which reverted the backend actually serving — sqlite, say, displaced by another and
+  then unloaded, put the machine back on the host's filesystem.
+- **`registeredBy` is right when a `StorageBackend` remount is delivered.** A plugin's registration was
+  recorded once its `register` had settled, and a staged backend lands at an edge that can run its mount
+  handlers before that, so a handler asking who held the backend it had just been told about heard
+  `'host'`.
+
 ### Optional
 
+- **`storage-profiles`: the profile tools and services follow the backend in force.** Every profiles plugin
+  (`storage-profiles`, `storage-sqlite-profiles`) installs `profile_action`, `share`, `WatchVisibility` and
+  `FilePartition`, so with two loaded the later held them whichever backend served: `plugin list` and
+  `about_matbot` named a plugin whose backend was displaced, and since a tool that displaced another
+  plugin's is replaced rather than stacked, unloading the idle one removed `profile_action` and `share` —
+  and the web UI's profile picker with them — while the serving one stayed loaded. `installProfileServices`
+  now offers them only while its plugin's backend is the one in force, and moves them at a swap (the
+  arriving plugin registers at the next edge, after the leaving one has withdrawn, so the two never
+  collide at the `tools.overwrite` gate). On a host without `registeredBy` it offers unconditionally, as
+  before.
 - **`storage-sqlite`: a write waits for another process's write to finish.** The database was opened
   with no busy timeout, so a write meeting another connection's lock — a background job's process, a
   second matbot on the same `.data` — failed at once as `unavailable`. It now waits up to 1s for the lock,

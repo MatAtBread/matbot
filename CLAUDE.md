@@ -568,7 +568,9 @@ service, and therefore does not combine with SQLite or any other backend.
 (the registry, routing an operation to a partition, the shared-in index `visible` answers from, the
 share/copy preconditions) and `installProfileServices` (the tools, `WatchVisibility`, `FilePartition`)
 are the profiles plugin's; a backend supplies where a partition's documents and files are and what
-sharing is. `matbot-storage-sqlite-profiles` (its own repository) is the SQLite one, built from
+sharing is. Every profiles plugin installs those, so they are offered only by the one whose backend is in
+force (`registeredBy`) and move at a swap: two loaded at once otherwise left them with the later one, and
+unloading it while idle took `profile_action` and `share` from the one serving. `matbot-storage-sqlite-profiles` (its own repository) is the SQLite one, built from
 `storage-sqlite`'s stores, which take an optional `partition` (rows keyed by partition and id, in tables
 the plain backend never lists), and its `queryDocs`, which pushes a StoreQuery down over any row source —
 a partition's own rows UNIONed with those shared into it.

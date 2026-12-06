@@ -458,10 +458,11 @@ export function assembleMachine(opts: AssembleOptions): AssembledMachine {
       );
     }
     // The pre-scan opened a manifest backend before the loader knew the plugin's name, bypassing the
-    // scoped register() that attributes a service key. Attributing it now makes unloading that plugin
-    // revert storage to the host base, exactly as for a runtime register().
+    // scoped register() that attributes a service key. Attributing it now, with the backend as its layer,
+    // makes unloading that plugin revert storage to the host base while it serves, and change nothing once
+    // another has displaced it, exactly as for a runtime register().
     const name = preScanned !== undefined ? getPluginNameForSpecifier(preScanned.spec) : undefined;
-    if (name !== undefined) recordServiceKey(name, 'StorageBackend');
+    if (name !== undefined) recordServiceKey(name, 'StorageBackend', preScanned!.backend);
   };
 
   const dispose = async (): Promise<void> => {
