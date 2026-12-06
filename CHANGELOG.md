@@ -11,7 +11,21 @@ churn and less likely to affect a consumer who doesn't use them.
 
 ## 0.5.4
 
+### Breaking changes
+
+- **`FunctionCall.admit` replaces `FunctionCall.fetch` and `FunctionCall.WebSocket`.** A runner is now
+  handed the network GATE for an invocation, `admit(href)`, and builds the body's `fetch` and `WebSocket`
+  over it with `originGatedFetch` and the new `originGatedWebSocket` (both in plugin-api), wherever the
+  body runs. The two globals could not cross to another thread, and a connection opened on the caller's
+  side would outlive a body stopped on the other. A runner that bound `call.fetch` now finds nothing there
+  and leaves the body the platform's own, so it must move to `admit`. `FunctionCall.signal` is new beside
+  it: aborted once the invocation is over for its caller.
+
 ### API gaps filled
+
+- **`TOOL_PROXY` and `toolProxyKind(value)`: a `makeToolBox` surface says what it is.** The `tool` proxy
+  answers `'proxy'` and `toolInContext` answers `'box'`, so a runner carrying a body's arguments across a
+  boundary can rebuild them on the far side. A proxy is otherwise indistinguishable from `{}`.
 
 - **`services.mounted.invalidate(key)`: remount a service without replacing it.** For a service that is
   the same object but whose contents changed wholesale, such as a restore written into the live

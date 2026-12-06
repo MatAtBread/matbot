@@ -64,12 +64,22 @@ export interface FunctionCall {
   /** What {@link FunctionRunner.settings} returned at the start of this invocation. Absent ⇒ the runner
    *  applies its own defaults, as it must for a value it did not produce. */
   readonly settings?: FunctionRunSettings;
-  /** What a body's own `fetch` and `WebSocket` should be: the consumer's, which put each origin they reach
-   *  to a {@link PermissionGate}, as `importModule` puts each module. A runner binds them in place of the
-   *  globals; absent, or a runner that does not, leaves the body the platform's. Their types are the
-   *  platform's own, so nothing a body is checked against changes. */
-  readonly fetch?: typeof fetch;
-  readonly WebSocket?: typeof WebSocket;
+  /**
+   * The consumer's network gate for this invocation: resolves once `url` (a `URL`'s `href`) may be
+   * reached, rejects with the refusal otherwise — one {@link PermissionGate} decision per origin, as
+   * `importModule` puts each module. A runner builds the body's `fetch` and `WebSocket` over it with
+   * {@link originGatedFetch} and {@link originGatedWebSocket}, wherever the body runs, so a connection
+   * lives and dies with the body that opened it. A string, not a `URL`, because it is the one argument
+   * that may have to cross to another thread. Absent, or a runner that does not, leaves the body the
+   * platform's own.
+   */
+  readonly admit?: (url: string) => Promise<void>;
+  /**
+   * Aborted once this invocation is over for its caller: the turn was aborted, or the caller stopped
+   * reading before the body settled. Nothing the body does from then on is anyone's, so a runner that can
+   * stop a body (node's, by terminating its worker) does. Absent ⇒ the body is never stopped from outside.
+   */
+  readonly signal?: AbortSignal;
 }
 
 /**

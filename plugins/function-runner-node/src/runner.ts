@@ -1,6 +1,6 @@
 import { isBuiltin } from 'node:module';
 import vm from 'node:vm';
-import { FUNCTION_TIMEOUT, importableByName, type FunctionRunSettings, type FunctionRunner, type ImportCaller } from '@matatbread/matbot-plugin-api';
+import { FUNCTION_TIMEOUT, importableByName, originGatedFetch, originGatedWebSocket, type FunctionRunSettings, type FunctionRunner, type ImportCaller } from '@matatbread/matbot-plugin-api';
 import { ROUTE, transformBody } from './body-transform.js';
 import { BODY_FILE, hostCall, inBody } from './host-only.js';
 
@@ -179,7 +179,10 @@ export function createVmFunctionRunner(
       return (call, ...args) => {
         // A fresh inner function per call, so interleaved calls cannot tread on one another — a body's
         // tool call can start another function before its first await, which a mutable slot would lose.
-        const fn = bind(call.importModule, call.fetch ?? fetch, call.WebSocket ?? WebSocket);
+        const admit = call.admit;
+        const fn = admit === undefined ? bind(call.importModule, fetch, WebSocket)
+          : bind(call.importModule, ((input, init) => originGatedFetch(url => admit(url.href), input, init)) as typeof fetch,
+                 originGatedWebSocket(url => admit(url.href)));
         // The bound this invocation read at its start. A value this runner did not produce — or none —
         // carries no `timeoutMs`, and gets the bound the runner was built with.
         const ms = (call.settings as Partial<VmRunSettings> | undefined)?.timeoutMs;

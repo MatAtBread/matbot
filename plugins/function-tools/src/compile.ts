@@ -472,7 +472,7 @@ export async function* runFunction(
   ctx.signal.addEventListener('abort', onAbort, { once: true });
   const importModule = gatedImport(machine, gated, asker);
   const network = gatedNetwork(gated, asker);
-  void fn({ importModule, ...network, ...(settings !== undefined ? { settings } : {}) },
+  void fn({ importModule, admit: network.admit, signal, ...(settings !== undefined ? { settings } : {}) },
           tool, toolInContext, context, ...argValues)
     .then(v => { result = v; }, e => { errored = true; error = e; })
     .finally(() => { done = true; settle(); });
