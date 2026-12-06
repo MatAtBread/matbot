@@ -23,6 +23,9 @@ churn and less likely to affect a consumer who doesn't use them.
 
 ### API gaps filled
 
+- **`FUNCTION_MEMORY`**, beside `FUNCTION_TIMEOUT`: the `code` a `FunctionRunner` rejects with when it
+  stops a run for exceeding a memory bound. function-tools logs it as it logs a timeout.
+
 - **`TOOL_PROXY` and `toolProxyKind(value)`: a `makeToolBox` surface says what it is.** The `tool` proxy
   answers `'proxy'` and `toolInContext` answers `'box'`, so a runner carrying a body's arguments across a
   boundary can rebuild them on the far side. A proxy is otherwise indistinguishable from `{}`.
@@ -100,10 +103,24 @@ churn and less likely to affect a consumer who doesn't use them.
   then runs once. Kept short because the wait is synchronous and holds every session on the thread; a lock
   held longer than that still fails as `unavailable`. `matbot-storage-sqlite-profiles` opens the database
   through the same function, so it waits too.
-- **`function-runner-node` says what its time bound covers.** It bounds a body's run up to its first
-  await, and nothing after it; the timeout error, `function_runner_config`'s description and its
-  permission prompt said "without awaiting" or "between awaits", which reads as every stretch. A loop
-  after an await is not stopped and freezes the process (#123).
+- **`function-runner-node` runs each call in a worker thread, so a runaway body stops only itself (#123).**
+  It ran bodies on the loop every session shares, under a `vm` timeout that bounded only the run up to the
+  first await; a loop after one froze every session until a restart. Now each top-level call gets a worker
+  of its own (one is kept started, so a call does not wait for it), a body it starts runs beside it, and the
+  main thread runs no body code at all. One watchdog per worker: a worker that goes `timeout_ms` without
+  getting back to its event loop — before an await or after one — is terminated, and its calls fail with
+  `FUNCTION_TIMEOUT`, as before. New setting `memory_mb` (default 1024, `0` for node's own limit) bounds its
+  heap; past it the call fails with `FUNCTION_MEMORY`. Both are read and changed with
+  `function_runner_config`. A function that returns leaving timers running keeps its worker until they end,
+  under the same bounds; stopping the call (an abort, a steer, its caller no longer reading) now terminates
+  the worker, where before a body could only be refused its next question. Tool calls, gates and settings
+  stay on the main thread, each served in the async context of the call that made it (its principal, its
+  turn's accounting). What crosses is copied with JSON's rules — a function in a result is dropped, a `URL`
+  becomes its `href` — except a body's tool box, `context` functions and signals, which work as before.
+  **Breaking for a module wrapper:** `ImportedModuleWrapper.wrapModule(name, wrap)` now takes a
+  `WrapperRef` (`{ module, export }`, a module URL and the export to call) rather than a function, because
+  the wrapper runs in the body's worker; `hideFromBody` moved from the service to `ModuleWrapContext`.
+  `gate-fs-node` registers its wrapper that way.
 - **CLI: `PluginResolver.locate` finds a remote plugin already in `.plugins/`.** It refused every github or
   http specifier, so `matbot-storage-copy` could not open a cached remote storage plugin, the very one
   `plugin discover_local` offers by that specifier. It now answers from the mirrored manifest and entry,

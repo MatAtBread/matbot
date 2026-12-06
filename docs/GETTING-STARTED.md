@@ -57,35 +57,40 @@ command. Setting `ephemeral: true` in `matbot.yaml` is a hard override — it ta
 effect even if `--session` is passed on the command line. Background sub-agents use
 this to avoid leaving session traces.
 
-A `tool_function` body runs inside the matbot process, so one that loops without
-awaiting would freeze every session. **matbot does not stop it unless you ask it to.**
-Bounding a body, keeping host globals away from it and gating its imports are all one
-plugin's job, and it is not installed by default:
+Without help, a `tool_function` body runs on the same event loop as every session, so one
+that loops without yielding freezes all of them. **matbot does not stop it unless you ask it
+to.** Running a body apart, bounding it, keeping host globals away from it and gating its
+imports are all one plugin's job, and it is not installed by default:
 
 ```yaml
 plugins:
   - '@matatbread/matbot-function-runner-node'
 ```
 
-With it, a body is stopped after **10 seconds** of synchronous work, reporting the likely
-runaway loop. Without it, a body runs unbounded, reaches `process` and everything else the
-process can, and imports whatever node resolves with nobody asked. Everything in the rest
+With it, each call runs in a worker thread of its own, so a runaway body stops only itself,
+and is stopped once it has gone **10 seconds** without yielding — before an `await` or after
+one — reporting the likely runaway loop. A call may also use up to **1GB** of memory. Without
+the plugin, a body runs unbounded on matbot's own loop, reaches `process` and everything else
+the process can, and imports whatever node resolves with nobody asked. Everything in the rest
 of this section describes what that plugin does; none of it applies if you leave it out.
 
-Change the limit, or lift it, through its settings:
+Change the limits, or lift them, through its settings:
 
 ```yaml
 default_settings:
   '@matatbread/matbot-function-runner-node':
-    timeout_ms: 30000        # milliseconds
+    timeout_ms: 30000        # milliseconds without yielding
+    memory_mb: 2048          # heap per call
 ```
 
-Awaited work — tool calls, HTTP requests — never counts towards it. A loop that runs
-*after* an `await` is not caught. `timeout_ms: 0` removes the limit entirely: bodies run
-unbounded and matbot warns at startup. Use it only for testing.
+Awaited work — tool calls, HTTP requests — never counts towards the time limit. A function
+that returns but leaves a timer running (one that polls, say) keeps running until the timer
+stops, under the same limits. `timeout_ms: 0` removes the time limit: a body that loops for
+ever then keeps its worker busy until its call is stopped, and matbot warns. `memory_mb: 0`
+leaves node's own limit.
 
-It removes the *time* limit and nothing else. The rest still applies with it set to `0`:
-the same globals are withheld, and an import is still gated.
+Each removes its *own* limit and nothing else: the same globals are withheld, and an
+import is still gated.
 
 ### When a function wants a module
 

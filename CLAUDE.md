@@ -55,8 +55,9 @@ plugins/            — one directory per package, flat but for the frontend/pro
     skills/        — skill CRUD + catalogue (cross-runtime)
     skills_compiler/— compiles a procedural skill into a TS tool plugin
     function-tools/— tool_function: TS lambdas/named tools composing registered tools
-    function-runner-node/— the node FunctionRunner: bounds a body, withholds host globals, routes its
-                     imports onto the gate; function_runner_config reads and changes its time bound.
+    function-runner-node/— the node FunctionRunner: runs each call in a worker thread it bounds in time and
+                     memory, withholds host globals, routes its imports onto the gate;
+                     function_runner_config reads and changes its bounds.
                      OPTIONAL and not in a default install — without it a body runs unbounded,
                      unshadowed and ungated
     gate-fs-node/  — puts each path a tool_function body's node:fs names to the gate (fs-read / fs-write /
@@ -1092,14 +1093,14 @@ Within that, three parts, and only the first two enforce anything:
    **The runner is a PLUGIN** (`@matatbread/matbot-function-runner-node`), not part of the host, and not
    in a default install. That is the point: nothing in matbot requires a bound, withheld globals or a
    gated import, and everything this one does is reachable through the `FunctionRunner` seam alone — so an
-   installation wanting different behaviour (a worker, a subprocess, another language) replaces the
-   package and touches nothing else. Its setting is its own (`timeout_ms`, under `default_settings:` keyed
-   by its package name); it was `function_timeout_ms` in the host's config, which could not work — the
+   installation wanting different behaviour (a subprocess, another language) replaces the
+   package and touches nothing else. Its settings are its own (`timeout_ms` and `memory_mb`, under
+   `default_settings:` keyed by its package name); the first was `function_timeout_ms` in the host's config, which could not work — the
    default runner has no way to implement it, so the host was parsing a question only a plugin can answer.
    0.4.x warned about the retired spellings in the config text; since 0.5.0 they are simply unread, like
    any other unknown key.
 
-   **Its setting is reached the ordinary way, which means a tool** — `function_runner_config`
+   **Its settings are reached the ordinary way, which means a tool** — `function_runner_config`
    (`get`/`set`/`clear`), because a plugin's settings are the plugin's to expose and the alternative was a
    restart per change. `set` only WRITES: nothing is rebuilt, because the settings are read per invocation
    (below), so the next run sees a change however it was made — this tool, another process, a hand-edited
@@ -1134,6 +1135,52 @@ Within that, three parts, and only the first two enforce anything:
    injected NAME the runner had to splice, SPANS it had to report, and a `RunnerProvisions` bag; the last
    dragged `function-tools`' calling convention into `plugin-api` as a declared symbol set, which was worse
    again.
+
+   **Node's runner runs each call in a worker thread of its own** (`runner.ts`, `worker.ts`), because the
+   event loop every session shares is the thing to protect, not any one call (#123). It ran bodies on that
+   loop under a `vm` timeout, which bounds only the evaluation it is given — an async body's ends at its
+   first await — and the design that covered the rest (continuations drained inside timed evaluations)
+   aborts the process when async hooks are enabled (nodejs/node#38503). A loop after an await froze every
+   session until a restart. In a worker the main thread runs no line of a body, so nothing a body does can
+   stop it turning:
+
+   - **One watchdog per worker, on its loop, not per call.** The worker bumps a `SharedArrayBuffer` counter
+     from a timer, which stops whenever its loop does; a worker whose counter has not moved for
+     `timeout_ms` is terminated and every call in it rejects with `FUNCTION_TIMEOUT`. A body awaiting a tool
+     for minutes is idle, not stuck. `memory_mb` (default 1GB) bounds its heap: past it the worker dies
+     with `FUNCTION_MEMORY` instead of the process. No per-call profiling: what is being kept is the loop.
+   - **A worker per top-level call, never reused, and one spare started.** A worker is ~11MB and ~55ms to
+     start, so the spare is what keeps a call from waiting; nothing a call leaves behind (a patched
+     built-in, a module's state) reaches the next. A body started BY a body (`tool.some_function()`) runs in
+     its caller's worker, found by an `AsyncLocalStorage` on the main thread, so a nested call costs no boot
+     and the caller's watchdog covers it.
+   - **Lingering is allowed.** A body that returns leaving timers or sockets keeps its worker, which exits
+     by itself when they end — a function that polls goes on polling. Stopping the call (the person's
+     abort, a steer, the caller no longer reading) terminates the worker with everything in it, which is a
+     stop the in-process runner never had: there a body could only be refused its next question.
+   - **What crosses is a membrane** (`membrane.ts`). Data is copied with JSON's idea of what survives
+     (a function in a result is dropped, a `URL` becomes its `href`) — what crosses was always going to
+     become JSON, a tool's params or a body's result. The live things a body is handed — its tool proxy,
+     `toolInContext` (both recognised by `TOOL_PROXY`), `context.progress`, an `AbortSignal` — are LENT: the
+     owner keeps them under a number and the other side gets a stand-in that sends a message. Errors cross
+     with their own properties (`failure`, `code`, a script's `stdout`). A body cannot lend a function out:
+     its params are refused one, as `structuredClone` refused one before.
+   - **Every request runs in the async context of the call that made it** — the stand-in's message is
+     served inside an `AsyncLocalStorage.snapshot()` taken when the call started — so a tool call is made as
+     the call's principal and charged to its turn. Security-critical: served in whatever context the message
+     happened to arrive in, a tool would run as the boot principal.
+   - **Decisions stay on the main thread; modules load in the worker.** `import` asks the gate there and
+     answers with what to load and which wrappers to apply; the worker loads it. A module wrapper is
+     therefore registered by module URL and export (`WrapperRef`), and its `caller.gate` is a message. A
+     synchronous call's snapshot is read by BLOCKING on one (`Atomics.wait` on a flag, then
+     `receiveMessageOnPort`): the worker waits, the main thread never does, so it cannot deadlock.
+   - **matbot's own TypeScript loads in a worker from source the main thread strips.** A worker inherits
+     none of the host's in-thread module hooks and no plugin may import `host-node`, so the runner's own
+     bootstrap (`worker-boot.js`) resolves `.js`→`.ts` as host-node does and asks for each file's stripped
+     source — stripped once, on the thread whose stripper is already running, and cached by mtime.
+   - **No `hostCall`.** It existed so a tool called from a body was not counted as the body's; with no body
+     code on the main thread there is nothing to tell apart. The worker still leaves the body's span around
+     an import and a wrapper (`host-only.ts`), which is where that question still arises.
 
    **Node's runner** (`plugins/function-runner-node/src/body-transform.ts`) erases with node's own `stripTypeScriptTypes` — which
    BLANKS types in place, so every line number in what runs is the one the author wrote
@@ -1220,7 +1267,7 @@ the phantom `require`/`module`/`__dirname`, which node's types would otherwise m
 at the first call) works on NAMES, and every function's `.constructor` is not a name: it compiles a string
 in the global scope, where the real ones are, and `(()=>{}).constructor('return process')()` was the
 one-line way round all of it. So the node runner replaces the four function constructors and
-`process.getBuiltinModule` process-wide with ones that refuse when the caller is a body, and are the
+`process.getBuiltinModule` in each body's worker with ones that refuse when the caller is a body, and are the
 originals to everything else (`host-only.ts`; identity, `instanceof` and `.name` preserved). "The caller is
 a body" is decided by the **nearest code on the stack**, skipping builtins and node's internals: the body's
 own (compiled under a filename no module has) is refused — which catches a `toJSON`, getter or listener
@@ -1236,15 +1283,15 @@ and a callback of the body's that the package runs is still the body's. The coro
 than closed: a package that EVALUATES its input (a template engine) evaluates the body's strings, and
 granting it grants that.
 
-`hostCall` (`FunctionRunner.hostCall`) is where control passes back to the host on the body's behalf —
-its tool calls and a granted import — and leaves the span, so a tool's continuations, which have no code
-of the body's above them, are its own. Its params are **copied before it**, in the body's code: anything of
-the body's that crossed would run past the boundary as the host's. Hence the
-invariant this rests on: **a tool that evaluates code its caller supplied must gate it or run it as a
-body** — a tool runs as host code, so one that compiled what it was handed would be the escape. The check
-itself reads nothing a body can replace (primordials captured at load; `Error`'s stack settings swapped by
-descriptor), and fails closed: a body that makes the stack unreadable is refused, and so is everyone else
-until a restart.
+A body's tool calls leave its worker altogether, as messages, and its params are **copied before they
+go**, in the worker, where a getter or `toJSON` among them runs as the body's: anything of the body's that
+crossed would run on the main thread as the host's. (`FunctionRunner.hostCall` is that boundary for a
+runner whose bodies share the consumer's thread; node's no longer offers it.) Hence the invariant this
+rests on: **a tool that evaluates code its caller supplied must gate it or run it as a body** — a tool runs
+as host code, so one that compiled what it was handed would be the escape. The check itself reads nothing a
+body can replace (primordials captured at load; `Error`'s stack settings swapped by descriptor), and fails
+closed: a body that makes the stack unreadable is refused, and so is everyone else in its worker, which
+no later call is given.
 
 **A body's tool calls run until they settle, like any promise; returning stops none of them** (#114). A
 call the body did not await — a `Promise.race` loser, the siblings of a rejection in `Promise.all`, a call
@@ -1255,32 +1302,35 @@ at random, and once a call made LATER (from a timer) had to run anyway, the rule
 punished the natural spelling. A body that wants a call stopped says so the ordinary way, an
 `AbortController`'s signal through `toolInContext({ signal })`. The one stop is a body whose CALLER stops reading before it settles: it has been abandoned, and
 every call it starts from then on is refused. Once its call has stopped (that, or the turn's abort), every
-gate it reaches — an import, a `node:fs` path, a connection, `writeSecret` — refuses without asking: the
-body runs on, and one that caught each refusal and moved on (a directory walk) otherwise put a fresh
-question for every step, each cancel only advancing it.
+gate it reaches — an import, a `node:fs` path, a connection, `writeSecret` — refuses without asking: under
+a runner that cannot stop a body, it runs on, and one that caught each refusal and moved on (a directory
+walk) otherwise put a fresh question for every step, each cancel only advancing it. Node's runner
+terminates its worker at that stop, and the refusal still answers a question already on its way.
 
-**A failure a body leaves behind is contained, not the process's.** A body can schedule work that outlives
+**A failure a body leaves behind is contained, not its worker's.** A body can schedule work that outlives
 it (`setTimeout`) and fail there: a throw, or a rejection nothing awaits. Node's default for an unhandled rejection or
-an uncaught exception is to exit, so any body could end every session at once. The node runner listens for
-both and decides by the body's span (`host-only.ts`), not by a stack: node reports each in the async context
+an uncaught exception is to exit, which on the main thread ended every session and in a worker ends every
+body beside it, a function that returned and polls included. The node runner listens for
+both in the worker and decides by the body's span (`host-only.ts`), not by a stack: node reports each in the async context
 it came from, so a rejection with no stack (`Promise.reject(1)`) is told apart as surely as one with a stack.
 A body's is logged and goes no further. Anything else is handed back to node unchanged, because listening at
 all turns the default off: a rejection is rethrown, and an uncaught exception is rethrown on the next tick
 with the listener removed, which is node's own crash. When something else listens too (a host's own
-policy, a test runner), that is left to decide. Without the runner nothing is contained, as nothing else is.
+policy, a test runner), that is left to decide. The main thread installs nothing. Without the runner nothing is
+contained, as nothing else is.
 
-**What this is not.** A body shares this process's built-ins, so it can still REWRITE them —
-`Object.prototype`, `JSON`, `Headers.prototype` — and whatever reads them later reads what it wrote. That
-is deliberate interference, and no in-process runner can stop it: `--frozen-intrinsics` and
-`--disallow-code-generation-from-strings` are process-wide, and broke ~110 of matbot's own tests between
-them, and wrapping everything a body is handed is the `vm2` road. `ESCAPE-GATE` refuses the plain spellings
+**What this is not.** A body shares its WORKER's built-ins, so it can still REWRITE them —
+`Object.prototype`, `JSON`, `Headers.prototype` — and whatever in that worker reads them later (a module
+wrapper, a granted package, a body it started) reads what it wrote. The main thread's, where the gates,
+the tools and every session live, are out of its reach, and the worker is thrown away after the call. Within
+the worker nothing stops it: `--frozen-intrinsics` and `--disallow-code-generation-from-strings` are
+process-wide, and broke ~110 of matbot's own tests between them. `ESCAPE-GATE` refuses the plain spellings
 (`JSON.stringify = …`, `Object.defineProperty(Object.prototype, …)`, `__proto__`), and a computed one gets
-past it. What the runner stops is a body REACHING past the gates, which is what an over-eager model does;
-a boundary against tampering is a process of its own — a child that is not a matbot, handed a tool proxy
-that runs tools in the parent, where whatever a body or its packages change is thrown away with it. A
-separate `vm` context was weighed and dropped: a body holding a granted package's objects reaches the
-parent's built-ins through them, and closing that is a membrane — the `vm2` road. A more thorough
-in-process runner is possible; finding and closing what V8 exposes is that runner's project, not this one.
+past it. What the runner stops is a body REACHING past the gates, which is what an over-eager model does.
+The worker is not a security boundary either: it is the same process, with the same file descriptors and
+the same OS user, and the worker's `process` is the real one, which is why the withheld globals are
+withheld there exactly as before. A boundary against a body that sets out to escape is a process of its
+own, or the deployment's.
 
 **A module wrapper is held to the same line** (`gate-fs-node`, through `ImportedModuleWrapper`). A body that
 uses the module as handed and changes only its own objects is REACHING, however deliberate it looks, because
@@ -1291,11 +1341,13 @@ stream is handed the guarded fs as its `fs` option so each open it ever makes is
 link is resolved again in the tick of the call. A `Proxy` also needs its reflective traps, or a descriptor hands
 back the raw function. Rewriting a built-in the gate reads is tampering, and stays open. Walking a prototype by
 hand to node's own class rewrites nothing, and is closed without a membrane by the same caller rule as the code
-builders: `ImportedModuleWrapper.hideFromBody` makes the prototype's `constructor` an accessor that a body reads
+builders: `ModuleWrapContext.hideFromBody` makes the prototype's `constructor` an accessor that a body reads
 as a refusing stand-in and host code reads as itself, so `s.constructor === fs.ReadStream` still holds outside a
-body. It is on the service, optional, rather than imported from the node runner, because what code is a body's is
-the runner's knowledge: another runner's bodies would look like host code to the node runner's check, and
-importing it would install the node runner's process-wide replacements into an install that chose another. A descriptor is the body's only if it opened it through the gate, per invocation, because fd-based calls
+body. The runner hands it to each wrapper, optionally, rather than a wrapper importing it from the node runner,
+because what code is a body's is the runner's knowledge: another runner's bodies would look like host code to
+the node runner's check, and importing it would install the node runner's replacements into an install that
+chose another. A wrapper runs where the body does, in its worker, so it is registered as a module URL and an
+export (`WrapperRef`), never a function. A descriptor is the body's only if it opened it through the gate, per invocation, because fd-based calls
 name no path and any other number is the process's own. `docs/SECURITY.md` *Known gaps in a function body's gates*
 is the list, with what is ruled, what is not and what nobody has examined. Add a newly found gap there before
 deciding whether it is acceptable.

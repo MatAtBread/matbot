@@ -1,10 +1,8 @@
 import { createRequire, stripTypeScriptTypes } from 'node:module';
 import type TS from 'typescript';
+import { ROUTE } from './globals.js';
 
-/** What a rewritten `import(…)` resolves to. Private to this runner: it is bound in a wrapper of its own
- *  and the loader behind it arrives as an ordinary argument, so nothing outside needs to know the name —
- *  not the consumer that supplies the loader, not the type-check, and not the body's author. */
-export const ROUTE = '__matbotImport$';
+export { ROUTE };
 
 /**
  * Erase a body's types and route its `import(…)` calls onto {@link ROUTE} — the whole transform the node

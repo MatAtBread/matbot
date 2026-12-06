@@ -6,7 +6,7 @@ import * as path from 'node:path';
 import { createDefaultGate, DEFAULT_GATE_SETTINGS_NS, installSettingsDefaults, makePluginSettings, permitted, refused } from '@matatbread/matbot-core';
 import type { FormField, ImportCaller, PermissionDecision, PermissionRequest, PromptFn, SettingsDoc, Store } from '@matatbread/matbot-core';
 import { caseInsensitiveAt, decisionsFor, fsRequest, openAccesses, realResolve, wrapFsModule } from '@matatbread/matbot-gate-fs-node';
-import { createModuleWrapperRegistry, createVmFunctionRunner, hideFromBody } from '@matatbread/matbot-function-runner-node';
+import { createModuleWrapperRegistry, createVmFunctionRunner } from '@matatbread/matbot-function-runner-node';
 
 const NOWHERE = {};
 
@@ -40,9 +40,24 @@ function fakeCaller(decide: (r: PermissionRequest) => PermissionDecision, standi
   return { caller, asked, snapshots: () => snapshots };
 }
 
-// As the node runner's ImportedModuleWrapper hands it to gate-fs-node.
+// The wrapper as the node runner applies it, but on this thread, where no body runs: nothing here is a body's,
+// so nothing is hidden from one. What a BODY sees is asserted through the runner (`asBody`).
 async function guarded(caller: ImportCaller): Promise<typeof import('node:fs')> {
-  return wrapFsModule(realFs, 'fs', await decisionsFor(caller), caller, hideFromBody) as typeof import('node:fs');
+  return wrapFsModule(realFs, 'fs', await decisionsFor(caller), caller) as typeof import('node:fs');
+}
+
+// gate-fs-node's own registration, as its setup makes it: by module URL, loaded in each body's worker.
+const wrappers = createModuleWrapperRegistry(s => s.startsWith('node:') ? s : `node:${s}`);
+const WRAP = { module: new URL('./worker-wrap.ts', import.meta.resolve('@matatbread/matbot-gate-fs-node')).href, export: 'wrapGranted' };
+for (const spec of ['node:fs', 'node:fs/promises']) wrappers.service.wrapModule(spec, WRAP);
+const bodyRunner = createVmFunctionRunner(5000, { wrappers: wrappers.list });
+after(() => bodyRunner.close());
+
+/** Run `src` as a function body, through the real runner and gate-fs-node's wrapper, with `fs` and `fsp` its
+ *  own `import('node:fs')` and `import('node:fs/promises')`, asking through `caller`. */
+async function asBody(caller: ImportCaller, src: string, ...args: unknown[]): Promise<unknown> {
+  return bodyRunner.compile(`(async function (a, b) { const fs = await import('node:fs'); const fsp = await import('node:fs/promises'); ${src} })`)(
+    { importModule: spec => bodyRunner.import!(spec, caller) }, ...args);
 }
 
 test('an async read is asked about by realpath, with the file and its directory, each for this function and for any, on offer', async () => {
@@ -353,18 +368,12 @@ test('link and rename read their source: a file denied for reading cannot be ren
 });
 
 test('through the runner, a body\'s `import(\'fs\')` is guarded whichever way it reaches the module', async () => {
-  const reg = createModuleWrapperRegistry(s => s.startsWith('node:') ? s : `node:${s}`);
-  const runner = createVmFunctionRunner(2000, { wrapModule: reg.apply });
-  for (const spec of ['node:fs', 'node:fs/promises'] as const) {
-    reg.service.wrapModule(spec, async (mod, ctx) => wrapFsModule(mod as object, spec === 'node:fs' ? 'fs' : 'promises', await decisionsFor(ctx.caller), ctx.caller));
-  }
   const { caller } = fakeCaller(() => refused('user'));
   const env = path.join(dir, '.env');
-  const ns = await runner.import!('fs', caller) as typeof import('node:fs') & { default: typeof import('node:fs') };
-  assert.throws(() => ns.readFileSync(env, 'utf8'), /cannot ask/);
-  assert.throws(() => ns.default.readFileSync(env, 'utf8'), /cannot ask/);
-  const fsp = await runner.import!('node:fs/promises', caller) as { default: typeof import('node:fs/promises') };
-  await assert.rejects(fsp.default.readFile(env, 'utf8'), /declined/);
+  const attempt = (how: string) => asBody(caller, `try { await ${how}; return 'read'; } catch (e) { return String(e.message); }`, env);
+  assert.match(String(await attempt("(await import('fs')).readFileSync(a, 'utf8')")), /cannot ask/);
+  assert.match(String(await attempt("(await import('fs')).default.readFileSync(a, 'utf8')")), /cannot ask/);
+  assert.match(String(await attempt("(await import('node:fs/promises')).default.readFile(a, 'utf8')")), /declined/);
 });
 
 test('a function node:fs has that is in neither table is refused, not handed through', async () => {
@@ -450,8 +459,8 @@ const readOnly = (caller: ImportCaller): ImportCaller => ({
 async function bothSurfaces(caller: ImportCaller) {
   const st = await decisionsFor(caller);
   return {
-    fs:  wrapFsModule(realFs, 'fs', st, caller, hideFromBody) as typeof import('node:fs'),
-    fsp: wrapFsModule(await import('node:fs/promises'), 'promises', st, caller, hideFromBody) as typeof import('node:fs/promises'),
+    fs:  wrapFsModule(realFs, 'fs', st, caller) as typeof import('node:fs'),
+    fsp: wrapFsModule(await import('node:fs/promises'), 'promises', st, caller) as typeof import('node:fs/promises'),
   };
 }
 
@@ -858,14 +867,10 @@ test('guarded streams and handles still do their job', async () => {
 });
 
 test('through the runner, a body cannot repoint a stream', async () => {
-  const reg = createModuleWrapperRegistry(s => s.startsWith('node:') ? s : `node:${s}`);
-  const runner = createVmFunctionRunner(2000, { wrapModule: reg.apply });
-  reg.service.wrapModule('node:fs', async (mod, ctx) => wrapFsModule(mod as object, 'fs', await decisionsFor(ctx.caller), ctx.caller));
   const { caller } = onlyA();
-  const ns = await runner.import!('fs', caller) as typeof import('node:fs');
-  const s = ns.createReadStream(path.join(dir, 'src', 'a.ts'));
-  (s as unknown as { path: string }).path = path.join(dir, '.env');
-  assert.equal((await drain(s)).code, 'EACCES');
+  assert.equal(await asBody(caller, `const s = fs.createReadStream(a); s.path = b;
+    return await new Promise(res => { s.on('data', () => {}); s.on('end', () => res('read')); s.on('error', e => res(e.code)); });`,
+    path.join(dir, 'src', 'a.ts'), path.join(dir, '.env')), 'EACCES');
 });
 
 test('a stream a standing answer allows opens with no prompt, though its open is asked about again', async () => {
@@ -883,14 +888,6 @@ test('a stream a standing answer allows opens with no prompt, though its open is
 });
 
 // ── What a body can reach without naming a path ───────────────────────────────
-
-/** Run `src` as a function body, through the real runner, handed this invocation's `node:fs`. */
-async function asBody(caller: ImportCaller, src: string, ...args: unknown[]): Promise<unknown> {
-  const runner = createVmFunctionRunner(2000);
-  const fs = await guarded(caller);
-  const noLoader = { importModule: (): Promise<never> => Promise.reject(new Error('no loader in this test')) };
-  return runner.compile(`(async function (fs, a, b) { ${src} })`)(noLoader, fs, ...args);
-}
 
 test('node\'s own stream and watcher classes are refused to a body that reaches them through a prototype', async () => {
   const { caller } = onlyA();
@@ -929,7 +926,7 @@ test('a body may use only the descriptors it opened through the gate', async () 
     assert.throws(() => fs.fstatSync(own), notOpened, 'and not once it is closed, since the number is reused');
 
     const st = await decisionsFor(caller);
-    const fsp = wrapFsModule(await import('node:fs/promises'), 'promises', st, caller, hideFromBody) as typeof import('node:fs/promises');
+    const fsp = wrapFsModule(await import('node:fs/promises'), 'promises', st, caller) as typeof import('node:fs/promises');
     const h = await fsp.open(a);
     const viaHandle = h.fd;
     assert.equal(fs.fstatSync(viaHandle).isFile(), true, 'a handle\'s');
@@ -962,8 +959,8 @@ test('changing permissions, owner or timestamps is its own gate, fs-access, whic
     fs.closeSync(fd);
     const h = await fsp.open(a);
     await assert.rejects(h.chmod(0o600), /declined/, 'through a handle');
-    await assert.rejects(Promise.resolve().then(() => asBody(caller, 'return Object.getPrototypeOf(a).chmod.call(a, 0o600);', h)), /not available to a function body/,
-      'and not round the handle\'s own method');
+    assert.match(String(await asBody(caller, 'const h = await fsp.open(a); try { return await Object.getPrototypeOf(h).chmod.call(h, 0o600); } catch (e) { return String(e.message); } finally { await h.close(); }', a)),
+      /not available to a function body/, 'and not round the handle\'s own method');
     await h.close();
     assert.equal(realFs.statSync(a).mode & 0o777, mode, 'unchanged');
 

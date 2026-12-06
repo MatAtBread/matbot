@@ -2,7 +2,7 @@ import * as nodeFs from 'node:fs';
 import * as path from 'node:path';
 import { refusalMessage } from '@matatbread/matbot-plugin-api';
 import type { ImportCaller } from '@matatbread/matbot-plugin-api';
-import type { ImportedModuleWrapper } from '@matatbread/matbot-function-runner-node';
+import type { ModuleWrapContext } from '@matatbread/matbot-function-runner-node';
 import { FD_CALLS, FLAG_OPTION, fsPathArgs, GLOB, globBases, openAccesses, PATHLESS, realResolve, refusal, toPath, type Access } from './paths.js';
 import { admit, admitSync, DENIED, standingDenial, type Decisions, type OpenedFile } from './gate.js';
 
@@ -55,8 +55,8 @@ function standIn(name: string, prototype: unknown, instead: string): unknown {
   return f;
 }
 
-/** The runner's way to hide a property from a body ({@link ImportedModuleWrapper.hideFromBody}). */
-export type HideFromBody = NonNullable<ImportedModuleWrapper['hideFromBody']>;
+/** The runner's way to hide a property from a body ({@link ModuleWrapContext.hideFromBody}). */
+export type HideFromBody = NonNullable<ModuleWrapContext['hideFromBody']>;
 
 /** The class of `obj` (a stream, a watcher), hidden from bodies on its prototype. Host code is unaffected. */
 function hideClassOf(hide: HideFromBody | undefined, proto: object, instead: string): void {
@@ -187,7 +187,7 @@ function gatedStream(name: StreamName, st: Decisions, caller: ImportCaller, hide
  * What it holds against is a body USING the module, with nothing shared changed: see "What it is, and is not"
  * in the README for the deliberate interference it does not.
  *
- * `hide` is the runner's {@link ImportedModuleWrapper.hideFromBody}. Without it node's own stream and watcher
+ * `hide` is the runner's {@link ModuleWrapContext.hideFromBody}. Without it node's own stream and watcher
  * classes, and a file handle's own metadata methods, stay reachable to a body that walks a prototype.
  */
 export function wrapFsModule<T extends object>(mod: T, kind: 'fs' | 'promises', st: Decisions, caller: ImportCaller, hide?: HideFromBody): T {

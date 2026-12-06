@@ -7,9 +7,10 @@ import { pathToFileURL } from 'node:url';
 // A failure a tool_function body left unhandled ended the process: a body that scheduled
 // `setTimeout(async () => { await tool.x() })` and returned had its late call refused (as #114 then did), the
 // refusal rejected the timer's promise, nothing handled it, and node's default exited — every session with it.
-// The node FunctionRunner now contains what fails in a body's span, and hands everything else back to node.
-// Each case runs in a process of its own: the test runner listens for these events itself, which would hide
-// whether a host failure still ends the process.
+// The node FunctionRunner now runs bodies in workers, where it contains what fails in a body's span — so a
+// function that returned and goes on polling is not ended by a sibling's leftover failure — and the main
+// thread installs nothing at all. Each case runs in a process of its own: the test runner listens for these
+// events itself, which would hide whether a host failure still ends the process.
 
 async function child(mode: string): Promise<{ code: number | null; out: string; err: string }> {
   const register = pathToFileURL(join(import.meta.dirname, '..', 'register.js')).href;
@@ -49,4 +50,12 @@ test('a host\'s uncaught exception still ends the process', { timeout: 30000 }, 
   assert.doesNotMatch(out, /alive/);
   assert.match(err, /a host throw/);
   assert.doesNotMatch(err, /contained/);
+});
+
+test('a function left polling after it returns does not keep the process from exiting', { timeout: 30000 }, async () => {
+  const started = Date.now();
+  const { code, out, err } = await child('linger');
+  assert.equal(code, 0, err);
+  assert.match(out, /result:polling/);
+  assert.ok(Date.now() - started < 15000, 'the process exited on its own');
 });

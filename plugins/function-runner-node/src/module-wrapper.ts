@@ -1,4 +1,7 @@
 import type { ImportCaller } from '@matatbread/matbot-plugin-api';
+import type { WrapperRef } from './protocol.js';
+
+export type { WrapperRef } from './protocol.js';
 
 /**
  * `ImportedModuleWrapper` — the seam by which a body's imported modules are mediated.
@@ -35,10 +38,22 @@ export interface ModuleWrapContext {
    * That asymmetry is intrinsic to sync APIs in an in-process runner, not a limit of this seam.
    */
   readonly caller: ImportCaller;
+  /**
+   * Make `owner[key]` read as `standIn` to a function body, and as itself to everyone else. For what a wrapped
+   * module hands out that a body could walk to without naming it: a stream prototype's `constructor` is
+   * node's own class, which reaches a file unasked. Only the runner knows what code is a body's, which is why
+   * the runner hands it over. Optional: a runner that cannot tell leaves it out, and a wrapper relying on
+   * it says what is then left open.
+   */
+  readonly hideFromBody?: (owner: object, key: PropertyKey, standIn: unknown) => void;
 }
 
 /**
- * Transform the module a body is about to receive into a mediated one. It must return a module of the same
+ * Transform the module a body is about to receive into a mediated one. It runs where the BODY runs — in its
+ * worker, on the module that worker loaded — so it is not registered as a function but as a module and the
+ * name of the export to call ({@link WrapperRef}), which the worker imports. Its {@link ModuleWrapContext.caller}
+ * reaches the main thread: `gate` is a message, and a `snapshot`'s answers are read by blocking on one, so
+ * a synchronous call has a current answer without the body's thread being the one that decides it. It must return a module of the same
  * shape (it interposes — a `Proxy` over the real module — it does not re-type it), which is why the module
  * is typed `unknown`: it CANNOT be the real module type. The one strongly-typed form — a `KnownModules`-
  * style map of specifier → `typeof import('node:…')` — was tried and removed, because
@@ -73,16 +88,10 @@ export interface WrapperHandle {
  * invocations, which are short-lived.
  */
 export interface ImportedModuleWrapper {
-  /** Wrap every later import of `moduleName` with `wrap`, until the handle is removed. */
-  wrapModule(moduleName: string, wrap: ModuleWrap): WrapperHandle;
-  /**
-   * Make `owner[key]` read as `standIn` to a function body, and as itself to everyone else. For what a wrapped
-   * module hands out that a body could walk to without naming it: a stream prototype's `constructor` is
-   * node's own class, which reaches a file unasked. Only the runner knows what code is a body's, which is why
-   * this is the runner's to offer. Optional: a runner that cannot tell leaves it out, and a wrapper relying on
-   * it says what is then left open.
-   */
-  hideFromBody?(owner: object, key: PropertyKey, standIn: unknown): void;
+  /** Wrap every later import of `moduleName` with the {@link ModuleWrap} that `wrap` names, until the handle
+   *  is removed. `wrap.module` is a module URL (`new URL('./wrap.js', import.meta.url).href`), loaded in the
+   *  body's worker. */
+  wrapModule(moduleName: string, wrap: WrapperRef): WrapperHandle;
 }
 
 declare module '@matatbread/matbot-plugin-api' {
@@ -94,44 +103,38 @@ declare module '@matatbread/matbot-plugin-api' {
 
 /**
  * The registry behind {@link ImportedModuleWrapper}: the `wrapModule` half of the service a runner registers
- * under that key, and the `apply` the runner calls at `import` time. `canonicalise` keys both sides the same way, so a wrapper
- * registered for `node:os` also meets an `os` import.
+ * under that key, and the `list` the runner reads at `import` time to tell the body's worker what to apply.
+ * `canonicalise` keys both sides the same way, so a wrapper registered for `node:os` also meets an `os` import.
  */
 export function createModuleWrapperRegistry(canonicalise: (spec: string) => string): {
   service: Pick<ImportedModuleWrapper, 'wrapModule'>;
-  apply(specifier: string, module: unknown, caller: ImportCaller): Promise<unknown>;
+  list(specifier: string): readonly WrapperRef[];
 } {
-  const wrappers = new Map<string, ModuleWrap[]>();
+  const wrappers = new Map<string, WrapperRef[]>();
   return {
-    service: { wrapModule(moduleName: string, wrap: ModuleWrap): WrapperHandle {
+    service: { wrapModule(moduleName: string, wrap: WrapperRef): WrapperHandle {
       const key = canonicalise(moduleName);
+      const ref: WrapperRef = { module: wrap.module, export: wrap.export };
       const list = wrappers.get(key) ?? [];
-      list.push(wrap);
+      list.push(ref);
       wrappers.set(key, list);
       return {
         remove() {
           const at = wrappers.get(key);
           if (at === undefined) return;
-          const i = at.indexOf(wrap);
+          const i = at.indexOf(ref);
           if (i >= 0) at.splice(i, 1);
         },
       };
     } },
-    async apply(specifier, module, caller) {
-      const key = canonicalise(specifier);
-      const list = wrappers.get(key);
-      if (list === undefined || list.length === 0) return module;
-      const ctx: ModuleWrapContext = { specifier: key, caller };
-      let mod = module;
-      for (const wrap of list) mod = await wrap(mod, ctx);   // in order; each may be async (setup)
-      return mod;
-    },
+    list: specifier => [...(wrappers.get(canonicalise(specifier)) ?? [])],
   };
 }
 
 type WrapperRegistry = ReturnType<typeof createModuleWrapperRegistry>;
 // A global symbol, so a reload of this plugin — a fresh module instance — finds the registry the last one made.
-const SHARED = Symbol.for('@matatbread/matbot-function-runner-node#ImportedModuleWrapper');
+// Named for its shape: a reload from a version whose registry applied wrappers itself must not find this one.
+const SHARED = Symbol.for('@matatbread/matbot-function-runner-node#ImportedModuleWrapper/refs');
 
 /**
  * The process's one registry, which every runner this plugin creates applies. One per runner, a reloaded

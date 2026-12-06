@@ -1,5 +1,5 @@
-// A stand-in process for function-body-failures.test.ts: loads the node FunctionRunner (which installs its
-// containment), then fails in the way argv[2] names, and says it is still alive if it is.
+// A stand-in process for function-body-failures.test.ts: loads the node FunctionRunner (whose workers contain
+// what a body leaves failing), then fails in the way argv[2] names, and says it is still alive if it is.
 import { stripTypeScriptTypes } from 'node:module';
 import { buildAsyncFn, runFunction } from '../../../../plugins/function-tools/src/index.ts';
 import { createVmFunctionRunner } from '../../../../plugins/function-runner-node/src/index.ts';
@@ -33,6 +33,13 @@ switch (process.argv[2]) {
       }`, ['args']);
     for await (const ev of runFunction(machine, ctx, fn, [{}])) if (ev.type === 'result') process.stdout.write(`result:${String(ev.value)}\n`);
     setTimeout(() => { process.stdout.write('alive\n'); }, 100);
+    break;
+  }
+  case 'linger': {
+    // A body that returns leaving a timer that never ends: its worker lives on, and must not hold the process.
+    const fn = await buildAsyncFn({ TypeScriptStripper: { strip: (s: string) => stripTypeScriptTypes(s) }, FunctionRunner: runner },
+      `(args: {}): Promise<string> { setInterval(() => {}, 50); return 'polling'; }`, ['args']);
+    for await (const ev of runFunction(machine, ctx, fn, [{}])) if (ev.type === 'result') process.stdout.write(`result:${String(ev.value)}\n`);
     break;
   }
   case 'host-rejection':

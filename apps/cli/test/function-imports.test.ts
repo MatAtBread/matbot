@@ -136,7 +136,9 @@ test('a body is recompiled against the current runner, so one arriving later gat
   const fn = await buildAsyncFn(host, `(): Promise<unknown> { return import('node:os'); }`, []);
 
   const asked: string[] = [];
-  const loader = async (spec: string): Promise<unknown> => { asked.push(spec); return { tagged: spec }; };
+  const caller = { fn: 'probe', who: 'probe', gate: () => Promise.reject(new Error('unused')), snapshot: () => Promise.reject(new Error('unused')) };
+  // What a consumer's gated loader does once the gate allows: hand the runner's own answer back.
+  const loader = async (spec: string): Promise<unknown> => { asked.push(spec); return current !== undefined ? current.import!(spec, caller) : import(spec); };
 
   // No runner: nothing is routed. The body's own `import(…)` reaches node's loader and the gated one it
   // was handed is never consulted — ungated, which is what the declarations a body is written against say.
@@ -144,10 +146,14 @@ test('a body is recompiled against the current runner, so one arriving later gat
   assert.equal(asked.length, 0, 'not routed with no runner');
   assert.equal(typeof direct['arch'], 'function', 'it imported node:os itself');
 
-  // A runner registered afterwards must reach the same compiled function.
+  // A runner registered afterwards must reach the same compiled function. Its result crosses back from the
+  // worker as data, so the body is asked for something that survives the copy.
   current = createVmFunctionRunner(0);
-  assert.deepEqual(await fn({ importModule: loader }, null, null, {} as never), { tagged: 'node:os' });
-  assert.deepEqual(asked, ['node:os'], 'routed to the loader this call supplied');
+  const typed = await buildAsyncFn(host, `(): Promise<unknown> { return import('node:os').then(m => typeof m.arch); }`, []);
+  try {
+    assert.equal(await typed({ importModule: loader }, null, null, {} as never), 'function');
+    assert.deepEqual(asked, ['node:os'], 'routed to the loader this call supplied');
+  } finally { current.close(); }
 });
 
 test('a permitted import is gated, and the subject names the function as well as the module', async () => {
@@ -310,10 +316,10 @@ test('a body has no `this`, so the global it would be cannot hand back what is w
   assert.equal(await probe(noLoader), 'undefined,undefined');
 });
 
-test('the synchronous bound still holds with the shadow wrapper in place', async () => {
+test('the time bound still holds with the shadow wrapper in place', async () => {
   const runner = createVmFunctionRunner(150);
   const spin = runner.compile(`(async function () { while (true) {} })`);
-  await assert.rejects(spin(noLoader), /synchronous work before the function's first await/);
+  await assert.rejects(spin(noLoader), /did not get back to its event loop/);
 });
 
 test('removing the time bound removes the TIME bound and nothing else', async () => {
@@ -357,7 +363,10 @@ test('a path or a URL is refused without asking, whatever a policy has granted',
 
 test('a package that is not installed is reported with where to install it', async () => {
   const runner = createVmFunctionRunner(0, { projectDir: '/tmp/proj' });
-  assert.ok(typeof (await runner.import!('node:os') as { arch: unknown }).arch === 'function', 'a builtin is untouched');
+  const caller = { fn: 'probe', who: 'probe', gate: () => Promise.reject(new Error('unused')), snapshot: () => Promise.reject(new Error('unused')) };
+  const typeOfArch = runner.compile(`(async function () { return typeof (await import('node:os')).arch; })`);
+  assert.equal(await typeOfArch({ importModule: spec => runner.import!(spec, caller) }), 'function', 'a builtin is untouched');
+  runner.close();
   // Node's own message names a file inside matbot that the body never mentioned.
   await assert.rejects(() => runner.import!('nope-not-installed'),
                        (e: Error) => e.message.includes('/tmp/proj') && /not installed where matbot can see it/.test(e.message));

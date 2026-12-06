@@ -4,8 +4,7 @@ import { stripTypeScriptTypes } from 'node:module';
 import { buildAsyncFn, runFunction } from '@matatbread/matbot-function-tools';
 import { makeToolBox } from '@matatbread/matbot-core';
 import type { MatbotMachine, Tool, ToolContext, ToolEvent } from '@matatbread/matbot-plugin-api';
-import { createVmFunctionRunner, hideFromBody } from '@matatbread/matbot-function-runner-node';
-import { decisionsFor, wrapFsModule } from '@matatbread/matbot-gate-fs-node';
+import { createModuleWrapperRegistry, createVmFunctionRunner } from '@matatbread/matbot-function-runner-node';
 import { permitted } from '@matatbread/matbot-core';
 import * as realFs from 'node:fs';
 import * as os from 'node:os';
@@ -173,17 +172,17 @@ test('a body whose caller stopped reading before it settled starts nothing more'
 });
 
 // A body searching the disk wraps each `readdir` in a catch and moves on, so a refused directory is only a
-// skipped one. Its turn stopped, the body runs on (nothing can stop it from outside), and each question it
-// put was another prompt: cancelling one moved the walk on to the next. Once its call has stopped, every
-// gate it reaches refuses without asking, so the walk ends at once.
-test('a body still walking the disk after its turn stopped asks nothing more', async () => {
+// skipped one. In process, its turn stopped and the body ran on, and each question it put was another
+// prompt: cancelling one moved the walk on to the next. Now the turn's stop terminates its worker, so the
+// walk ends where it was; the gates' own refusal once a call has stopped still answers any question that
+// was already on its way.
+test('a body walking the disk is stopped with its turn, and asks nothing more', async () => {
   const root = realFs.mkdtempSync(path.join(os.tmpdir(), 'walk-'));
   try {
     for (let i = 0; i < 20; i++) realFs.mkdirSync(path.join(root, `d${i}`, 'inner'), { recursive: true });
-    const fsRunner = createVmFunctionRunner(2000, {
-      wrapModule: async (spec, mod, caller) =>
-        spec === 'node:fs/promises' ? wrapFsModule(mod as object, 'promises', await decisionsFor(caller), caller, hideFromBody) : mod,
-    });
+    const wrappers = createModuleWrapperRegistry(s => s);
+    wrappers.service.wrapModule('node:fs/promises', { module: new URL('./worker-wrap.ts', import.meta.resolve('@matatbread/matbot-gate-fs-node')).href, export: 'wrapGranted' });
+    const fsRunner = createVmFunctionRunner(2000, { wrappers: wrappers.list });
     const fn = await buildAsyncFn({ TypeScriptStripper: stripper, FunctionRunner: fsRunner }, `(args: {}) {
       const fs = await import('node:fs/promises');
       let seen = 0;
@@ -212,15 +211,16 @@ test('a body still walking the disk after its turn stopped asks nothing more', a
       },
       gateSnapshot: async () => () => ({ allowed: false, source: 'fallback' }),
     } as unknown as ToolContext;
-    // A spy on the body's return, since the call stops reporting it once aborted.
-    const watched: typeof fn = (...a) => fn(...a).then(v => { done(v as number); return v; });
+    // A spy on how the body ended, since the call stops reporting it once aborted.
+    const watched: typeof fn = (...a) => fn(...a).then(v => { done(v as number); return v; }, e => { done(-1); throw e; });
 
     const machine = { ...machineWith([]), FunctionRunner: fsRunner } as MatbotMachine;
     const final = await last(runFunction(machine, ctx, watched, [{}]));
     assert.equal(final?.type, 'error', `the call reports that it was stopped (${JSON.stringify(final)}, asked ${asked.length})`);
-    const seen = await within(finished, 2000, 'the walk ended');
+    assert.equal(await within(finished, 2000, 'the walk ended'), -1, 'stopped, not left to finish');
+    await new Promise(r => setTimeout(r, 50));
     assert.equal(asked.length, 3, `nothing was asked once the turn stopped (asked: ${asked.join(', ')})`);
-    assert.ok(seen < 41, 'the directories after the stop were refused, not read');
+    fsRunner.close();
   } finally {
     realFs.rmSync(root, { recursive: true, force: true });
   }
