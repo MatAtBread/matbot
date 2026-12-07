@@ -211,8 +211,9 @@ export interface MatbotServices {
    *  `file-ref` degrades to the converters' `[Attached file: x]` note. A text-only deployment is
    *  unaffected either way. See {@link MediaStore}. */
   readonly MediaStore?: MediaStore | undefined;
-  /** Optional bound on how long model-authored code may run without awaiting. The node host registers
-   *  one; absent ⇒ such code runs unbounded, as it must where synchronous code cannot be interrupted.
+  /** Optional: where model-authored code runs, and what bounds it (node's runner: a worker thread per
+   *  call, stopped when it stops yielding). Registered by a plugin, `@matatbread/matbot-function-runner-node`;
+   *  absent ⇒ such code runs unbounded on the host's own loop, as it must where nothing can interrupt it.
    *  See {@link FunctionRunner}. */
   readonly FunctionRunner?: FunctionRunner | undefined;
   /** Appends messages to a session once no turn holds it — and submits a user message as a turn (a
@@ -278,6 +279,20 @@ export interface MatbotRuntime {
   /** Mount-table notifications: react to a registry service (re)mounting or being unloaded. See
    *  {@link Mounted} for when a plugin needs this, the two idioms, and what the contract guarantees. */
   readonly mounted: Mounted;
+
+  /**
+   * Who put the service in force under `key`: the plugin whose registration it is, or `'host'` for the
+   * host's own (its boot storage, the seeded media store, an embedder's direct register). `undefined` when
+   * nothing is registered under the key. The service IN FORCE, so a `StorageBackend` swap staged for the
+   * next quiescent edge is not reported until it lands.
+   *
+   * The registry knew this and said it nowhere: a plugin's `register` is remembered per key, but a reader
+   * could only see that a key had been registered, not by whom it is now held, and a plugin that had been
+   * displaced looked exactly like the one serving.
+   *
+   * Optional because a host from before 0.5.4 has none.
+   */
+  registeredBy?(key: keyof MatbotServices): ServiceOrigin | undefined;
 
   /**
    * Register a service under a MatbotServices key (the key is the interface name it carries).
@@ -371,6 +386,10 @@ export interface MatbotRuntime {
   isSubAgent(): boolean;
 }
 
+/** Who holds a service: see {@link MatbotRuntime.registeredBy}. `specifier` is the plugin as its host
+ *  loaded it (a `plugins:` entry), `plugin` its name (the package name). */
+export type ServiceOrigin = { plugin: string; specifier: string } | 'host';
+
 // ── Mount table ─────────────────────────────────────────────────────────────────
 
 /** The machine with one registry key narrowed to present — what a keyed mount handler receives. */
@@ -423,6 +442,18 @@ export interface Mounted {
     options: MountConsumeOptions<K>,
     handler: (machine: MountedMachine<K>) => void | Promise<void>,
   ): void;
+  /**
+   * Announce that `key`'s service is the same object but what it holds has changed wholesale, so whatever
+   * was built from it must be built again: a restore that rewrote many namespaces of the live
+   * `StorageBackend` through its stores, where each write announces one item and nothing says "re-read
+   * everything". Delivered as a remount, at the next quiescent edge, to that key's observers and on the
+   * bus; a key that is absent then is not delivered. Costs a rebuild and nothing else, since a remount's
+   * handlers must already be idempotent.
+   *
+   * Optional because a host may have no edge to deliver it at, and one built before it existed has none:
+   * absent, nothing can be told, and a caller says what needs a restart instead.
+   */
+  invalidate?(key: keyof MatbotServices): void;
 }
 
 

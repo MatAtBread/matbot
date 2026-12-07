@@ -159,6 +159,11 @@ export type PermissionSource =
 export interface PermissionDecision {
   allowed: boolean;
   source:  PermissionSource;
+  /** The qualified gate and the subject the decision was about, stamped by the host on what `ctx.gate`
+   *  and `ctx.gateSnapshot()` return, never by a policy: a standing answer is keyed by exactly these, so
+   *  the refusal can say which one would change it. A policy's own value is overwritten. */
+  gate?:    string;
+  subject?: string;
 }
 
 /** The allow/deny pair, spelled once. */
@@ -175,16 +180,23 @@ export const refused   = (source: PermissionSource): PermissionDecision => ({ al
  * `act` names the operation in the caller's own words when it has them ("Install plugin \"@x/foo\"");
  * the sentence stands without it. An unrecognised source is reported as itself rather than guessed at —
  * a policy's own layer name is prose a human chose, and saying it is more use than "refused".
+ *
+ * Where the refusal came from the policy rather than from a person — a standing answer, a policy's own
+ * layer, or nobody to ask — it names the gate and subject the host stamped on the decision, because that
+ * pair is what an answer that would change it is stored under. A person's "no" names neither: nothing in
+ * the policy would change it.
  */
 export function refusalMessage(decision: PermissionDecision, act?: string): string {
   const what = act !== undefined ? `${act}: cancelled` : 'Cancelled';
   const stop = 'This is a decision, not a fault — do not retry it or look for a way around it.';
+  const key = decision.gate === undefined ? ''
+    : ` (gate "${decision.gate}"${decision.subject === undefined ? '' : `, subject "${decision.subject}"`})`;
   switch (decision.source) {
     case 'user':          return `${what} — the user declined. ${stop}`;
-    case 'configuration': return `${what} — the installation's permission policy does not allow it. ${stop}`;
+    case 'configuration': return `${what} — the installation's permission policy does not allow it${key}. ${stop}`;
     case 'session':       return `${what} — the user declined it for this session. ${stop}`;
-    case 'fallback':      return `${what} — permission was required and nobody could be asked, so the non-interactive default applied. Nothing is broken; it needs a user present, or a standing answer in the installation's policy.`;
-    default:              return `${what} — refused by the permission policy (${decision.source}). ${stop}`;
+    case 'fallback':      return `${what} — permission was required and nobody could be asked, so the non-interactive default applied${key}. Nothing is broken; it needs a user present, or a standing answer in the installation's policy.`;
+    default:              return `${what} — refused by the permission policy (${decision.source})${key}. ${stop}`;
   }
 }
 

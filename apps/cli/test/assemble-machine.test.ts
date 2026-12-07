@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   assembleMachine, ProviderRegistryImpl, installPrincipalCarrier, createConstantPrincipalCarrier, quiesced, createSession,
-  installUsageCarrier, onContextQuiesce,
+  installUsageCarrier, onContextQuiesce, RegistryChangeKind,
 } from '@matatbread/matbot-core';
 import type { Vault, FileStore, KnowledgeIndex, CompletionEvent, ProviderAdapter, MatbotPlugin } from '@matatbread/matbot-core';
 import { createAlsUsageCarrier } from '@matatbread/matbot-host-node';
@@ -181,4 +181,47 @@ test('a second machine in the process is refused while the first stands, and all
   await first.dispose();
   const second = await machine(t);
   assert.ok(second.services.tools.resolve('gate_action'));
+});
+
+// A restore rewrites the live backend's documents through its stores: the backend is the same object,
+// so nothing is swapped and no mount is marked, and a plugin that built a cache from it at setup keeps
+// serving the old contents. `invalidate` announces that as a remount, without swapping anything.
+test('mounted.invalidate re-fires a key\'s observers at the edge and announces it, swapping nothing', async t => {
+  const { services } = await machine(t);
+  const store = services.createStore<{ id: string; version: string; v: string }>('things');
+  await store.set('a', { id: 'a', version: '1', v: 'kept' });
+  const backend = services.StorageBackend;
+  let closed = 0;
+  const realClose = backend?.close?.bind(backend);
+  if (backend !== undefined) backend.close = async () => { closed++; await realClose?.(); };
+
+  const seen: string[] = [];
+  services.mounted.observe({ key: 'StorageBackend' }, () => { seen.push('remount'); });
+  const announced: string[] = [];
+  const ac = new AbortController();
+  t.after(() => ac.abort());
+  services.Notifier.consume(n => { if (n.kind === RegistryChangeKind && n.registry === 'services') announced.push(`${n.name}:${n.operation}`); },
+    ac.signal);
+
+  assert.ok(services.mounted.invalidate, 'a host with an edge offers it');
+  services.mounted.invalidate('StorageBackend');
+  services.mounted.invalidate('StorageBackend');
+  assert.deepEqual(seen, [], 'never inline');
+  await quiesced();
+  await new Promise(r => setTimeout(r, 10));
+
+  assert.deepEqual(seen, ['remount'], 'two invalidations before an edge are one remount');
+  assert.deepEqual(announced, ['StorageBackend:added'], 'and announced on the bus as one');
+  assert.equal(services.StorageBackend, backend, 'the backend is the same object');
+  assert.equal(closed, 0, 'and was not closed');
+  assert.equal((await store.get('a'))?.v, 'kept', 'a captured store still writes through to it');
+});
+
+test('invalidating an absent key delivers nothing', async t => {
+  const { services } = await machine(t);
+  let fired = 0;
+  services.mounted.observe({ key: 'WatchVisibility' }, () => { fired++; });
+  services.mounted.invalidate?.('WatchVisibility');
+  await quiesced();
+  assert.equal(fired, 0);
 });

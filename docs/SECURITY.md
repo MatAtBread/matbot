@@ -209,8 +209,9 @@ replace it.
 
 - **Without a runner**, nothing is gated: a body's `import(…)`, `fetch` and `WebSocket` reach the
   platform directly, unbounded in time. That is the default until a runner is configured.
-- **The node runner keeps a body from reaching past the gates.** It runs bodies in matbot's own process,
-  withholds `process`, `globalThis`, `global` and `eval`, routes `import(…)` through the import gate and binds a
+- **The node runner keeps a body from reaching past the gates.** It runs each call in a worker thread of its
+  own — the same process, apart from the loop every session runs on — and terminates it when it stops yielding
+  or outgrows its memory. It withholds `process`, `globalThis`, `global` and `eval`, routes `import(…)` through the import gate and binds a
   gated `fetch` and `WebSocket`. Code a body compiles from a string would run in the global scope, where
   none of that applies, so the function constructors (`Function`, and every function's `.constructor`)
   and `process.getBuiltinModule` refuse a body however it reaches them, saying why. The type-check refuses
@@ -239,16 +240,16 @@ replace it.
   matbot runs as, a container, or node's `--permission` model — `--allow-fs-read`/`--allow-fs-write` cap
   the process whatever a grant allows). Network has a finer gate already — `fetch`/`WebSocket` ask per
   origin (`tool_function.connect`) — but a raw `node:net` socket, once the module is granted, does not.
-- **It is not a sandbox against hostile code.** A body shares the process's built-ins, so code written to
-  interfere with matbot can rewrite them (`Object.prototype`, `JSON`, `Headers.prototype`) and see what
-  matbot later passes through them, a provider's credential included. The type-check refuses the plain
-  spellings of that too, and a computed spelling gets past it. Code that arrives through prompt injection
-  (an email, a web page, a file the model was asked to read) is that kind of code. A runner that gives
-  each body a context or a process of its own is the answer for an installation that processes untrusted
-  content. A child-process runner is one such implementation, not currently part of this repo: whatever
-  a body or its packages change is thrown away with the child. Any `FunctionRunner` can be swapped in
-  without changing anything else, and a more thorough in-process one is possible; it is not this
-  project's.
+- **It is not a sandbox against hostile code.** A body shares its worker's built-ins, so code written to
+  interfere can rewrite them (`Object.prototype`, `JSON`, `Headers.prototype`) and change what the gate-fs
+  wrapper and the packages granted in that worker do. It cannot reach the main thread's, where the gates,
+  the tools, the credentials and every session are, and the worker is discarded after the call. The
+  type-check refuses the plain spellings, and a computed spelling gets past it. The worker is not a
+  security boundary: it shares the process, its file descriptors and the OS user, and its `process` is the
+  real one (which is why that is withheld). Code that arrives through prompt injection (an email, a web
+  page, a file the model was asked to read) is code written to get past a guardrail. A runner that gives
+  each body a process of its own is the answer for an installation that processes untrusted content; any
+  `FunctionRunner` can be swapped in without changing anything else.
 - **A granted package is trusted as itself.** Allowing a function to import `imapflow` trusts imapflow and
   what it imports, which may compile code or patch built-ins as it likes. It does not trust the body, so a
   callback of the body's that the package runs is still refused the code builders. A package that
@@ -285,11 +286,11 @@ This list exists so the risk can be assessed. It isn't a ruling that each gap is
 | A link swapped between the last check and the kernel's walk of the path. A path check cannot close this | Inherent. Bounding the process is the answer |
 | A hard link made outside matbot is a second name for a file, which a path check sees as a different file | Inherent to answers that name paths |
 | A descriptor's `fs-access` question names the path it was opened on, which a rename since may have changed | Accepted: it is the same file |
-| Code after a body's first `await` has no time bound, and timers can outlive the call | Documented in the runner. Tool calls a body leaves running, or starts later, run as written until the turn is aborted (#114), as do an `import(…)` or a network call, each still put to the gate. A failure it leaves unhandled is contained by the node runner rather than ending the process. **Risk not assessed** |
+| Timers a body leaves can outlive its call, with no cap on how long | By design (#123): a function that polls is allowed to. Its worker stays under the same time and memory bounds, and the turn's abort terminates it. Tool calls it makes meanwhile run as written (#114), as do an `import(…)` or a network call, each still put to the gate. A failure it leaves unhandled is contained in its worker. There is no way yet to list such workers or stop one alone. **Risk not assessed** |
 
 **By design, listed for completeness:** a granted package gets the raw module; another granted builtin that does IO or loads modules isn't path-gated; a body can call any registered tool, such as `bash`; a write grant over the stored gate answers lets a body change them. *A default setup for function bodies*, under *Deploying*, shows how to configure against the last three.
 
-**Not yet examined:** the runner's code-builder refusals beyond its existing tests, including whether every route keeps the body's span; the objects a body is handed (`tool`, `context`) and the globals it isn't denied; mounts made outside matbot; Windows path forms. The network gate was read but not tested: `fetch` copies its input into a `Request` before asking, and `WebSocket` copies its URL.
+**Not yet examined:** the runner's code-builder refusals beyond its existing tests, including whether every route keeps the body's span; what the worker shares with the process (its descriptors, `process.env`, which is a copy, and `process`'s other members if a body ever reaches it); the objects a body is handed (`tool`, `context`) and the globals it isn't denied; mounts made outside matbot; Windows path forms. The network gate was read but not tested: `fetch` copies its input into a `Request` before asking, and `WebSocket` copies its URL.
 
 The `function-runner-node` implementation of `FunctionRunner` can **optionally** implement gates on any module imported by code written by the LLM. This is acheived by a plugin that registers a module name and re-implements with gates. The `@matatbread/matbot-gate-fs-node`, also in the repo, does this for the `node:fs` module, and asks the user before a function body reads or writes a file, for specific tool functions. That stops a body that over-reaches, not code written to defeat it (see *A granted module is granted whole*). There are no other implementations of this module wrapping by default, but the included one shows the pattern for doing so.
 
@@ -438,7 +439,7 @@ affected and should stay: `http.secret` (sending a vault key to an origin) and `
   `https://x`" before `true` was configured, the stored `['https://x']` is what applies, and other
   origins are still asked about. `gate_action` `clear` for that gate restores the configured value.
 - **Enforce the proxy outside the process.** Node's `fetch` does not use `HTTP_PROXY`/`HTTPS_PROXY`
-  unless its proxy support is switched on, and code that escapes the in-process runner can open sockets
+  unless its proxy support is switched on, and code that escapes the runner's gates can open sockets
   directly. A firewall that lets matbot's user out only through the proxy holds either way.
 - **A standing answer means what it says.** "Always allow every `plugin.add`" means anything that
   reaches the tool endpoint can install any plugin with nobody asked, and a loaded plugin has full access.

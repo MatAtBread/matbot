@@ -280,7 +280,7 @@ test('with nobody to ask, a turn\'s gate takes the fallback, and says so', { tim
   });
   const m = await machine(t, (_p, messages) => answered(messages) ? says('done') : calls('gated'), [gated]);
   await invoke(m, m.session, acting('a'));
-  assert.deepEqual(decisions, [{ allowed: false, source: 'fallback' }]);
+  assert.deepEqual(decisions, [{ allowed: false, source: 'fallback', gate: 'gated.act', subject: 'thing' }]);
 });
 
 test('gate answers are the session\'s: one given to a turn holds for the caller and for later turns', { timeout: 15000 }, async t => {

@@ -4,8 +4,10 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import http from 'node:http';
 import { nodePluginResolver } from '@matatbread/matbot-host-node';
 import { locateSpecifier } from '../src/specifiers.js';
+import { materializeRemote } from '../src/plugins/remote-cache.js';
 
 // `PluginResolver.locate` answers "where is the code this specifier names" the way the host would load it,
 // for a plugin that takes a specifier as data. The CLI's answer has to be its acquisition rules minus the
@@ -24,8 +26,44 @@ test('the CLI locates a checkout plugin by name and by path, at one entry', asyn
 test('the CLI locates nothing it would have to acquire, and nothing that is not there', async () => {
   assert.equal(await locateSpecifier('@matatbread/matbot-not-a-real-plugin', repo), undefined);
   assert.equal(await locateSpecifier('./plugins/no-such-plugin', repo), undefined);
-  assert.equal(await locateSpecifier('github:MatAtBread/matbot-email', repo), undefined);
+  assert.equal(await locateSpecifier('github:MatAtBread/matbot-no-such-plugin', repo), undefined);
   assert.equal(await locateSpecifier('https://example.com/plugin/', repo), undefined);
+});
+
+// A remote plugin already in `.plugins/` needs no fetch, so it locates: at the file a warm boot would import,
+// read from the mirrored tree with nothing asked of the server. Storage-copy offered a cached remote storage
+// plugin (as `plugin discover_local` lists it) and could not open it.
+test('the CLI locates a remote plugin already cached, and asks the network nothing', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'matbot-locate-remote-'));
+  const requests: string[] = [];
+  const files: Record<string, string> = {
+    '/p/package.json': JSON.stringify({ name: '@fixture/matbot-remote-store', matbotRuntime: ['node'], exports: { '.': './index.ts' } }),
+    '/p/index.ts': 'export const plugin = {};\n',
+  };
+  const server = http.createServer((req, res) => {
+    requests.push(req.url ?? '');
+    const body = files[req.url ?? ''];
+    res.writeHead(body === undefined ? 404 : 200).end(body ?? '');
+  });
+  await new Promise<void>(done => server.listen(0, '127.0.0.1', done));
+  const addr = server.address();
+  const origin = `http://127.0.0.1:${typeof addr === 'object' && addr !== null ? addr.port : 0}`;
+  t.after(async () => {
+    await new Promise<void>(done => server.close(() => done()));
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  assert.equal(await locateSpecifier(`${origin}/p/`, dir), undefined, 'not cached: nothing to locate');
+  assert.deepEqual(requests, [], 'and nothing was fetched to find out');
+
+  const cached = await materializeRemote(`${origin}/p/`, join(dir, '.plugins'), dir);
+  requests.length = 0;
+  const entry = pathToFileURL(cached.entry).href;
+  assert.equal(await locateSpecifier(`${origin}/p/`, dir), entry);
+  assert.equal(await locateSpecifier(`${origin}/p/package.json`, dir), entry);
+  assert.equal(await locateSpecifier(`${origin}/p/index.ts`, dir), entry);
+  assert.equal(await locateSpecifier(`${origin}/elsewhere/`, dir), undefined);
+  assert.deepEqual(requests, [], 'a cached plugin is located from disk alone');
 });
 
 test('the bare node resolver locates a path or an installed package, and nothing else', async t => {

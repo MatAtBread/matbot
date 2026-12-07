@@ -56,3 +56,83 @@ export async function originGatedFetch(
     res = await fetchImpl(current);
   }
 }
+
+/**
+ * A `WebSocket` that asks before it opens. The constructor is synchronous and a decision is not, so this is
+ * a stand-in rather than the real thing: it is `CONNECTING` while the gate decides, then forwards to a real
+ * socket, re-dispatching each event as its own. A refusal fails the connection as a network error would —
+ * `error`, then `close` with code 1006 — with the refusal as the close `reason`, the one field a body
+ * listening for the failure will read.
+ */
+export function originGatedWebSocket(admit: (url: URL) => Promise<void>): typeof WebSocket {
+  const Real = globalThis.WebSocket;
+  type Handler = ((ev: Event) => unknown) | null;
+
+  class GatedWebSocket extends EventTarget {
+    static readonly CONNECTING = 0;
+    static readonly OPEN       = 1;
+    static readonly CLOSING    = 2;
+    static readonly CLOSED     = 3;
+    readonly CONNECTING = 0;
+    readonly OPEN       = 1;
+    readonly CLOSING    = 2;
+    readonly CLOSED     = 3;
+    readonly url: string;
+    onopen: Handler = null;
+    onmessage: Handler = null;
+    onerror: Handler = null;
+    onclose: Handler = null;
+    #real: WebSocket | undefined;
+    #state = 0;
+    #binaryType: BinaryType = 'blob';
+
+    constructor(url: string | URL, protocols?: string | string[]) {
+      super();
+      const target = new URL(url);
+      if (target.protocol === 'http:')  target.protocol = 'ws:';
+      if (target.protocol === 'https:') target.protocol = 'wss:';
+      this.url = target.href;
+      admit(target).then(() => {
+        if (this.#state !== 0) return;
+        const real = new Real(target, protocols);
+        real.binaryType = this.#binaryType;
+        this.#real = real;
+        real.addEventListener('open',    () => this.#emit(new Event('open')));
+        real.addEventListener('message', ev => this.#emit(new MessageEvent('message', { data: ev.data, origin: ev.origin })));
+        real.addEventListener('error',   () => this.#emit(new Event('error')));
+        real.addEventListener('close',   ev => this.#emit(new CloseEvent('close', { code: ev.code, reason: ev.reason, wasClean: ev.wasClean })));
+      }, (e: unknown) => {
+        if (this.#state !== 0) return;
+        this.#state = 3;
+        this.#emit(new Event('error'));
+        this.#emit(new CloseEvent('close', { code: 1006, reason: e instanceof Error ? e.message : String(e), wasClean: false }));
+      });
+    }
+
+    get readyState(): number { return this.#real?.readyState ?? this.#state; }
+    get protocol(): string { return this.#real?.protocol ?? ''; }
+    get extensions(): string { return this.#real?.extensions ?? ''; }
+    get bufferedAmount(): number { return this.#real?.bufferedAmount ?? 0; }
+    get binaryType(): BinaryType { return this.#real?.binaryType ?? this.#binaryType; }
+    set binaryType(t: BinaryType) { this.#binaryType = t; if (this.#real) this.#real.binaryType = t; }
+
+    send(data: Parameters<WebSocket['send']>[0]): void {
+      if (this.#real === undefined) throw new DOMException('WebSocket is not open.', 'InvalidStateError');
+      this.#real.send(data);
+    }
+
+    close(code?: number, reason?: string): void {
+      if (this.#real !== undefined) { this.#real.close(code, reason); return; }
+      if (this.#state !== 0) return;
+      this.#state = 3;
+      this.#emit(new CloseEvent('close', { code: 1006, reason: '', wasClean: false }));
+    }
+
+    #emit(ev: Event): void {
+      const handlers: Record<string, Handler> = { open: this.onopen, message: this.onmessage, error: this.onerror, close: this.onclose };
+      handlers[ev.type]?.call(this, ev);
+      this.dispatchEvent(ev);
+    }
+  }
+  return GatedWebSocket as unknown as typeof WebSocket;
+}

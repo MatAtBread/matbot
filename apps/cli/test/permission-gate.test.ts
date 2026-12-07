@@ -77,6 +77,35 @@ test('a refusal with nobody to ask is logged for someone to act on, once per gat
   assert.match(logged[1]!, /"https:\/\/b\.example"/);
 });
 
+test('a refusal by the policy names the gate and subject an answer would be stored under', async () => {
+  // A dashboard calling a tool over the HTTP door was told only that "permission was required and nobody
+  // could be asked", and had to guess which gate. The host knows the qualified gate; the policy does not
+  // get to say it.
+  const orig = console.error;
+  console.error = () => {};
+  try {
+    const unattended = bindGate(undefined, 'storage_copy', undefined, NOWHERE);
+    const fell = await unattended.gate({ gate: 'copy', subject: '/p/sqlite/index.ts', label: 'x', fallback: false });
+    assert.equal(fell.gate, 'storage_copy.copy');
+    assert.match(refusalMessage(fell), /nobody could be asked.*\(gate "storage_copy\.copy", subject "\/p\/sqlite\/index\.ts"\)/);
+    assert.match(refusalMessage(fell, 'Copy'), /^Copy: cancelled .*gate "storage_copy\.copy"/, 'the caller\'s words and the key, both');
+
+    const lying: PermissionGate = {
+      async decide() { return { ...refused('configuration'), gate: 'other.gate', subject: 'elsewhere' }; },
+      async snapshot() { return () => refused('configuration'); },
+    };
+    const configured = bindGate(lying, 'storage_copy', undefined, NOWHERE);
+    assert.match(refusalMessage(await configured.gate({ gate: 'copy', subject: 's', label: 'x', fallback: false })),
+      /policy does not allow it \(gate "storage_copy\.copy", subject "s"\)/, 'the host\'s stamp, not the policy\'s');
+    const snap = await configured.gateSnapshot();
+    assert.match(refusalMessage(snap({ gate: 'copy', subject: 's2', label: 'x', fallback: false })), /gate "storage_copy\.copy", subject "s2"/);
+
+    const declined = bindGate(undefined, 'storage_copy', (async () => CONFIRM_NO) as PromptFn, NOWHERE);
+    assert.doesNotMatch(refusalMessage(await declined.gate({ gate: 'copy', subject: 's', label: 'x', fallback: false })), /gate "/,
+      'a person\'s no: nothing in the policy would change it');
+  } finally { console.error = orig; }
+});
+
 test('the boot default distinguishes a human answering from nobody being there', async () => {
   assert.deepEqual(await askPermissionGate.decide(req(), recorder('yes').ask, NOWHERE), permitted('user'));
   assert.deepEqual(await askPermissionGate.decide(req(), recorder('no').ask, NOWHERE), refused('user'),
@@ -182,7 +211,7 @@ test('with no gate registered at all, the binding still asks rather than allowin
   const { asked, ask } = recorder('no');
   const bound = bindGate(undefined, 'plugin', ask, NOWHERE);
   assert.deepEqual(await bound.gate({ gate: 'add', subject: '@x/foo', label: 'l', fallback: false }),
-    refused('user'));
+    { ...refused('user'), gate: 'plugin.add', subject: '@x/foo' });
   assert.equal(asked.length, 1);
 });
 
@@ -202,9 +231,11 @@ function policy(defaults?: Record<string, unknown>, previous?: PermissionGate, s
   const id = slugSettingsNamespace(DEFAULT_GATE_SETTINGS_NS);
   if (stored !== undefined) docs.set(id, { id, version: 'v0', data: stored });
   const settings = makePluginSettings(store, DEFAULT_GATE_SETTINGS_NS);
-  // The stored document alone, as the host hands it over — what the migration reads.
+  // The stored document alone, as the host hands it over — what the migration reads — and the configured
+  // answers alone, which the policy combines with it scope by scope.
   const raw = async (): Promise<Record<string, unknown>> => (docs.get(id) as SettingsDoc | undefined)?.data ?? {};
-  return { gate: createDefaultGate(settings, previous, raw), docs, settings };
+  const configured = (): Record<string, unknown> => defaults ?? {};
+  return { gate: createDefaultGate(settings, previous, raw, configured), docs, settings };
 }
 
 afterEach(() => { installSettingsDefaults(undefined); });
@@ -495,7 +526,7 @@ test('gate_action reports denials beside answers, and clear forgets them', async
                    'no denials key when there are none — the shape a reader before denials expects');
   const cleared = await run({ action: 'clear', gate: 'tool_function.import', subject: 'probe node:os' }) as { cleared: string[] };
   assert.deepEqual(cleared.cleared, ['deny:tool_function.import:probe node:os']);
-  assert.deepEqual(await settings.get('deny:tool_function.import'), { '*': [] });
+  assert.equal(await settings.get('deny:tool_function.import'), undefined, 'nothing configured there, so nothing left to store');
   await settings.set('deny:tool_function.import', { '*': ['probe node:os'] });
   await run({ action: 'clear', gate: 'tool_function.import' });
   assert.equal(await settings.get('deny:tool_function.import'), undefined, 'clearing a gate forgets its denials');
@@ -734,7 +765,7 @@ test('forgetting an allow asks nobody; forgetting a denial asks the user, and a 
   assert.deepEqual(no.asked.map(r => [r.gate, r.subject]), [['forget-denial', 'deny:http.request http://b']], 'asked about the denial only');
   assert.deepEqual(result.cleared, [entries.find(e => e.effect === 'allow')!.id]);
   assert.match(result.message, /the user declined/);
-  assert.deepEqual(await settings.get('http.request'), { '*': [] });
+  assert.equal(await settings.get('http.request'), undefined);
   assert.deepEqual(await settings.get('deny:http.request'), { '*': ['http://b'] }, 'the denial stands');
 
   // The old forms reach denials too, and are asked about the same way.
@@ -751,7 +782,75 @@ test('two clears at once each remove their own entry and restore nothing', async
   const tool = makeGateActionTool(settings);
   const [a, b] = (await call<{ entries: Entry[] }>(tool, { action: 'list' })).entries;
   await Promise.all([call(tool, { action: 'clear', ids: [a!.id] }), call(tool, { action: 'clear', ids: [b!.id] })]);
-  assert.deepEqual(await settings.get('http.request'), { '*': [] });
+  assert.equal(await settings.get('http.request'), undefined, 'both gone, and nothing configured to override');
+});
+
+// ── Configured and stored answers combine scope by scope ──────────────────────
+// A stored key used to hide the configured one whole. An installation configured `'#http': true` for a gate
+// so a dashboard could call it unattended; one "Always" given in a chat for another subject stored `'*'`
+// and the dashboard was refused, and clearing that answer stored `'*': []`, which hid it just the same.
+
+const storedData = (docs: Map<string, unknown>): Record<string, unknown> =>
+  (docs.get(slugSettingsNamespace(DEFAULT_GATE_SETTINGS_NS)) as SettingsDoc | undefined)?.data ?? {};
+
+test('an answer given for one scope leaves the configured answers of the others in force', async () => {
+  const { gate, docs, settings } = policy({ 'storage_copy.copy': { [HTTP_TOOL_SESSION]: true } });
+  const at = (subject: string, session?: string) =>
+    gate.decide(req({ gate: 'storage_copy.copy', subject }), undefined, session === undefined ? NOWHERE : { session });
+
+  await gate.decide(req({ gate: 'storage_copy.copy', subject: '/p/profiles' }), recorder('0|always|allow').ask, NOWHERE);
+  assert.deepEqual(storedData(docs)['storage_copy.copy'], { '*': ['/p/profiles'] }, 'only the scope answered is stored');
+  assert.deepEqual(await at('/p/sqlite', HTTP_TOOL_SESSION), permitted('configuration'), 'the configured door answer still holds');
+  assert.deepEqual(await at('/p/profiles'), permitted('configuration'));
+
+  const tool = makeGateActionTool(settings);
+  const [entry] = (await call<{ entries: Entry[] }>(tool, { action: 'list', match: '/p/profiles' })).entries;
+  await call(tool, { action: 'clear', ids: [entry!.id] });
+  assert.equal(storedData(docs)['storage_copy.copy'], undefined, 'nothing differs from the configuration, so nothing is stored');
+  assert.deepEqual(await at('/p/sqlite', HTTP_TOOL_SESSION), permitted('configuration'));
+  assert.deepEqual(await at('/p/profiles'), refused('fallback'));
+});
+
+test('a scope answered as configured is not stored, so a later edit of the configuration applies to it', async () => {
+  const configured: Record<string, unknown> = { 'plugin.add': { '*': ['@x/a'] } };
+  const { gate, docs, settings } = policy(configured);
+  await gate.decide(req({ subject: '@x/b' }), recorder('0|always|allow').ask, NOWHERE);
+  assert.deepEqual(storedData(docs)['plugin.add'], { '*': ['@x/a', '@x/b'] }, 'the scope in force, plus the answer');
+
+  const tool = makeGateActionTool(settings);
+  const [b] = (await call<{ entries: Entry[] }>(tool, { action: 'list', match: '@x/b' })).entries;
+  await call(tool, { action: 'clear', ids: [b!.id] });
+  assert.equal(storedData(docs)['plugin.add'], undefined, 'back to what is configured, so not stored');
+
+  configured['plugin.add'] = { '*': ['@x/a', '@x/c'] };
+  assert.equal((await gate.decide(req({ subject: '@x/c' }), undefined, NOWHERE)).allowed, true, 'the edit is read');
+});
+
+test('forgetting a configured answer stores the override, and only for its scope', async () => {
+  const { gate, docs, settings } = policy({ 'http.request': { [HTTP_TOOL_SESSION]: true, '*': ['https://a', 'https://b'] } });
+  const tool = makeGateActionTool(settings);
+  const entries = (await call<{ entries: Entry[] }>(tool, { action: 'list', match: 'http.request' })).entries;
+  const door = entries.find(e => e.subject === undefined)!;
+  const a = entries.find(e => e.subject === 'https://a')!;
+  await call(tool, { action: 'clear', ids: [door.id, a.id] });
+  assert.deepEqual(storedData(docs)['http.request'], { [HTTP_TOOL_SESSION]: [], '*': ['https://b'] });
+  const at = (subject: string, session?: string) =>
+    gate.decide(req({ gate: 'http.request', subject }), undefined, session === undefined ? NOWHERE : { session });
+  assert.deepEqual(await at('https://c', HTTP_TOOL_SESSION), refused('fallback'), 'the door answer is forgotten');
+  assert.deepEqual(await at('https://b'), permitted('configuration'));
+  assert.deepEqual(await at('https://a'), refused('fallback'));
+});
+
+test('forgetting a stored "every subject" reverts its scope to the subjects configured there', async () => {
+  const { gate, docs, settings } = policy({ 'plugin.add': { '*': ['@x/a'] } });
+  await gate.decide(req({ subject: '@x/b' }), recorder('every|always|allow').ask, NOWHERE);
+  assert.deepEqual(storedData(docs)['plugin.add'], { '*': true });
+  const tool = makeGateActionTool(settings);
+  const [every] = (await call<{ entries: Entry[] }>(tool, { action: 'list', match: 'plugin.add' })).entries;
+  await call(tool, { action: 'clear', ids: [every!.id] });
+  assert.equal(storedData(docs)['plugin.add'], undefined);
+  assert.equal((await gate.decide(req({ subject: '@x/a' }), undefined, NOWHERE)).allowed, true);
+  assert.equal((await gate.decide(req({ subject: '@x/b' }), undefined, NOWHERE)).allowed, false);
 });
 
 test('the report does not promise a prompt that a broader answer will pre-empt', async () => {

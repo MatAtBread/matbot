@@ -1069,7 +1069,8 @@ function renderPlugins(loaded, local, failed, triggerCounts) {
     main.className = 'plugin-summary-main';
     main.appendChild(makePluginLabel(p.name));
     const types = p.types ?? [];
-    if (types.length) {
+    const displaced = p.displaced ?? [];
+    if (types.length || displaced.length) {
       const badges = document.createElement('div');
       badges.className = 'plugin-badges';
       for (const ty of types) {
@@ -1079,6 +1080,14 @@ function renderPlugins(loaded, local, failed, triggerCounts) {
         badge.dataset.type = isService ? 'service' : ty;
         badge.textContent = isService ? ty.slice('service:'.length) : ty;
         if (isService) badge.title = ty;
+        badges.appendChild(badge);
+      }
+      // Registered, but another plugin's registration is the one in force (a displaced storage backend).
+      for (const key of displaced) {
+        const badge = document.createElement('span');
+        badge.className = 'plugin-badge displaced';
+        badge.textContent = key;
+        badge.title = `${key}: registered by this plugin, but another now provides it`;
         badges.appendChild(badge);
       }
       main.appendChild(badges);

@@ -1,19 +1,36 @@
 import type { MatbotPlugin, PluginListResult, ToolContext, ToolSummary } from '@matatbread/matbot-plugin-api';
-import { getRegisteredPlugins, getRegisteredTools, getRegisteredFrontendPlugins, getRegisteredServiceKeys,
+import { getRegisteredPlugins, getRegisteredTools, getRegisteredFrontendPlugins, getRegisteredServiceKeys, serviceOriginResolver,
          getHookPlugins, getSystemContextPlugins, getFailedPlugins } from './registry.js';
 
 // What the two `plugin` tools — node's in apps/cli, the browser's in plugins/browser — answer the same
 // way: everything read from the registries and the vault, rather than from a config file, a package
 // manager or an import map. Each was a copy of the other.
 
+/**
+ * A plugin's registered service keys, split by whether its registration is the one in force. A key used
+ * to be listed for every plugin that had ever registered it, so a storage plugin whose backend another had
+ * displaced carried the same `StorageBackend` badge as the one serving, and a reader inferring the backend
+ * from the list picked the wrong one. With no machine assembled, nothing can be told apart.
+ */
+function heldKeys(p: MatbotPlugin): { held: string[]; displaced: string[] } {
+  const keys = getRegisteredServiceKeys(p.name);
+  const origin = serviceOriginResolver();
+  if (origin === undefined) return { held: [...keys], displaced: [] };
+  const held: string[] = [], displaced: string[] = [];
+  for (const k of keys) {
+    const o = origin(k);
+    (o !== undefined && o !== 'host' && o.plugin === p.name ? held : displaced).push(k);
+  }
+  return { held, displaced };
+}
+
 // Every channel a plugin contributes through, reflected from the registries rather than declared.
-function pluginTypes(p: MatbotPlugin, toolPlugins: ReadonlySet<string>): string[] {
+function pluginTypes(p: MatbotPlugin, toolPlugins: ReadonlySet<string>, serviceKeys: readonly string[]): string[] {
   const t: string[] = [];
-  const serviceKeys = getRegisteredServiceKeys(p.name);
 
   if (p.provider !== undefined)                                                 t.push('provider');
   if (p.tools?.length || toolPlugins.has(p.name))                               t.push('tools');
-  if (p.storageBackend !== undefined || serviceKeys.includes('StorageBackend')) t.push('storage');
+  if (p.storageBackend !== undefined || getRegisteredServiceKeys(p.name).includes('StorageBackend')) t.push('storage');
   if (getRegisteredFrontendPlugins().has(p.name))                               t.push('frontend');
   if (getHookPlugins().has(p.name))                                             t.push('hooks');
   if (getSystemContextPlugins().has(p.name))                                    t.push('system-context');
@@ -36,17 +53,21 @@ export function describePlugins(): Omit<PluginListResult, 'configured' | 'duplic
   }
   const toolPlugins = new Set([...toolsByPlugin.keys()].filter((k): k is string => k !== undefined));
 
-  const loaded = getRegisteredPlugins().map(p => ({
+  const loaded = getRegisteredPlugins().map(p => {
+    const { held, displaced } = heldKeys(p);
+    return {
     name:        p.name,
     apiVersion:  p.apiVersion,
-    types:       pluginTypes(p, toolPlugins),
+    types:       pluginTypes(p, toolPlugins, held),
+    ...(displaced.length ? { displaced } : {}),
     tools:       toolsByPlugin.get(p.name) ?? [],
     specifier:   p.specifier,
     ...(p.version       !== undefined ? { version:       p.version }       : {}),
     ...(p.resolvedUrl   !== undefined ? { resolvedUrl:   p.resolvedUrl }   : {}),
     ...(p.manifest?.description ? { description: p.manifest.description } : {}),
     ...(p.matbotRuntime !== undefined ? { matbotRuntime: p.matbotRuntime } : {}),
-  }));
+    };
+  });
   const failed = getFailedPlugins();
   return {
     loaded,

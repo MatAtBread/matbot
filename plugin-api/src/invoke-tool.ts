@@ -72,13 +72,16 @@ export function bindGate(
       const qualified = qualify(req);
       const decision = await (gate ?? askPermissionGate).decide(qualified, ask, context);
       if (!decision.allowed && decision.source === 'fallback') reportUnattended(name, qualified.gate, qualified.subject);
-      return decision;
+      return { ...decision, gate: qualified.gate, subject: qualified.subject };
     },
     // Not reported when unattended: a synchronous caller cannot ask even with a human present, so a
     // fallback here says nothing about whether anybody was there.
     gateSnapshot: async () => {
       const snapshot = await (gate ?? askPermissionGate).snapshot(context);
-      return req => snapshot(qualify(req));
+      return req => {
+        const qualified = qualify(req);
+        return { ...snapshot(qualified), gate: qualified.gate, subject: qualified.subject };
+      };
     },
   };
 }
@@ -324,6 +327,21 @@ async function drainProxyResult<R>(events: AsyncIterable<ToolEvent<R>>, onMarker
 export type ToolBox = (call?: Pick<InvokeToolOptions, 'provider'> & { signal?: AbortSignal }) => ToolProxy;
 
 /**
+ * What a {@link makeToolBox} proxy and its {@link ToolBox} answer when asked for this key: `'proxy'` and
+ * `'box'`. A proxy is `new Proxy({}, …)`, which nothing structural tells from an empty object, so a runner that
+ * carries a body's arguments across a boundary (a worker's) asks this instead, and rebuilds the same surface on
+ * the far side. Read it with {@link toolProxyKind}.
+ */
+export const TOOL_PROXY: unique symbol = Symbol.for('matbot.toolProxy');
+
+/** Which part of a {@link makeToolBox} surface `value` is, if any. */
+export function toolProxyKind(value: unknown): 'proxy' | 'box' | undefined {
+  if ((typeof value !== 'object' || value === null) && typeof value !== 'function') return undefined;
+  const kind: unknown = (value as { [TOOL_PROXY]?: unknown })[TOOL_PROXY];
+  return kind === 'proxy' || kind === 'box' ? kind : undefined;
+}
+
+/**
  * Build the typed calling surface both `function-tools` compositions and compiled skills use:
  *
  *   const { tool, toolInContext } = makeToolBox(machine, callContext, { onEvent });
@@ -351,6 +369,7 @@ export function makeToolBox(
   const build = (call: InvokeToolOptions): ToolProxy =>
     new Proxy({}, {
       get(_target, prop) {
+        if (prop === TOOL_PROXY) return 'proxy';
         // A symbol key, or `then`, must not read as a callable tool — otherwise the proxy looks like a
         // thenable and awaiting/returning it would try to invoke a tool named `then`.
         if (typeof prop !== 'string' || prop === 'then') return undefined;
@@ -397,5 +416,6 @@ export function makeToolBox(
       ...(signal !== undefined ? { signal: AbortSignal.any([defaultCall.signal, signal]) } : {}),
     });
   };
+  Object.defineProperty(toolInContext, TOOL_PROXY, { value: 'box' });
   return { tool: build(defaultCall), toolInContext };
 }

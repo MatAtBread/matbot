@@ -81,8 +81,8 @@ was asked about, whatever the body then changes of its own:
   an assignment is refused. A stream's `constructor` is the guarded class, on a stream from a handle too.
 - **Node's own classes are refused to a body.** A stream's or a watcher's class reached by walking prototypes,
   and a file handle's own `chmod`, `chown` and `utimes`, refuse a body and say why. Host code still sees node's
-  own, so identity checks elsewhere in the process hold. This needs a runner whose `ImportedModuleWrapper` offers
-  `hideFromBody`, since only the runner knows which code is a body's. The node runner does; under one that does
+  own, so identity checks elsewhere hold. This needs a runner that hands its wrappers `hideFromBody`
+  (`ModuleWrapContext`), since only the runner knows which code is a body's. The node runner does; under one that does
   not, these stay reachable, and everything else here still holds. (`util.inspect` names such a stream `Readable` rather
   than `ReadStream`, being the one reader that looks past the property.)
 - **A descriptor is the body's only if it opened it.** `read`, `write`, `fstat` and the other fd-based calls,
@@ -93,8 +93,8 @@ was asked about, whatever the body then changes of its own:
   move the file out from under it. The error names the path and why. Only standing denials hold a rename up, so
   it never asks about every file, and a link inside is moved rather than followed.
 
-**It does not hold against code written to get past it.** Nothing here stops these, and a body shares matbot's
-process, so no in-process wrapper can:
+**It does not hold against code written to get past it.** Nothing here stops these, and the wrapper runs in the
+body's own worker, beside the body, so no wrapper there can:
 
 - **rewriting a built-in** the gate or the policy reads (`Map.prototype.get`, say), which is the tampering
   `docs/SECURITY.md` describes;

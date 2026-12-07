@@ -1184,7 +1184,8 @@ churn and less likely to affect a consumer who doesn't use them.
 
 - **`FunctionRunner`** — an optional `MatbotServices` member: a host-supplied compiler for model-authored
   code whose *synchronous* execution is bounded, since a loop that never awaits otherwise freezes every
-  session sharing the event loop. Only stretches between awaits are bounded, so slow tool calls are
+  session sharing the event loop. Only the run up to a body's first await is bounded (code after it is
+  not; corrected in 0.5.4, see #123), and time spent awaiting never counts, so slow tool calls are
   unaffected. Absent ⇒ unbounded, as before (and as the browser must be). A run stopped at the limit
   rejects with `code: FUNCTION_TIMEOUT`.
 

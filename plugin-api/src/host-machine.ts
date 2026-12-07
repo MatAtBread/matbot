@@ -135,7 +135,12 @@ function reportMountHandlerError(e: unknown): void {
  * A subscriber-less key still announces: the interests map holds this process's plugins, and says nothing
  * about who is listening on the bus.
  */
-export function createMountTable(getMachine: () => MatbotMachine): MountTable {
+export function createMountTable(
+  getMachine: () => MatbotMachine,
+  /** Bring about a quiescent edge, which calls {@link MountTable.flush}. Given, `mounted.invalidate` marks
+   *  a key and calls it; absent, the table has no way to deliver an invalidation, so it offers none. */
+  scheduleFlush?: () => void,
+): MountTable {
   const interests = new Map<string, Set<MountInterest>>();
   const committed = new Map<string, boolean>();   // last-committed presence per key (the clock)
   const dirty     = new Set<string>();
@@ -172,6 +177,10 @@ export function createMountTable(getMachine: () => MatbotMachine): MountTable {
         if (present(key as string)) run(interest.handler, getMachine());
       });
     },
+    // Marked as a register marks it; the flush reads present→present, which is a remount.
+    ...(scheduleFlush !== undefined ? {
+      invalidate(key: keyof MatbotServices) { dirty.add(key as string); scheduleFlush(); },
+    } : {}),
   };
 
   return {

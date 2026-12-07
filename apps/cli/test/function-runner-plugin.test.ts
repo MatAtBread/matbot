@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { ToolTypeIndexImpl } from '@matatbread/matbot-tool-types';
-import { plugin, FUNCTION_SYNC_LIMIT_MS, createVmFunctionRunner } from '@matatbread/matbot-function-runner-node';
+import { plugin, FUNCTION_MEMORY_MB, FUNCTION_SYNC_LIMIT_MS, createVmFunctionRunner } from '@matatbread/matbot-function-runner-node';
 import type {
   FunctionRunner, MatbotMachine, PermissionRequest, Tool, ToolContext, ToolEvent,
 } from '@matatbread/matbot-plugin-api';
@@ -90,7 +90,7 @@ test('the plugin registers a runner built from its own settings', async () => {
   const bare = (await setupWith({})).registered['FunctionRunner'] as FunctionRunner;
   assert.equal(await timeoutOf(bare), FUNCTION_SYNC_LIMIT_MS);
   // What a body may import is not the runner's to say: nothing about it rides on the settings.
-  assert.deepEqual(Object.keys(await bare.settings!()), ['timeoutMs']);
+  assert.deepEqual(Object.keys(await bare.settings!()).sort(), ['memoryMb', 'timeoutMs']);
 });
 
 test('the retired permit_imports is not read, and says so rather than silently widening', async () => {
@@ -117,7 +117,7 @@ test('timeout_ms: 0 is warned about, and removes the TIME bound only', async () 
   assert.deepEqual(warnings, [], 'setup reads nothing: whose settings they are is not known until an invocation');
   const settings = await runner.settings!();
   await runner.settings!();
-  assert.match(warnings.join('\n'), /run unbounded/);
+  assert.match(warnings.join('\n'), /keeps its worker thread busy/);
   assert.match(warnings.join('\n'), /withheld globals and the import gate are unaffected/);
   assert.equal(warnings.length, 1, 'warned once, not on every read');
   assert.ok((runner.withheldGlobals ?? []).includes('eval'), 'still withheld');
@@ -188,6 +188,7 @@ test('the config tool reports what is in effect, floor included', async () => {
   const got = await call({ action: 'get' });
   assert.deepEqual(got, { type: 'result', value: {
     timeoutMs: 50, timeoutMsDefault: FUNCTION_SYNC_LIMIT_MS,
+    memoryMb: FUNCTION_MEMORY_MB, memoryMbDefault: FUNCTION_MEMORY_MB,
     withheldGlobals: [...createVmFunctionRunner(0).withheldGlobals ?? []],
   } }, 'the override above the floor — nothing says which is which');
 });
@@ -226,7 +227,7 @@ test('a change is a decision, and a refusal changes nothing', async () => {
   assert.equal('timeout_ms' in s.stored, false, 'nothing is written before the gate answers');
   assert.deepEqual(s.asked.map(r => [r.gate, r.subject]), [['set', 'timeout_ms']]);
   // The label is the question, not the key, and names what is in force now.
-  assert.match(s.asked[0]!.label, /compute without awaiting\? Currently 10000ms/);
+  assert.match(s.asked[0]!.label, /without getting back to its event loop \(currently 10000ms\)\?/);
   assert.deepEqual(s.asked[0]!.standing?.map(a => a.subject), ['timeout_ms', '*'], 'narrowest first');
 
   // A set that asks for nothing, and a bad value, are refused before any gate is raised.
@@ -250,4 +251,25 @@ test('settings that reach the runner without the tool are checked too', async ()
   const got = await call_ok(await neg.call({ action: 'get' }));
   assert.equal(got.timeoutMs, FUNCTION_SYNC_LIMIT_MS, 'the coded default, not unbounded');
   assert.equal(got.problems?.length, 1, 'and get says why');
+});
+
+test('memory_mb is read beside timeout_ms, checked the same way, and set with it or alone', async () => {
+  const s = await setupWith({ memory_mb: 256 });
+  const runner = s.registered['FunctionRunner'] as FunctionRunner;
+  assert.equal(((await runner.settings!()) as { memoryMb?: number }).memoryMb, 256, 'the install floor');
+
+  const bad = await setupWith({ memory_mb: 8 });
+  await (bad.registered['FunctionRunner'] as FunctionRunner).settings!();
+  assert.match(bad.warnings.join('\n'), /memory_mb must be an integer of at least 16/);
+
+  // One key changed: asked about that key, and a standing answer for it may be offered.
+  assert.equal((await call_ok(await s.call({ action: 'set', memoryMb: 512 }))).timeoutMs, FUNCTION_SYNC_LIMIT_MS);
+  assert.equal(s.stored['memory_mb'], 512);
+  assert.deepEqual(s.asked.map(r => r.subject), ['memory_mb']);
+  // Both: one question about both, which a standing answer for either alone does not cover.
+  s.asked.length = 0;
+  await call_ok(await s.call({ action: 'set', memoryMb: 0, timeoutMs: 20 }));
+  assert.deepEqual([s.stored['memory_mb'], s.stored['timeout_ms']], [0, 20]);
+  assert.deepEqual(s.asked.map(r => [r.subject, r.standing?.map(a => a.subject)]), [['*', ['*']]]);
+  assert.equal((await s.call({ action: 'set', memoryMb: 4 })).type, 'error', 'too small to start a worker');
 });

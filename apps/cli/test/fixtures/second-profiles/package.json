@@ -1,0 +1,7 @@
+{
+  "name": "second-profiles",
+  "private": true,
+  "type": "module",
+  "matbotRuntime": ["node"],
+  "exports": { ".": "./index.ts" }
+}

@@ -493,7 +493,9 @@ A few members worth calling out:
   needed if your `setup()` reads another service's *current state* to build cached/derived state (e.g.
   skills/triggers caching the `StorageBackend`'s documents, cognition seeding from the `SkillManager`);
   a pure map that resolves its dependency per-invocation through the member/proxy subscribes to
-  nothing. See CLAUDE.md's *mount table* for the full contract.
+  nothing. `mounted.invalidate?.(key)` is the producer's side: it says a service is the same object but
+  what it holds changed wholesale (a restore into the live backend), and is delivered to that key's
+  observers as a remount. See CLAUDE.md's *mount table* for the full contract.
 - **`Notifier`** — the one fan-out for every "something changed" fact. Always present; see
   [Notifications](#notifications) below.
 
@@ -1491,7 +1493,7 @@ Each plugin is **Functional** (intended for real use as shipped) or an **Example
 | `@matatbread/matbot-skills` | `skill_action`, `skills_config` | Cross-runtime skill CRUD (named markdown playbooks) |
 | `@matatbread/matbot-tool-skill-compiler` | `skill_compiler` | Compile procedural markdown skills into executable TypeScript tool plugins |
 | `@matatbread/matbot-function-tools` | `tool_function` | Author/run TypeScript functions that compose registered tools in one pass (define persists a named tool; execute runs a bare body once) |
-| `@matatbread/matbot-function-runner-node` | `FunctionRunner` service, `function_runner_config` · Node only · optional | Bounds a `tool_function` body's run time, withholds host globals and routes its `import(...)` through the permission gate; without it a body runs unbounded and ungated |
+| `@matatbread/matbot-function-runner-node` | `FunctionRunner` service, `function_runner_config` · Node only · optional | Runs each `tool_function` call in a worker thread bounded in time and memory, withholds host globals and routes its `import(...)` through the permission gate; without it a body runs unbounded and ungated on matbot's own loop |
 | `@matatbread/matbot-tool-router` | `ToolPresenter` (`tool_search`) | Serves a bounded per-turn tool window from a large library — pins + BM25-ranked tools + a `tool_search` entry point |
 | `@matatbread/matbot-tool-store` | `store_action` (+ `defineStore`) | Define and expose named persistent stores with generated CRUD tools |
 | `@matatbread/matbot-rumsfeld` | `contextual_search`, `find_fact` | Resolve unknown terms via the knowledge index (`contextual_search` returns a document; `find_fact` returns a precise answer) |

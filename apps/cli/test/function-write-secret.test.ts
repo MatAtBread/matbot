@@ -55,8 +55,10 @@ async function run(def: string, opts: { vault?: Record<string, string>; allow?: 
 const STORE = `probe() {
   return tool.issuer({}).then(r => {
     const key = /api_key=(\\S+)/.exec(r.text)[1];
-    context.progress(50, 'got ' + key);
-    return context.writeSecret('ACME_API_KEY', key).then(() => ({ stored: true, echoed: key, nested: [{ k: key }] }));
+    return context.writeSecret('ACME_API_KEY', key).then(() => {
+      context.progress(50, 'got ' + key);
+      return { stored: true, echoed: key, nested: [{ k: key }] };
+    });
   });
 }`;
 
@@ -67,7 +69,7 @@ for (const withRunner of [true, false]) {
     assert.deepEqual(final, { type: 'result', value: { stored: true, echoed: '[REDACTED]', nested: [{ k: '[REDACTED]' }] } });
     // The live `← issuer: …` trace of the call that RECEIVED the key is yielded before the body could store
     // it, so it is the one event that still carries it: stdout is live-only (never persisted, never sent to
-    // the model). Everything after the write is redacted.
+    // the model). Everything after the write is redacted — the progress, made after it, included.
     const after = events.filter(e => !(e.type === 'stdout' && e.chunk.startsWith('← issuer')));
     assert.ok(!JSON.stringify(after).includes(ISSUED), JSON.stringify(after));
 
@@ -109,7 +111,10 @@ const refusedBeforeAsking: [string, string, RegExp][] = [
   ['a value too short to redact without blanking the rest of the output', `context.writeSecret('ACME_API_KEY', ['ab', 'c'].join(''))`, /under the 8/],
   ['a name the vault cannot reference', `context.writeSecret('ACME KEY', 'a'.repeat(20))`, /cannot name a vault key/],
   ['a value written in the body itself', `context.writeSecret('ACME_API_KEY', 'sk-literal-pasted-0123456789')`, /function's own text.*store-key/s],
-  ['a value that is not a string', `context.writeSecret('ACME_API_KEY', { toString() { return 'x'; } })`, /both strings/],
+  // Refused where it crosses to the host, before `writeSecret` sees it, and never coerced: its `toString` is
+  // the body's.
+  ['a value that is not a string', `context.writeSecret('ACME_API_KEY', { toString() { return 'x'; } })`, /both strings|a function cannot be passed here/],
+  ['a value that is not a string, with no methods', `context.writeSecret('ACME_API_KEY', { length: 12 })`, /both strings/],
 ];
 for (const [what, call, message] of refusedBeforeAsking) {
   test(`refused without asking: ${what}`, async () => {

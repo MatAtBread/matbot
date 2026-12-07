@@ -69,8 +69,12 @@ export interface LoadedPluginSummary {
    *  constructed the plugin by hand, and on runtimes with no meaningful URL to report. */
   resolvedUrl?: string;
   /** Every channel the plugin contributes through (`tools`, `hooks`, `storage`, registered service
-   *  keys, …) — reflected from the registries, not declared. */
+   *  keys, …) — reflected from the registries, not declared. A service key appears only while this
+   *  plugin's registration is the one in force. */
   types:      string[];
+  /** Service keys this plugin registered that another plugin, or the host, now holds instead: a storage
+   *  plugin whose backend another displaced. Absent ⇒ none, or a host that cannot tell. */
+  displaced?: string[];
   tools:      ToolSummary[];
   specifier:  string;
   description?: string;

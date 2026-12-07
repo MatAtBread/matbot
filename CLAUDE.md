@@ -55,8 +55,9 @@ plugins/            — one directory per package, flat but for the frontend/pro
     skills/        — skill CRUD + catalogue (cross-runtime)
     skills_compiler/— compiles a procedural skill into a TS tool plugin
     function-tools/— tool_function: TS lambdas/named tools composing registered tools
-    function-runner-node/— the node FunctionRunner: bounds a body, withholds host globals, routes its
-                     imports onto the gate; function_runner_config reads and changes its time bound.
+    function-runner-node/— the node FunctionRunner: runs each call in a worker thread it bounds in time and
+                     memory, withholds host globals, routes its imports onto the gate;
+                     function_runner_config reads and changes its bounds.
                      OPTIONAL and not in a default install — without it a body runs unbounded,
                      unshadowed and ungated
     gate-fs-node/  — puts each path a tool_function body's node:fs names to the gate (fs-read / fs-write /
@@ -136,8 +137,9 @@ The seam a future split would use already exists and is deliberately short of ac
 `PluginResolver` (`plugin-api/src/plugin.ts`) is the host-injected `identify`/`version`/`runtimes`, for
 exactly the reason above — host-specific, so injected rather than in the neutral core. Its `locate` is the
 half of acquisition that runs no code: where a specifier's entry module is, by the host's own rules (the
-CLI's includes a checkout's `plugins/` scan and its own install), for a plugin that takes a specifier as
-data. A specifier that would have to be fetched or installed locates nothing. Extending it with
+CLI's includes a checkout's `plugins/` scan, its own install and a remote plugin already mirrored in
+`.plugins/`), for a plugin that takes a specifier as data. A specifier that would have to be fetched or
+installed locates nothing. Extending it with
 `acquire()` is the shape to reach for IF a second node host ever needs acquisition without the tools.
 
 ### The `/host` boundary
@@ -266,7 +268,9 @@ every existing `clear` action already meant.
 
 Merging is per **key**; a value is opaque (the only addressable unit `PluginSettings` has, and deep
 merge has no bounded semantics). No `${NAME}` resolution — secrets are the Vault's, and resolving at
-`get` time would give the settings facade a Vault dependency.
+`get` time would give the settings facade a Vault dependency. The default permission policy is the one
+reader that combines the two more finely, and does it itself rather than through the facade (see
+*Permission gates*: a gate's answers combine scope by scope).
 
 **The defaults are consulted INSIDE `makePluginSettings`, not passed to it.** A parameter is a thing a
 call site forgets with no error and no symptom, and one already would: the web bundle builds its own
@@ -380,6 +384,20 @@ type MediaStore   = FileStore;      // session media; see Media
 
 **A plugin's unload withdraws its own registration, not the key.** The registry holds one value per key, but core remembers each plugin's registration in order, for every key. Withdrawing the current one reinstates the one it displaced; withdrawing a displaced one changes nothing; only the last one out reverts to the host (above). It was `unregister(key)`, which removed whatever was current, so where plugins stack by capturing what they displace (`ts-validation` over `json-validation`, a gate over a gate), unloading the one underneath took the one on top with it. `StorageBackend` is the exception on one side only: a displaced backend was closed by the swap, so withdrawing the live one reverts to the host's — but withdrawing a displaced one still leaves the live one alone.
 
+**Who holds a key is reported, not inferred** (`services.registeredBy(key)`: the plugin, `'host'`, or
+nothing). The holder is the registration whose value is the one in force, found by identity in the per-key
+record above. The storage pre-scan's backend has no registration (it was opened before the loader knew the
+plugin), so it is matched against the pre-scanned backend; anything else matching no plugin's registration
+is the host's (its boot values, its seeds, an embedder's direct `register`). It reports what is IN FORCE, so a
+staged `StorageBackend` swap is not reported until it lands. It exists because the record was there and
+said nowhere: `plugin list` badged every plugin that had ever registered a key, so a storage plugin opened at
+startup and then displaced looked exactly like the one serving, and a model asked which backend was in use
+guessed from file timestamps. `plugin list` now puts a key in `types` only while that plugin holds it and
+lists the rest as `displaced`; `about_matbot` reports every service in force and its plugin, the swap-members
+and the registry's keys alike. A plain `Object.keys(services)` cannot: the services object resolves registry
+keys through `get`, and lists only its own members. `registeredBy` is optional on `MatbotRuntime`, absent
+from a host before 0.5.4.
+
 **Tools draw the line at the host.** A tool name holds one tool, and a plugin's tool that displaced the
 host's own (`plugin`, `provider`, a core tool — anything registered with no `pluginName`) is withdrawn back
 to it, by `remove` or the plugin's unload. A plugin's tool that displaced *another plugin's* is not: that one
@@ -480,6 +498,19 @@ services.mounted.observe({ key: 'StorageBackend' }, () => void manager.load());
 services.mounted.observe({ key: 'SkillManager', replay: true }, m => seed(m));   // m.SkillManager narrowed present
 ```
 
+**A service can be remounted without being replaced** (`mounted.invalidate(key)`): the same object, but
+what it holds changed wholesale, so what was built from it must be built again. The case is a restore into
+the live `StorageBackend` (`matbot-storage-copy`): it writes through the stores, each write announcing one
+item, and nothing says "re-read everything" to a plugin that cached a namespace at setup. Re-registering
+the backend could not say it: an identical register is a no-op (`swapStorage` compares), and a wrapper
+would close the live backend and leave the registration the restoring plugin's, to be withdrawn at its
+unload. It marks the key exactly as a register does, so the edge reads present→present and delivers a
+remount — handlers and the bus — and an absent key nothing. Any plugin may call it, as it costs a rebuild
+and handlers are already idempotent. Optional on `Mounted`, because a host must have an edge to deliver it
+at: `createMountTable` offers it only when handed a scheduler, and a host from before 0.5.4 not at all, so a
+caller says what needs a restart instead. It does not reach a background job's parent, whose channel
+relays `ItemChange` only.
+
 `replay` fires the handler on the next microtask against the current machine if the key is present (the deferred-dependency latch); handlers must be idempotent (a remount re-fires). A cacher that reads straight through a store proxy on each call (e.g. `persist-ki-bge`) needs no subscription — the proxy already follows the swap.
 
 **An interest cannot outlive its owner.** The host binds every plugin-scoped `observe()` to that plugin's load extent, so `unloadPlugin` drops its interests with its tools and hooks. `signal` is therefore a *narrowing* option — "end this subscription earlier than my unload" (a per-session cache, a one-shot latch) — not the cleanup path. It was the cleanup path, and optional, which meant an author who omitted it left a live handler firing into a torn-down closure, one per reload generation, silently (the table logs and swallows a handler throw). Lifetime the host can know is the host's to enforce.
@@ -541,7 +572,9 @@ service, and therefore does not combine with SQLite or any other backend.
 (the registry, routing an operation to a partition, the shared-in index `visible` answers from, the
 share/copy preconditions) and `installProfileServices` (the tools, `WatchVisibility`, `FilePartition`)
 are the profiles plugin's; a backend supplies where a partition's documents and files are and what
-sharing is. `matbot-storage-sqlite-profiles` (its own repository) is the SQLite one, built from
+sharing is. Every profiles plugin installs those, so they are offered only by the one whose backend is in
+force (`registeredBy`) and move at a swap: two loaded at once otherwise left them with the later one, and
+unloading it while idle took `profile_action` and `share` from the one serving. `matbot-storage-sqlite-profiles` (its own repository) is the SQLite one, built from
 `storage-sqlite`'s stores, which take an optional `partition` (rows keyed by partition and id, in tables
 the plain backend never lists), and its `queryDocs`, which pushes a StoreQuery down over any row source —
 a partition's own rows UNIONed with those shared into it.
@@ -842,6 +875,14 @@ therefore render `refusalMessage(decision)`, which names the layer and — for t
 the turn can change — says there is nothing here to work around. `fallback` deliberately says the
 opposite, because that one *can* change: a human present, or a standing answer.
 
+**A refusal by the policy names what an answer would be stored under.** The host stamps the qualified
+`gate` and the `subject` on every decision `ctx.gate` and `ctx.gateSnapshot()` return, and
+`refusalMessage` names them for `fallback`, `configuration` and a policy's own layers, not for a person's
+no, which nothing in the policy would change. The host stamps them, never the policy, because only the host
+qualifies the gate; a policy's own value is overwritten. Without them a caller at a door with nobody behind
+it (a dashboard over `POST /tools/:name`) read "nobody could be asked" and had to guess which gate, and the
+only record of it was a server log line.
+
 The vocabulary is **open** (`PermissionSource` is `… | (string & {})`): a replacement policy has layers
 of its own (`user-stored-preference`, an org directory, a rule table) and a closed union would mean a
 policy could not report truthfully without a plugin-api change. So nothing switches on `source` for an
@@ -890,6 +931,21 @@ where it stays until forgotten, sessions never being deleted. `gate_action sessi
 it decides how long an answer a human gave is kept, never what is allowed, and switching to `settings`
 moves the answers already held in memory so they survive the restart the switch is for. Memory is keyed by principal as well as
 session, because a session can be shared and one principal's answer for their work is not another's.
+
+**Configured and stored answers combine scope by scope.** Settings layer per key, and a gate's key is
+a map of scopes, so per key an answer given for one subject everywhere hid an installation's
+`'#http': true` for that gate, which is the exact answer that lets a dashboard call it unattended, and
+clearing that answer stored `'*': []`, which hid it just the same. So the policy reads the stored
+document and the configured defaults apart (`HostGate.create`'s `stored`, and core's own
+`configuredSettingsData`) and combines them per scope: a stored scope replaces the configured one for that
+scope alone. Writes go through the same store (`AnswerStore`, shared with `gate_action` by the settings
+it is built over, as the migration is) and keep only what differs from the configuration: a scope left
+as configured is not stored, so a later edit of the yaml applies to it; a configured scope taken away is
+stored as `[]` (ask); a key with nothing left to say is deleted. Answering a scope still writes that
+scope's configured subjects with the new one, since within a scope the list is the unit. Forgetting a
+stored "every subject" reverts its scope to the subjects configured there. Deleting the key is still how
+a gate reverts to its configuration whole. A policy built without both readers (`createDefaultGate(settings,
+previous)`) keeps the per-key layering.
 
 **The most specific answer wins**, and the policy still parses nothing to find it: the call site lists an
 act's subjects narrowest first, so a match ranks by how far below the stored subject the nearest subject it
@@ -1037,14 +1093,14 @@ Within that, three parts, and only the first two enforce anything:
    **The runner is a PLUGIN** (`@matatbread/matbot-function-runner-node`), not part of the host, and not
    in a default install. That is the point: nothing in matbot requires a bound, withheld globals or a
    gated import, and everything this one does is reachable through the `FunctionRunner` seam alone — so an
-   installation wanting different behaviour (a worker, a subprocess, another language) replaces the
-   package and touches nothing else. Its setting is its own (`timeout_ms`, under `default_settings:` keyed
-   by its package name); it was `function_timeout_ms` in the host's config, which could not work — the
+   installation wanting different behaviour (a subprocess, another language) replaces the
+   package and touches nothing else. Its settings are its own (`timeout_ms` and `memory_mb`, under
+   `default_settings:` keyed by its package name); the first was `function_timeout_ms` in the host's config, which could not work — the
    default runner has no way to implement it, so the host was parsing a question only a plugin can answer.
    0.4.x warned about the retired spellings in the config text; since 0.5.0 they are simply unread, like
    any other unknown key.
 
-   **Its setting is reached the ordinary way, which means a tool** — `function_runner_config`
+   **Its settings are reached the ordinary way, which means a tool** — `function_runner_config`
    (`get`/`set`/`clear`), because a plugin's settings are the plugin's to expose and the alternative was a
    restart per change. `set` only WRITES: nothing is rebuilt, because the settings are read per invocation
    (below), so the next run sees a change however it was made — this tool, another process, a hand-edited
@@ -1079,6 +1135,52 @@ Within that, three parts, and only the first two enforce anything:
    injected NAME the runner had to splice, SPANS it had to report, and a `RunnerProvisions` bag; the last
    dragged `function-tools`' calling convention into `plugin-api` as a declared symbol set, which was worse
    again.
+
+   **Node's runner runs each call in a worker thread of its own** (`runner.ts`, `worker.ts`), because the
+   event loop every session shares is the thing to protect, not any one call (#123). It ran bodies on that
+   loop under a `vm` timeout, which bounds only the evaluation it is given — an async body's ends at its
+   first await — and the design that covered the rest (continuations drained inside timed evaluations)
+   aborts the process when async hooks are enabled (nodejs/node#38503). A loop after an await froze every
+   session until a restart. In a worker the main thread runs no line of a body, so nothing a body does can
+   stop it turning:
+
+   - **One watchdog per worker, on its loop, not per call.** The worker bumps a `SharedArrayBuffer` counter
+     from a timer, which stops whenever its loop does; a worker whose counter has not moved for
+     `timeout_ms` is terminated and every call in it rejects with `FUNCTION_TIMEOUT`. A body awaiting a tool
+     for minutes is idle, not stuck. `memory_mb` (default 1GB) bounds its heap: past it the worker dies
+     with `FUNCTION_MEMORY` instead of the process. No per-call profiling: what is being kept is the loop.
+   - **A worker per top-level call, never reused, and one spare started.** A worker is ~11MB and ~55ms to
+     start, so the spare is what keeps a call from waiting; nothing a call leaves behind (a patched
+     built-in, a module's state) reaches the next. A body started BY a body (`tool.some_function()`) runs in
+     its caller's worker, found by an `AsyncLocalStorage` on the main thread, so a nested call costs no boot
+     and the caller's watchdog covers it.
+   - **Lingering is allowed.** A body that returns leaving timers or sockets keeps its worker, which exits
+     by itself when they end — a function that polls goes on polling. Stopping the call (the person's
+     abort, a steer, the caller no longer reading) terminates the worker with everything in it, which is a
+     stop the in-process runner never had: there a body could only be refused its next question.
+   - **What crosses is a membrane** (`membrane.ts`). Data is copied with JSON's idea of what survives
+     (a function in a result is dropped, a `URL` becomes its `href`) — what crosses was always going to
+     become JSON, a tool's params or a body's result. The live things a body is handed — its tool proxy,
+     `toolInContext` (both recognised by `TOOL_PROXY`), `context.progress`, an `AbortSignal` — are LENT: the
+     owner keeps them under a number and the other side gets a stand-in that sends a message. Errors cross
+     with their own properties (`failure`, `code`, a script's `stdout`). A body cannot lend a function out:
+     its params are refused one, as `structuredClone` refused one before.
+   - **Every request runs in the async context of the call that made it** — the stand-in's message is
+     served inside an `AsyncLocalStorage.snapshot()` taken when the call started — so a tool call is made as
+     the call's principal and charged to its turn. Security-critical: served in whatever context the message
+     happened to arrive in, a tool would run as the boot principal.
+   - **Decisions stay on the main thread; modules load in the worker.** `import` asks the gate there and
+     answers with what to load and which wrappers to apply; the worker loads it. A module wrapper is
+     therefore registered by module URL and export (`WrapperRef`), and its `caller.gate` is a message. A
+     synchronous call's snapshot is read by BLOCKING on one (`Atomics.wait` on a flag, then
+     `receiveMessageOnPort`): the worker waits, the main thread never does, so it cannot deadlock.
+   - **matbot's own TypeScript loads in a worker from source the main thread strips.** A worker inherits
+     none of the host's in-thread module hooks and no plugin may import `host-node`, so the runner's own
+     bootstrap (`worker-boot.js`) resolves `.js`→`.ts` as host-node does and asks for each file's stripped
+     source — stripped once, on the thread whose stripper is already running, and cached by mtime.
+   - **No `hostCall`.** It existed so a tool called from a body was not counted as the body's; with no body
+     code on the main thread there is nothing to tell apart. The worker still leaves the body's span around
+     an import and a wrapper (`host-only.ts`), which is where that question still arises.
 
    **Node's runner** (`plugins/function-runner-node/src/body-transform.ts`) erases with node's own `stripTypeScriptTypes` — which
    BLANKS types in place, so every line number in what runs is the one the author wrote
@@ -1165,7 +1267,7 @@ the phantom `require`/`module`/`__dirname`, which node's types would otherwise m
 at the first call) works on NAMES, and every function's `.constructor` is not a name: it compiles a string
 in the global scope, where the real ones are, and `(()=>{}).constructor('return process')()` was the
 one-line way round all of it. So the node runner replaces the four function constructors and
-`process.getBuiltinModule` process-wide with ones that refuse when the caller is a body, and are the
+`process.getBuiltinModule` in each body's worker with ones that refuse when the caller is a body, and are the
 originals to everything else (`host-only.ts`; identity, `instanceof` and `.name` preserved). "The caller is
 a body" is decided by the **nearest code on the stack**, skipping builtins and node's internals: the body's
 own (compiled under a filename no module has) is refused — which catches a `toJSON`, getter or listener
@@ -1181,15 +1283,15 @@ and a callback of the body's that the package runs is still the body's. The coro
 than closed: a package that EVALUATES its input (a template engine) evaluates the body's strings, and
 granting it grants that.
 
-`hostCall` (`FunctionRunner.hostCall`) is where control passes back to the host on the body's behalf —
-its tool calls and a granted import — and leaves the span, so a tool's continuations, which have no code
-of the body's above them, are its own. Its params are **copied before it**, in the body's code: anything of
-the body's that crossed would run past the boundary as the host's. Hence the
-invariant this rests on: **a tool that evaluates code its caller supplied must gate it or run it as a
-body** — a tool runs as host code, so one that compiled what it was handed would be the escape. The check
-itself reads nothing a body can replace (primordials captured at load; `Error`'s stack settings swapped by
-descriptor), and fails closed: a body that makes the stack unreadable is refused, and so is everyone else
-until a restart.
+A body's tool calls leave its worker altogether, as messages, and its params are **copied before they
+go**, in the worker, where a getter or `toJSON` among them runs as the body's: anything of the body's that
+crossed would run on the main thread as the host's. (`FunctionRunner.hostCall` is that boundary for a
+runner whose bodies share the consumer's thread; node's no longer offers it.) Hence the invariant this
+rests on: **a tool that evaluates code its caller supplied must gate it or run it as a body** — a tool runs
+as host code, so one that compiled what it was handed would be the escape. The check itself reads nothing a
+body can replace (primordials captured at load; `Error`'s stack settings swapped by descriptor), and fails
+closed: a body that makes the stack unreadable is refused, and so is everyone else in its worker, which
+no later call is given.
 
 **A body's tool calls run until they settle, like any promise; returning stops none of them** (#114). A
 call the body did not await — a `Promise.race` loser, the siblings of a rejection in `Promise.all`, a call
@@ -1200,32 +1302,35 @@ at random, and once a call made LATER (from a timer) had to run anyway, the rule
 punished the natural spelling. A body that wants a call stopped says so the ordinary way, an
 `AbortController`'s signal through `toolInContext({ signal })`. The one stop is a body whose CALLER stops reading before it settles: it has been abandoned, and
 every call it starts from then on is refused. Once its call has stopped (that, or the turn's abort), every
-gate it reaches — an import, a `node:fs` path, a connection, `writeSecret` — refuses without asking: the
-body runs on, and one that caught each refusal and moved on (a directory walk) otherwise put a fresh
-question for every step, each cancel only advancing it.
+gate it reaches — an import, a `node:fs` path, a connection, `writeSecret` — refuses without asking: under
+a runner that cannot stop a body, it runs on, and one that caught each refusal and moved on (a directory
+walk) otherwise put a fresh question for every step, each cancel only advancing it. Node's runner
+terminates its worker at that stop, and the refusal still answers a question already on its way.
 
-**A failure a body leaves behind is contained, not the process's.** A body can schedule work that outlives
+**A failure a body leaves behind is contained, not its worker's.** A body can schedule work that outlives
 it (`setTimeout`) and fail there: a throw, or a rejection nothing awaits. Node's default for an unhandled rejection or
-an uncaught exception is to exit, so any body could end every session at once. The node runner listens for
-both and decides by the body's span (`host-only.ts`), not by a stack: node reports each in the async context
+an uncaught exception is to exit, which on the main thread ended every session and in a worker ends every
+body beside it, a function that returned and polls included. The node runner listens for
+both in the worker and decides by the body's span (`host-only.ts`), not by a stack: node reports each in the async context
 it came from, so a rejection with no stack (`Promise.reject(1)`) is told apart as surely as one with a stack.
 A body's is logged and goes no further. Anything else is handed back to node unchanged, because listening at
 all turns the default off: a rejection is rethrown, and an uncaught exception is rethrown on the next tick
 with the listener removed, which is node's own crash. When something else listens too (a host's own
-policy, a test runner), that is left to decide. Without the runner nothing is contained, as nothing else is.
+policy, a test runner), that is left to decide. The main thread installs nothing. Without the runner nothing is
+contained, as nothing else is.
 
-**What this is not.** A body shares this process's built-ins, so it can still REWRITE them —
-`Object.prototype`, `JSON`, `Headers.prototype` — and whatever reads them later reads what it wrote. That
-is deliberate interference, and no in-process runner can stop it: `--frozen-intrinsics` and
-`--disallow-code-generation-from-strings` are process-wide, and broke ~110 of matbot's own tests between
-them, and wrapping everything a body is handed is the `vm2` road. `ESCAPE-GATE` refuses the plain spellings
+**What this is not.** A body shares its WORKER's built-ins, so it can still REWRITE them —
+`Object.prototype`, `JSON`, `Headers.prototype` — and whatever in that worker reads them later (a module
+wrapper, a granted package, a body it started) reads what it wrote. The main thread's, where the gates,
+the tools and every session live, are out of its reach, and the worker is thrown away after the call. Within
+the worker nothing stops it: `--frozen-intrinsics` and `--disallow-code-generation-from-strings` are
+process-wide, and broke ~110 of matbot's own tests between them. `ESCAPE-GATE` refuses the plain spellings
 (`JSON.stringify = …`, `Object.defineProperty(Object.prototype, …)`, `__proto__`), and a computed one gets
-past it. What the runner stops is a body REACHING past the gates, which is what an over-eager model does;
-a boundary against tampering is a process of its own — a child that is not a matbot, handed a tool proxy
-that runs tools in the parent, where whatever a body or its packages change is thrown away with it. A
-separate `vm` context was weighed and dropped: a body holding a granted package's objects reaches the
-parent's built-ins through them, and closing that is a membrane — the `vm2` road. A more thorough
-in-process runner is possible; finding and closing what V8 exposes is that runner's project, not this one.
+past it. What the runner stops is a body REACHING past the gates, which is what an over-eager model does.
+The worker is not a security boundary either: it is the same process, with the same file descriptors and
+the same OS user, and the worker's `process` is the real one, which is why the withheld globals are
+withheld there exactly as before. A boundary against a body that sets out to escape is a process of its
+own, or the deployment's.
 
 **A module wrapper is held to the same line** (`gate-fs-node`, through `ImportedModuleWrapper`). A body that
 uses the module as handed and changes only its own objects is REACHING, however deliberate it looks, because
@@ -1236,11 +1341,13 @@ stream is handed the guarded fs as its `fs` option so each open it ever makes is
 link is resolved again in the tick of the call. A `Proxy` also needs its reflective traps, or a descriptor hands
 back the raw function. Rewriting a built-in the gate reads is tampering, and stays open. Walking a prototype by
 hand to node's own class rewrites nothing, and is closed without a membrane by the same caller rule as the code
-builders: `ImportedModuleWrapper.hideFromBody` makes the prototype's `constructor` an accessor that a body reads
+builders: `ModuleWrapContext.hideFromBody` makes the prototype's `constructor` an accessor that a body reads
 as a refusing stand-in and host code reads as itself, so `s.constructor === fs.ReadStream` still holds outside a
-body. It is on the service, optional, rather than imported from the node runner, because what code is a body's is
-the runner's knowledge: another runner's bodies would look like host code to the node runner's check, and
-importing it would install the node runner's process-wide replacements into an install that chose another. A descriptor is the body's only if it opened it through the gate, per invocation, because fd-based calls
+body. The runner hands it to each wrapper, optionally, rather than a wrapper importing it from the node runner,
+because what code is a body's is the runner's knowledge: another runner's bodies would look like host code to
+the node runner's check, and importing it would install the node runner's replacements into an install that
+chose another. A wrapper runs where the body does, in its worker, so it is registered as a module URL and an
+export (`WrapperRef`), never a function. A descriptor is the body's only if it opened it through the gate, per invocation, because fd-based calls
 name no path and any other number is the process's own. `docs/SECURITY.md` *Known gaps in a function body's gates*
 is the list, with what is ruled, what is not and what nobody has examined. Add a newly found gap there before
 deciding whether it is acceptable.

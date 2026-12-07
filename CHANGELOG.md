@@ -9,6 +9,123 @@ filled**, and **Bug fixes** cover `core` (the contract consumers depend on);
 **Optional** covers new or updated plugins, frontends, and apps — more likely to
 churn and less likely to affect a consumer who doesn't use them.
 
+## 0.5.4
+
+### Breaking changes
+
+- **`FunctionCall.admit` replaces `FunctionCall.fetch` and `FunctionCall.WebSocket`.** A runner is now
+  handed the network GATE for an invocation, `admit(href)`, and builds the body's `fetch` and `WebSocket`
+  over it with `originGatedFetch` and the new `originGatedWebSocket` (both in plugin-api), wherever the
+  body runs. The two globals could not cross to another thread, and a connection opened on the caller's
+  side would outlive a body stopped on the other. A runner that bound `call.fetch` now finds nothing there
+  and leaves the body the platform's own, so it must move to `admit`. `FunctionCall.signal` is new beside
+  it: aborted once the invocation is over for its caller.
+
+### API gaps filled
+
+- **`FUNCTION_MEMORY`**, beside `FUNCTION_TIMEOUT`: the `code` a `FunctionRunner` rejects with when it
+  stops a run for exceeding a memory bound. function-tools logs it as it logs a timeout.
+
+- **`TOOL_PROXY` and `toolProxyKind(value)`: a `makeToolBox` surface says what it is.** The `tool` proxy
+  answers `'proxy'` and `toolInContext` answers `'box'`, so a runner carrying a body's arguments across a
+  boundary can rebuild them on the far side. A proxy is otherwise indistinguishable from `{}`.
+
+- **`services.mounted.invalidate(key)`: remount a service without replacing it.** For a service that is
+  the same object but whose contents changed wholesale, such as a restore written into the live
+  `StorageBackend`. Delivered at the next quiescent edge as a remount: the key's observers run again
+  (function-tools and skills reload what they read at setup) and the bus carries the usual `services`
+  `RegistryChange`. Several calls before an edge are one remount; an absent key is not delivered.
+  Re-registering the same backend did nothing, because a swap to the current backend is a no-op.
+  Optional on `Mounted`, since a host needs an edge to deliver it: `createMountTable` takes a second
+  argument, the function that brings an edge about, and offers `invalidate` only when given one.
+
+- **`services.registeredBy(key)`: which plugin holds a service.** The plugin whose registration is the
+  one in force (its name and the specifier it was loaded by), `'host'` for the host's own, or `undefined`
+  when nothing is registered. It reports the service in force, so a `StorageBackend` swap still waiting for
+  the quiescent edge is not reported until it lands. Optional on `MatbotRuntime`.
+- **`plugin list` says which plugin holds a service, and which was displaced.** A service key appears in a
+  plugin's `types` only while its registration is the one in force; one it registered that another now
+  holds is listed under the new `displaced`. A storage plugin opened at startup and then displaced by
+  another was badged `StorageBackend` exactly like the one serving.
+- **`about_matbot` reports `services`:** every service in force (`StorageBackend`, `Vault`, …) and the
+  plugin providing it, or `(host)`. "Which storage backend is in use?" had no tool that answered it.
+- **A refusal says which gate and subject refused it.** `PermissionDecision` gains optional `gate` and
+  `subject`, stamped by the host on what `ctx.gate` and `ctx.gateSnapshot()` return (a policy's own values
+  are overwritten), and `refusalMessage` names them when the policy refused rather than a person: nobody
+  could be asked, a standing answer, or a policy's own layer. A call over `POST /tools/:name` was told only
+  "nobody could be asked", and which gate needed a standing answer was in the server log alone.
+
+### Bug fixes
+
+- **A standing permission answer no longer hides the installation's answers for other scopes.** The
+  default policy read a gate's stored answers in place of its configured ones whole, so answering
+  "Always" for one subject hid a configured `'#http': true` for that gate, and clearing that answer
+  stored `'*': []`, which hid it just the same: a dashboard calling the gate over `POST /tools/:name` was
+  refused with the configuration plainly allowing it. Configured and stored answers now combine scope by
+  scope (`'*'`, a session, a door), and a write stores only what differs from the configuration: a scope
+  left as configured is not stored, so later edits of `default_settings` apply to it; a configured
+  answer forgotten is stored as an override for its scope alone; a gate with nothing left to override is
+  deleted. Forgetting a stored "every subject" reverts its scope to the subjects configured there.
+  `gate_action` lists and clears through the same store.
+- **Unloading a displaced storage plugin no longer reverts the backend in force to the host's.** A
+  displaced backend is closed by the swap, so its plugin holds nothing to withdraw; but the pre-scanned
+  plugin was attributed without its backend, and a plugin's record of what it registered was dropped
+  when whatever displaced it was withdrawn. Either way its unload fell through to unregistering
+  `StorageBackend`, which reverted the backend actually serving — sqlite, say, displaced by another and
+  then unloaded, put the machine back on the host's filesystem.
+- **A storage backend staged and then superseded before the quiescent edge is closed.** Only the last
+  register before an edge lands, and a swap closes only what it displaces, so one that never landed was
+  held by nothing and stayed open for the life of the process — an open database handle for SQLite. Two
+  storage plugins hot-loaded together, or listed together in `plugins:`, did it at every boot.
+- **The host's boot backend is no longer closed when another displaces it**, since every revert goes back
+  to it. The filesystem and browser backends close nothing, so only an embedder booting on a backend with
+  a real `close()` (SQLite) was handed a closed one when a storage plugin was unloaded.
+- **`registeredBy` is right when a `StorageBackend` remount is delivered.** A plugin's registration was
+  recorded once its `register` had settled, and a staged backend lands at an edge that can run its mount
+  handlers before that, so a handler asking who held the backend it had just been told about heard
+  `'host'`.
+
+### Optional
+
+- **`storage-profiles`: the profile tools and services follow the backend in force.** Every profiles plugin
+  (`storage-profiles`, `storage-sqlite-profiles`) installs `profile_action`, `share`, `WatchVisibility` and
+  `FilePartition`, so with two loaded the later held them whichever backend served: `plugin list` and
+  `about_matbot` named a plugin whose backend was displaced, and since a tool that displaced another
+  plugin's is replaced rather than stacked, unloading the idle one removed `profile_action` and `share` —
+  and the web UI's profile picker with them — while the serving one stayed loaded. `installProfileServices`
+  now offers them only while its plugin's backend is the one in force, and moves them at a swap (the
+  arriving plugin registers at the next edge, after the leaving one has withdrawn, so the two never
+  collide at the `tools.overwrite` gate). On a host without `registeredBy` it offers unconditionally, as
+  before.
+- **`storage-sqlite`: a write waits for another process's write to finish.** The database was opened
+  with no busy timeout, so a write meeting another connection's lock — a background job's process, a
+  second matbot on the same `.data` — failed at once as `unavailable`. It now waits up to 1s for the lock,
+  then runs once. Kept short because the wait is synchronous and holds every session on the thread; a lock
+  held longer than that still fails as `unavailable`. `matbot-storage-sqlite-profiles` opens the database
+  through the same function, so it waits too.
+- **`function-runner-node` runs each call in a worker thread, so a runaway body stops only itself (#123).**
+  It ran bodies on the loop every session shares, under a `vm` timeout that bounded only the run up to the
+  first await; a loop after one froze every session until a restart. Now each top-level call gets a worker
+  of its own (one is kept started, so a call does not wait for it), a body it starts runs beside it, and the
+  main thread runs no body code at all. One watchdog per worker: a worker that goes `timeout_ms` without
+  getting back to its event loop — before an await or after one — is terminated, and its calls fail with
+  `FUNCTION_TIMEOUT`, as before. New setting `memory_mb` (default 1024, `0` for node's own limit) bounds its
+  heap; past it the call fails with `FUNCTION_MEMORY`. Both are read and changed with
+  `function_runner_config`. A function that returns leaving timers running keeps its worker until they end,
+  under the same bounds; stopping the call (an abort, a steer, its caller no longer reading) now terminates
+  the worker, where before a body could only be refused its next question. Tool calls, gates and settings
+  stay on the main thread, each served in the async context of the call that made it (its principal, its
+  turn's accounting). What crosses is copied with JSON's rules — a function in a result is dropped, a `URL`
+  becomes its `href` — except a body's tool box, `context` functions and signals, which work as before.
+  **Breaking for a module wrapper:** `ImportedModuleWrapper.wrapModule(name, wrap)` now takes a
+  `WrapperRef` (`{ module, export }`, a module URL and the export to call) rather than a function, because
+  the wrapper runs in the body's worker; `hideFromBody` moved from the service to `ModuleWrapContext`.
+  `gate-fs-node` registers its wrapper that way.
+- **CLI: `PluginResolver.locate` finds a remote plugin already in `.plugins/`.** It refused every github or
+  http specifier, so `matbot-storage-copy` could not open a cached remote storage plugin, the very one
+  `plugin discover_local` offers by that specifier. It now answers from the mirrored manifest and entry,
+  asking the network nothing; one not yet cached still locates nothing.
+
 ## 0.5.3
 
 ### Breaking changes

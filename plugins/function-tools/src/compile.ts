@@ -1,4 +1,4 @@
-import { FUNCTION_TIMEOUT, importableByName, makeToolBox, refusalMessage, toolErrorDetail } from '@matatbread/matbot-plugin-api';
+import { FUNCTION_MEMORY, FUNCTION_TIMEOUT, importableByName, makeToolBox, refusalMessage, toolErrorDetail } from '@matatbread/matbot-plugin-api';
 import { DefinitionError, stripLeadingTrivia } from './signature.js';
 import { gatedNetwork, type Asker } from './network.js';
 import { gatedSecretWriter } from './secrets.js';
@@ -472,7 +472,7 @@ export async function* runFunction(
   ctx.signal.addEventListener('abort', onAbort, { once: true });
   const importModule = gatedImport(machine, gated, asker);
   const network = gatedNetwork(gated, asker);
-  void fn({ importModule, ...network, ...(settings !== undefined ? { settings } : {}) },
+  void fn({ importModule, admit: network.admit, signal, ...(settings !== undefined ? { settings } : {}) },
           tool, toolInContext, context, ...argValues)
     .then(v => { result = v; }, e => { errored = true; error = e; })
     .finally(() => { done = true; settle(); });
@@ -491,9 +491,10 @@ export async function* runFunction(
   if (!done) { yield { type: 'error', message: CANCELLED }; return; }
   if (errored) {
     // The caller sees the error; the process log otherwise would not, which left a session's activity
-    // spans as the only trace of a runaway that had frozen everything. Named here because only this layer
+    // spans as the only trace of a runaway. Named here because only this layer
     // knows which function it was.
-    if ((error as { code?: unknown } | null)?.code === FUNCTION_TIMEOUT) {
+    const stoppedCode = (error as { code?: unknown } | null)?.code;
+    if (stoppedCode === FUNCTION_TIMEOUT || stoppedCode === FUNCTION_MEMORY) {
       const first = (label?.source.trim().split('\n')[0] ?? '').slice(0, 160);
       console.warn(`[function-tools] stopped ${label?.tool ?? 'a function'} (session ${ctx.session.id}, call ${ctx.callId}): ${msg(error)}${first !== '' ? ` Definition: \`${first}\`` : ''}`);
     }

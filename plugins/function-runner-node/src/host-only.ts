@@ -4,8 +4,8 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 // in the GLOBAL scope — outside the wrapper whose parameters shadow `process` and `globalThis` — and
 // `process.getBuiltinModule`, which loads any builtin without the import gate. Shadowing a NAME cannot
 // close the first: `console.log.constructor` is a property, not a name, and every function has one. So
-// the objects themselves are replaced, process-wide, by ones that refuse when the code calling them is a
-// body's, and behave exactly as before for everything else.
+// the objects themselves are replaced, in the body's worker (the only place this module is loaded), by ones
+// that refuse when the code calling them is a body's, and behave exactly as before for everything else.
 //
 // "A body's" is decided by the NEAREST code on the stack, skipping builtins and node's own internals:
 //   - the body's: refused. Body code is compiled with the filename `BODY_FILE`, so this catches a call
@@ -20,13 +20,13 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 //     (`promise.then(Function)`, a timer) runs with no code of anyone's above it, so each call also runs
 //     in an AsyncLocalStorage span that every continuation it schedules inherits, and `hostCall` leaves.
 //
-// It is not a sandbox. A body shares this process's built-ins, so it can still REWRITE them —
-// `Object.prototype`, `JSON`, `Headers.prototype` — and anything that later reads them reads what it
-// wrote. A runner that runs bodies in a process of their own is the answer to that, and a different
-// runner.
+// It is not a sandbox. A body shares its worker's built-ins, so it can still REWRITE them —
+// `Object.prototype`, `JSON`, `Headers.prototype` — and anything in that worker that later reads them (a
+// module wrapper, a granted package) reads what it wrote. The main thread's are not its to reach.
 
-/** The filename body code is compiled under; no real module can have it. */
-export const BODY_FILE = 'tool_function';
+import { BODY_FILE } from './globals.js';
+
+export { BODY_FILE };
 
 // Read when this module loads, before any body runs: a body can reassign every one of these, being
 // shared built-ins, and the check must not call anything a body could have replaced.
@@ -183,14 +183,15 @@ function install(): Shared {
   return { span, ownFiles: [] };
 }
 
-// A failure a body left unhandled — a rejection in a timer it scheduled, a throw in a callback — was the
-// whole process's: node's default for an unhandled rejection or an uncaught exception is to exit, taking
-// every session with it, and any body can cause one (`setTimeout(async () => { throw 1 })`). So a failure
-// raised inside a body's span is logged and goes no further. Node reports both events in the async context
+// A failure a body left unhandled — a rejection in a timer it scheduled, a throw in a callback — would end
+// the thread it is on: node's default for an unhandled rejection or an uncaught exception is to exit, and any
+// body can cause one (`setTimeout(async () => { throw 1 })`). In a worker that ends the call and every body
+// still running beside it — a function that returned and polls on included — for something the body had
+// finished with. So a failure raised inside a body's span is logged and goes no further. Node reports both events in the async context
 // they came from, so the span decides, with no stack to read — a rejection carrying no stack (`Promise.reject(1)`)
 // is told apart as surely as one that does.
 //
-// Everything else ends the process exactly as before. Listening at all turns node's default off, so a failure
+// Everything else ends the thread exactly as node would. Listening at all turns node's default off, so a failure
 // that is not a body's is handed back to it: a rejection is rethrown, which makes it an uncaught exception, and
 // an uncaught exception is rethrown on the next tick with this listener gone, which is node's own crash. When
 // something else is listening too (a host's own policy, a test runner), that is left to decide.

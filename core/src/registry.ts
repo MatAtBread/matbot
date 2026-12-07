@@ -1,9 +1,9 @@
 import type { Tool, ToolRegistry, Hook, PromptFn, FrontendInfo, ProviderAdapter, ProviderConfig, FailedPlugin } from './types.js';
 import { RegistryChangeKind, failureOf, withFailure } from '@matatbread/matbot-plugin-api';
-import type { Store } from '@matatbread/matbot-plugin-api';
+import type { ServiceOrigin, Store } from '@matatbread/matbot-plugin-api';
 import { scopedNotifier, askPermissionGate } from '@matatbread/matbot-plugin-api/host';
 import type {
-  MatbotPlugin, MatbotMachine, MatbotRuntime, Mounted,
+  MatbotPlugin, MatbotMachine, MatbotRuntime, MatbotServices, Mounted,
   ProviderAdapterFactory,
 } from './plugin.js';
 import { PLUGIN_API_VERSION, unifyServices } from './plugin.js';
@@ -264,6 +264,21 @@ export function recordServiceKey(pluginName: string, key: string, value?: unknow
   if (value !== undefined && !layers.some(l => l.owner === pluginName)) state.serviceLayers.set(key, [{ owner: pluginName, value }, ...layers]);
 }
 
+/** The plugin whose registration of `key` is `value`. The latest, should two have registered one object:
+ *  that one is in force. */
+export function registrantOf(key: string, value: unknown): string | undefined {
+  const layers = state.serviceLayers.get(key) ?? [];
+  for (let i = layers.length - 1; i >= 0; i--) if (layers[i]!.value === value) return layers[i]!.owner;
+  return undefined;
+}
+
+// What `registeredBy` answers needs the values in force, which the assembled machine holds; installed by it
+// so a reader with no machine to hand (`plugin list`'s report) can ask too. One machine per process.
+let originOf: ((key: string) => ServiceOrigin | undefined) | undefined;
+export function installServiceOrigins(fn: ((key: string) => ServiceOrigin | undefined) | undefined): void { originOf = fn; }
+/** `registeredBy` for the assembled machine; `undefined` with none assembled, which a reader treats as unknown. */
+export function serviceOriginResolver(): ((key: string) => ServiceOrigin | undefined) | undefined { return originOf; }
+
 // A displaced StorageBackend is closed by the swap, so there is nothing beneath to reinstate.
 const CLOSED_WHEN_DISPLACED = new Set(['StorageBackend']);
 
@@ -284,7 +299,10 @@ function pushServiceLayer(owner: string, key: string, value: unknown): void {
 function releaseServiceLayer(services: MatbotMachine, owner: string, key: string): void {
   const layers = state.serviceLayers.get(key) ?? [];
   const idx    = layers.findIndex(l => l.owner === owner);
-  if (idx === -1) { services.unregister(key); return; }
+  // No layer for a backend means it is in force no longer: the swap that displaced it closed it, and
+  // withdrawing whatever displaced it cleared the stack. Unregistering would revert the backend that IS in
+  // force — a displaced storage plugin's unload put the machine back on the host's.
+  if (idx === -1) { if (!CLOSED_WHEN_DISPLACED.has(key)) services.unregister(key); return; }
   const wasCurrent = idx === layers.length - 1;
   layers.splice(idx, 1);
   if (wasCurrent && CLOSED_WHEN_DISPLACED.has(key)) layers.length = 0;
@@ -403,6 +421,9 @@ export async function setupPlugin(plugin: MatbotPlugin, services: MatbotMachine,
       };
       services.mounted.observe(forwarded, () => handler(scoped as never));
     },
+    ...(services.mounted.invalidate !== undefined ? {
+      invalidate: (key: keyof MatbotServices) => services.mounted.invalidate!(key),
+    } : {}),
   };
 
   scoped = unifyServices({
@@ -477,13 +498,23 @@ export async function setupPlugin(plugin: MatbotPlugin, services: MatbotMachine,
       build:          (ctx)          => services.systemContext.build(ctx),
       parts:          (ctx)          => services.systemContext.parts(ctx),
     },
-    // Attributed only once the registration has succeeded: a key recorded for a register() that threw
-    // would make unload unregister a service this plugin never held — for a swap-member, reverting
-    // someone else's.
+    // The layer goes on first, because `registeredBy` reads it and a staged StorageBackend lands at an edge
+    // that can run, mount handlers and all, before the awaited register settles: a handler asking who holds
+    // the backend it was just told about heard "the host". It names only the value IN FORCE, so a layer for
+    // a swap still staged answers nothing early. The key is recorded only once the registration has
+    // succeeded, and a throw takes the layer back: either left behind would make unload unregister a
+    // service this plugin never held — for a swap-member, reverting someone else's.
     async register(key, svc) {
-      await services.register(key, svc);
-      recordServiceKey(plugin.name, key as string);
+      const before = state.serviceLayers.get(key as string)?.slice();
       pushServiceLayer(plugin.name, key as string, svc);
+      try {
+        await services.register(key, svc);
+      } catch (e) {
+        if (before === undefined) state.serviceLayers.delete(key as string);
+        else state.serviceLayers.set(key as string, before);
+        throw e;
+      }
+      recordServiceKey(plugin.name, key as string);
     },
     unregister(key: string) {
       releaseServiceLayer(services, plugin.name, key);

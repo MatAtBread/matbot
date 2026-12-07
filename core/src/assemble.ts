@@ -1,6 +1,6 @@
 import type {
   MatbotMachine, MatbotServices, MatbotPlugin, Store, Session, FileStore, StorageBackend, Vault, Notifier,
-  KnowledgeIndex, PermissionGate, PluginSettings, ProviderConfig, ProviderAdapter, SessionRunner, SessionAppender, Tool, Usage,
+  KnowledgeIndex, PermissionGate, PluginSettings, ProviderConfig, ProviderAdapter, SessionRunner, SessionAppender, ServiceOrigin, Tool, Usage,
 } from '@matatbread/matbot-plugin-api';
 import {
   forwardingProxy, makeSwappable, createMountTable, scheduleAtEdge, createNotifier, recordUsage, singleTurnRequest,
@@ -11,7 +11,9 @@ import { notifyingStore, createMessage, describeProviders } from '@matatbread/ma
 import { mediumGuard } from './storage-base/medium-guard.js';
 import { MemoryStore } from './storage-base/memory-store.js';
 import { unifyServices } from './plugin.js';
-import { loadProviderAdapter, recordServiceKey, getPluginNameForSpecifier, getRegisteredPlugins, unloadPlugin } from './registry.js';
+import {
+  loadProviderAdapter, recordServiceKey, getPluginNameForSpecifier, getRegisteredPlugins, unloadPlugin, registrantOf, installServiceOrigins,
+} from './registry.js';
 import { installSettingsDefaults, installSettingsNotifier, makePluginSettings, settingsDefaultNamespaces, storedSettingsData } from './settings.js';
 import type { SettingsDoc } from './settings.js';
 import { ToolRegistryImpl } from './tool-registry.js';
@@ -172,6 +174,9 @@ export function assembleMachine(opts: AssembleOptions): AssembledMachine {
   // the displaced backend is closed in the background, because a slow or throwing close() (node:sqlite's
   // rejecting on a still-open statement) must never gate the swap or suppress its mount notification.
   // Driven only from the quiescent edge, never mid-turn.
+  const closeBackend = (b: StorageBackend): void => {
+    void Promise.resolve(b.close?.()).catch(e => console.error('[matbot] closing displaced StorageBackend:', e));
+  };
   const swapStorage = (next: StorageBackend): boolean => {
     const removed = activeBackend;
     if (removed === next) return false;
@@ -190,7 +195,8 @@ export function assembleMachine(opts: AssembleOptions): AssembledMachine {
     storageGeneration++;
     for (const [ns, [, swap]] of storeProxies) swap(next.createStore(ns));
     swapFiles(next.fileStore);
-    void Promise.resolve(removed.close?.()).catch(e => console.error('[matbot] closing displaced StorageBackend:', e));
+    // The host's own is what every revert goes back to, so it stays open for as long as the machine does.
+    if (removed !== bootBackend) closeBackend(removed);
     return true;
   };
 
@@ -242,7 +248,7 @@ export function assembleMachine(opts: AssembleOptions): AssembledMachine {
   // split a compare-and-swap across two backends. The mount table batches mount notifications to it:
   // register/unregister mark a key dirty, and the edge multicasts each key's net transition, so a
   // reload within one turn collapses to a single remount.
-  const mountTable = createMountTable(() => services);
+  const mountTable = createMountTable(() => services, () => scheduleEdge());
   // A last-write-wins slot read at fire time, so three registers before an edge install one backend. One
   // callback also orders the swap ahead of the mount flush, so the remount it marks lands in that edge.
   // `last`: the edge's other flushers settle first, so one still reading the outgoing backend (a copy's
@@ -256,7 +262,14 @@ export function assembleMachine(opts: AssembleOptions): AssembledMachine {
     }
     mountTable.flush();
   }, { last: true });
-  const stageSwap = (next: StorageBackend): void => { pendingSwap = next; scheduleEdge(); };
+  // A backend staged and then superseded before the edge was opened for a swap that will never land, and
+  // nothing else holds it: closed here, or it stays open for the life of the process (a database handle).
+  const stageSwap = (next: StorageBackend): void => {
+    const superseded = pendingSwap;
+    pendingSwap = next;
+    if (superseded !== undefined && superseded !== next && superseded !== activeBackend && superseded !== bootBackend) closeBackend(superseded);
+    scheduleEdge();
+  };
   const swapKnowledge = (next: KnowledgeIndex): void => {
     const prev = knowledgeImpl;
     if (prev === next) return;
@@ -280,7 +293,46 @@ export function assembleMachine(opts: AssembleOptions): AssembledMachine {
 
   let runner: SessionRunner | undefined;
 
+  // ── Who holds each service ────────────────────────────────────────────────────────────────────────
+  // The registry remembers each plugin's registration with the value it registered, so the holder of a
+  // key is the registration whose value is the one in force. The storage pre-scan's backend has no such
+  // registration (it was opened before the loader knew the plugin), and the host's own values none at all.
+  const SWAP_MEMBERS = ['StorageBackend', 'KnowledgeIndex', 'Vault', 'Notifier', 'PermissionGate'] as const;
+  const inForce = (key: string): unknown => {
+    switch (key) {
+      case 'StorageBackend': return activeBackend;
+      case 'KnowledgeIndex': return knowledgeImpl;
+      case 'Vault':          return activeVault;
+      case 'Notifier':       return activeNotifier;
+      case 'PermissionGate': return activeGate;
+      default:               return serviceRegistry.get(key);
+    }
+  };
+  const byPlugin = (name: string): ServiceOrigin =>
+    ({ plugin: name, specifier: getRegisteredPlugins().find(p => p.name === name)?.specifier ?? name });
+  const registeredBy = (key: string): ServiceOrigin | undefined => {
+    const value = inForce(key);
+    if (value === undefined) return undefined;
+    const owner = registrantOf(key, value);
+    if (owner !== undefined) return byPlugin(owner);
+    if (key === 'StorageBackend' && preScanned !== undefined && value === preScanned.backend) {
+      const name = getPluginNameForSpecifier(preScanned.spec);
+      return name !== undefined ? byPlugin(name) : { plugin: preScanned.spec, specifier: preScanned.spec };
+    }
+    return 'host';
+  };
+  installServiceOrigins(registeredBy);
+  const servicesInForce = (): Record<string, string> => {
+    const out: Record<string, string> = {};
+    for (const key of [...SWAP_MEMBERS, ...[...serviceRegistry.keys()].sort()]) {
+      const o = registeredBy(key);
+      if (o !== undefined) out[key] = o === 'host' ? '(host)' : o.plugin;
+    }
+    return out;
+  };
+
   const baseServices: MatbotMachine = {
+    registeredBy: key => registeredBy(key as string),
     // Plugins always receive the plugin-scoped override built in setupPlugin; the base is never called.
     settings(): PluginSettings {
       throw new Error('settings() is only available within a plugin scope (use the services passed to setup()).');
@@ -402,7 +454,7 @@ export function assembleMachine(opts: AssembleOptions): AssembledMachine {
   for (const tool of gate.tools(gateSettings)) tools.register(tool);
   tools.register(createSingleTurnTool(services));
   // The harness is not a plugin (no `plugin list` row), so its version gets a tool of its own.
-  tools.register(createAboutMatbotTool(opts.version, services));
+  tools.register(createAboutMatbotTool(opts.version, services, servicesInForce));
 
   const loaded = (): void => {
     // A defaults key is a plugin NAME — loader-derived, not necessarily what `plugins:` spells. One
@@ -417,14 +469,16 @@ export function assembleMachine(opts: AssembleOptions): AssembledMachine {
       );
     }
     // The pre-scan opened a manifest backend before the loader knew the plugin's name, bypassing the
-    // scoped register() that attributes a service key. Attributing it now makes unloading that plugin
-    // revert storage to the host base, exactly as for a runtime register().
+    // scoped register() that attributes a service key. Attributing it now, with the backend as its layer,
+    // makes unloading that plugin revert storage to the host base while it serves, and change nothing once
+    // another has displaced it, exactly as for a runtime register().
     const name = preScanned !== undefined ? getPluginNameForSpecifier(preScanned.spec) : undefined;
-    if (name !== undefined) recordServiceKey(name, 'StorageBackend');
+    if (name !== undefined) recordServiceKey(name, 'StorageBackend', preScanned!.backend);
   };
 
   const dispose = async (): Promise<void> => {
     for (const plugin of [...getRegisteredPlugins()].reverse()) await unloadPlugin(plugin.name, services);
+    installServiceOrigins(undefined);
     assembled = false;
   };
 

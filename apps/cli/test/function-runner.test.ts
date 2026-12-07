@@ -1,18 +1,21 @@
 import { test } from 'node:test';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import assert from 'node:assert/strict';
 import { stripTypeScriptTypes } from 'node:module';
 import { buildAsyncFn, runFunction, parsePackage, buildPackageFn, exportFn, type CompileHost } from '@matatbread/matbot-function-tools';
 import { invokeTool } from '@matatbread/matbot-core';
+import { FUNCTION_MEMORY } from '@matatbread/matbot-core';
 import type { FunctionRunner, MatbotMachine, Tool, ToolContext, ToolEvent } from '@matatbread/matbot-plugin-api';
 import { createVmFunctionRunner } from '@matatbread/matbot-function-runner-node';
 
-// A tool_function body runs on the daemon's one event loop. 18da1564 (2026-09-15) froze every session for
-// 260s on a model-authored `while` whose step never advanced; it ended only because the array it grew hit
-// the length limit. These pin the runner that bounds such work, and the abort wiring for loops that await.
+// 18da1564 (2026-09-15) froze every session for 260s on a model-authored `while` whose step never advanced,
+// and #123 did it again with the loop after an await, which the in-process runner could not bound. The
+// node runner now runs each call in a worker of its own. These pin that such work is stopped wherever it
+// loops, that the daemon's own loop never waits on it, and the abort wiring.
 
 const stripper = { strip: (s: string) => stripTypeScriptTypes(s) };
 const runner = createVmFunctionRunner(200);
-const LIMIT = /synchronous work without an await/;
+const LIMIT = /did not get back to its event loop/;
 
 function machineWith(tools: Tool[] = []): MatbotMachine {
   const reg = new Map(tools.map(t => [t.name, t]));
@@ -50,17 +53,30 @@ function pingTool(): Tool & { calls: () => number } {
 }
 const message = (ev: ToolEvent | undefined): string => (ev?.type === 'error' ? ev.message : `not an error: ${JSON.stringify(ev)}`);
 
-test('a loop that never awaits is stopped at the limit, and the daemon carries on', async () => {
-  const started = Date.now();
-  const ev = await last(runFunction(machineWith(), ctxFor(), await lambda('(args: {}): Promise<number> { let d = 1; while (d > 0) { d = d; } return d; }'), [{}]));
-  assert.match(message(ev), LIMIT);
-  assert.ok(Date.now() - started < 2000, `stopped near the limit, not left to run (${Date.now() - started}ms)`);
-  assert.equal(await new Promise(r => setTimeout(() => r('alive'), 0)), 'alive', 'the event loop is free again');
-});
+// How often this thread's own loop turned while `work` ran: the daemon is what must not wait on a body.
+async function ticksDuring(work: Promise<unknown>): Promise<number> {
+  let ticks = 0;
+  const timer = setInterval(() => { ticks++; }, 10);
+  try { await work; } finally { clearInterval(timer); }
+  return ticks;
+}
 
-// Not tested, because not covered: a loop AFTER an await. See createVmFunctionRunner for why the design
-// that covers it (a context per run, drained inside timed evaluations) was withdrawn — its timeout aborts
-// the process when async hooks are enabled, as they are under this very test runner.
+for (const [where, src] of [
+  ['before its first await', '(args: {}): Promise<number> { let d = 1; while (d > 0) { d = d; } return d; }'],
+  // #123: the in-process runner bounded only the stretch up to the first await, and this froze everything.
+  ['after an await', '(args: {}): Promise<number> { await tool.ping({}); let d = 1; while (d > 0) { d = d; } return d; }'],
+] as const) {
+  test(`a loop that never yields ${where} is stopped at the limit, and the daemon never waits on it`, async () => {
+    const fn = await lambda(src);
+    const started = Date.now();
+    let ev: ToolEvent | undefined;
+    const ticks = await ticksDuring((async () => { ev = await last(runFunction(machineWith([pingTool()]), ctxFor(), fn, [{}])); })());
+    assert.match(message(ev), LIMIT);
+    // Generous: a worker may still be starting under a loaded test run. Unbounded, it would never end.
+    assert.ok(Date.now() - started < 5000, `stopped near the limit, not left to run (${Date.now() - started}ms)`);
+    assert.ok(ticks >= 10, `this thread's loop kept turning while the body looped (${ticks} ticks)`);
+  });
+}
 
 test('a body keeps the globals it had, and its input is its own data', async () => {
   const fn = await lambda("(args: { xs: number[] }): Promise<string> { const u = new URL('https://x.test/a?b=1'); await new Promise<void>(r => queueMicrotask(r)); return [typeof fetch, u.searchParams.get('b'), new TextEncoder().encode('hi').length, args.xs instanceof Array, await tool.ping({})].join(','); }");
@@ -72,7 +88,7 @@ test('awaiting is not work: a call slower than the limit completes', async () =>
   assert.deepEqual(ev, { type: 'result', value: 'slow but fine' });
 });
 
-test('a package export is bounded too, being called inside the timed run', async () => {
+test('a package export is bounded too, being run in the worker', async () => {
   const spin = 'export function spin(args: {}): number { for (;;) {} }';
   const spinning = await buildPackageFn(bounded, spin, parsePackage('P', spin));
   assert.match(message(await last(runFunction(machineWith(), ctxFor(), exportFn(spinning, 'spin'), [{}]))), LIMIT);
@@ -82,7 +98,7 @@ test('a package export is bounded too, being called inside the timed run', async
   assert.deepEqual(await last(runFunction(machineWith(), ctxFor(), exportFn(working, 'twice'), [{ n: 21 }])), { type: 'result', value: 42 });
 });
 
-test('a run started inside another takes its own call, and a loop there is still stopped', async () => {
+test('a run started inside another runs in its worker, and a loop there stops both', async () => {
   const none = { importModule: (): Promise<never> => Promise.reject(new Error('no loader')) };
   const inner = () => runner.compile('(async function () { return 7; })')(none);
   assert.equal(await runner.compile('(async function (inner) { return inner(); })')(none, inner), 7);
@@ -124,10 +140,7 @@ test('a body compiles under the runner current at each call, and only again when
   assert.deepEqual(compiled, ['A', 'B']);
 });
 
-test('aborting ends the call, and a body looping over tool calls then stops itself', async () => {
-  // Awaiting a tool each iteration is what lets it die: after the abort that call is refused and throws.
-  // A body awaiting only timers would keep running unseen — nothing in-process can stop it — though the
-  // call still ends on the abort.
+test('aborting ends the call, and stops the body with it', async () => {
   const ping = pingTool();
   const ac = new AbortController();
   const fn = await lambda('(args: {}): Promise<void> { for (;;) { await tool.ping({}); await new Promise(r => setTimeout(r, 5)); } }');
@@ -167,4 +180,40 @@ test('a stopped run is logged, naming the tool, session, call and definition; an
   const failing = await lambda("(args: {}): Promise<number> { throw new Error('ordinary'); }");
   assert.match(message(await last(runFunction(machineWith(), ctxFor(), failing, [{}], { tool: 'x', source: 'y' }))), /ordinary/);
   assert.equal(warn.mock.callCount(), 1, 'an ordinary failure is left to the caller');
+});
+
+test('a body that outgrows its memory bound is stopped with FUNCTION_MEMORY, and the process is untouched', async () => {
+  const small = createVmFunctionRunner(5000, { memoryMb: 64 });
+  try {
+    const grow = small.compile('(async function () { const xs = []; for (let i = 0; ; i++) { xs.push(new Array(10000).fill(i)); if (i % 100 === 0) await null; } })');
+    await assert.rejects(grow({ importModule: () => Promise.reject(new Error('no loader')) }),
+      (e: Error & { code?: string }) => e.code === FUNCTION_MEMORY && /more than 64MB/.test(e.message));
+  } finally { small.close(); }
+});
+
+test("each request a body makes is served in its own call's async context, however calls interleave", async () => {
+  // What carries the principal and the turn's accounting: a tool call must run as the call that made it,
+  // never as whatever context the message happened to arrive in.
+  const who = new AsyncLocalStorage<string>();
+  const seen: string[] = [];
+  const whoami: Tool = {
+    name: 'whoami', description: '', inputSchema: { type: 'object' },
+    executor: { async *execute() { await new Promise(r => setTimeout(r, 5)); seen.push(who.getStore() ?? 'nobody'); yield { type: 'result', value: who.getStore() ?? 'nobody' }; } },
+  };
+  const fn = await lambda("(args: {}): Promise<string[]> { const out: string[] = []; for (let i = 0; i < 3; i++) out.push(await tool.whoami({})); return out; }");
+  const call = (p: string) => who.run(p, () => last(runFunction(machineWith([whoami]), ctxFor(), fn, [{}])));
+  const [a, b] = await Promise.all([call('alice'), call('bob')]);
+  assert.deepEqual(a, { type: 'result', value: ['alice', 'alice', 'alice'] });
+  assert.deepEqual(b, { type: 'result', value: ['bob', 'bob', 'bob'] });
+  assert.equal(seen.length, 6);
+});
+
+test('a body started by a body shares its worker; the next call gets a fresh one', async () => {
+  const none = { importModule: (): Promise<never> => Promise.reject(new Error('no loader')) };
+  // A change to a built-in is visible exactly where the worker is shared.
+  const mark = runner.compile("(async function (inner) { Object.defineProperty(Array.prototype, 'probe$', { value: 1, configurable: true }); return inner(); })");
+  const look = () => runner.compile("(async function () { return typeof [].probe$; })")(none);
+  assert.equal(await mark(none, look), 'number', 'the nested body ran beside its caller');
+  assert.equal(await look(), 'undefined', 'nothing a call leaves behind reaches the next');
+  assert.equal(typeof ([] as unknown as { probe$?: unknown }).probe$, 'undefined', 'nor this thread');
 });
