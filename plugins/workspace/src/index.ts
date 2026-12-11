@@ -232,19 +232,17 @@ const workspaceExecutor: ToolExecutor<ToolResultOf<'workspace_action'>> = {
       }
 
       case 'list': {
-        const { prefix: inputPrefix } = args as Extract<WorkspaceInput, { action: 'list' }>;
-        const dir = inputPrefix === undefined ? '' : normalise(inputPrefix);
-        if (dir === null) { yield { type: 'error', message: `Invalid prefix "${inputPrefix}": it must not escape the workspace.` }; return; }
-        const prefix = dir ? `${dir}/` : '';
+        const { prefix: inputPrefix = '' } = args as Extract<WorkspaceInput, { action: 'list' }>;
+        // A plain string prefix: names are flat strings and the medium is anything, so "/" means nothing
+        // here. Only a leading "./" or "/" is dropped, because `write` stores no name beginning with one,
+        // so such a prefix could only ever match nothing.
+        const prefix = inputPrefix.replace(/^(?:\.(?:\/|$)|\/)+/, '');
 
         const files: Array<{ name: string; size: number }> = [];
         try {
           for await (const handle of ctx.files.list({ namespace: WORKSPACE_NS })) {
             const name = handle.name;
-            // `name !== dir` too: a prefix naming one complete file selects it. Matching only the
-            // strict-ancestor form made a single file unaddressable through `list` and said so with an
-            // empty array — indistinguishable from "no such file".
-            if (dir && name !== dir && !name.startsWith(prefix)) continue;
+            if (!name.startsWith(prefix)) continue;
             files.push({ name, size: handle.size });
           }
         } catch (e) {
@@ -293,10 +291,10 @@ const workspaceTool: Tool<ToolResultOf<'workspace_action'>> = {
     'A file is addressed by `name`, and a name is one flat string — there are no directories here, so ' +
     'there is nothing to create, change into or walk. A "/" inside a name is an ordinary character that ' +
     'names happen to share ("charts/data.csv"), which is why `list` always returns every matching file ' +
-    'and its `prefix` selects by whole segments: "charts" matches "charts/data.csv", "char" matches ' +
-    'nothing, and omitting it lists the whole workspace. A prefix that IS a complete name selects that ' +
-    'one file ("charts/data.csv" matches itself), so `list` can confirm a single file exists. Listed ' +
-    'names are complete names, ready to pass straight back as `name`.\n\n' +
+    'and its `prefix` is plain text the name begins with: "Pin" matches "Pin Coupler.step", "char" ' +
+    'matches "charts/data.csv" and "charges.md", and omitting it lists the whole workspace. A complete ' +
+    'name as the prefix selects that file (and any longer name beginning with it), so `list` can confirm ' +
+    'a file exists. Listed names are complete names, ready to pass straight back as `name`.\n\n' +
     'TO LOOK AT AN IMAGE OR PDF STORED HERE, USE `show` — it puts the file in front of your own eyes, so ' +
     'you can see a photo, a screenshot, a chart or a scanned page and answer questions about what is in ' +
     'it. That is the ONLY way to see one: `read` returns text, so reading an image gives you base64 you ' +
@@ -312,7 +310,7 @@ const workspaceTool: Tool<ToolResultOf<'workspace_action'>> = {
     properties: {
       action:    { type: 'string', enum: ['read', 'show', 'write', 'list', 'delete'], description: 'The operation to perform. "show" displays a stored image, PDF, audio or other binary file to you so you can see/hear it; "read" returns file contents as text.' },
       name:      { type: 'string', description: 'read/show/write/delete only: the whole name of one file (e.g. "report.md", "charts/data.csv").' },
-      prefix:    { type: 'string', description: 'list only: restrict the listing to names beginning with these whole segments (e.g. "charts"), or to one file when it is a complete name (e.g. "charts/data.csv"). Omit it to list the whole workspace.' },
+      prefix:    { type: 'string', description: 'list only: restrict the listing to names beginning with this text (e.g. "charts/" or "Pin Coupler"). Omit it to list the whole workspace.' },
       content:   { type: 'string', description: 'File contents — required for action "write".' },
       encoding:  { type: 'string', enum: ['utf8', 'base64'], default: 'utf8', description: "Used by read/write only. 'base64' moves binary bytes in or out; it does NOT let you see an image — use action \"show\" for that. 'utf8' (default) for text." },
     },

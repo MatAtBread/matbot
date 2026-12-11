@@ -9,6 +9,18 @@ filled**, and **Bug fixes** cover `core` (the contract consumers depend on);
 **Optional** covers new or updated plugins, frontends, and apps — more likely to
 churn and less likely to affect a consumer who doesn't use them.
 
+## 0.5.5
+
+### Optional
+
+- **`workspace`: `list`'s `prefix` is a plain prefix.** It matched whole `/`-separated segments, a leftover
+  from when the workspace was a directory on disk, so `prefix: "Pin Coupler"` found neither
+  `Pin Coupler (4).step` nor `Pin Coupler (4) grip.step`, and said so with an empty array that reads as
+  "no such file". A workspace name is one flat string on any medium, so the prefix is now matched as text:
+  `"char"` matches `charts/data.csv` and `charges.md`, and `"charts"` and `"charts/"` differ as any two
+  prefixes do. A leading `./` or `/` is still dropped, as no name `write` stores begins with one; a `..`
+  in a prefix is no longer an error, only a prefix that matches nothing.
+
 ## 0.5.4
 
 ### Breaking changes
