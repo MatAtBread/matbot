@@ -100,6 +100,8 @@ export interface SessionState {
   parallel:    Map<string, ParallelRun>;
   // A detach asked of the running turn (`traceId`), landing at its next round boundary. Dies with the turn.
   detach:      { traceId: string; resultDetail: ResultDetail; reason?: string } | undefined;
+  // Wakes the running turn while its tool calls run, so a detach asked then lands without waiting for them.
+  detachWake:  (() => void) | undefined;
   // Heads of turns detached from this session, which are no longer in it: a parallel reply whose copy was
   // cut at one belongs where that turn's history now ends, ahead of whatever runs next.
   detachedHeads: Set<string>;

@@ -20,7 +20,7 @@ next turn: a turn already running keeps the limits it started with.
 
 ## Behaviour
 
-A detach lands after the tool call in flight, at the turn's next round boundary. It is not asked for a
+A detach lands at once, even in the middle of a long tool call, which carries on with the detached turn. It is not asked for a
 sub-turn, and a turn waiting on a person's answer is not detached: the limit is checked again at its next
 tool call. Without a session runner (`services.run`) the plugin does nothing.
 

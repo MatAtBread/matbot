@@ -116,6 +116,12 @@ function rig(extraTools: Tool[] = []): Rig {
           } else {
             yield { type: 'tool-call', id: 'c1', name: /^work:(\w+)/.exec(asked)?.[1] ?? 'slow', input: {} };
           }
+        } else if (asked.startsWith('pair')) {
+          if (messages.findLast(m => m.role !== 'marker')?.role === 'tool') yield { type: 'text-delta', delta: 'pair done' };
+          else {
+            yield { type: 'tool-call', id: 'p1', name: 'slow', input: {} };
+            yield { type: 'tool-call', id: 'p2', name: 'tick', input: {} };
+          }
         } else if (asked.startsWith('second')) {
           await held(secondAnswer.wait);
           yield { type: 'text-delta', delta: 'second done' };
@@ -163,7 +169,7 @@ const settled = async (r: Rig): Promise<void> => {
 
 const roles = (s: Session | undefined): string[] => (s?.messages ?? []).map(m => `${m.role}:${textOf(m) || m.content.map(c => c.type).join(',')}`);
 
-test('a detach lands at the round boundary: the tool call in flight finishes, and nothing of the turn is written back', { timeout: 10000 }, async () => {
+test('a detach lands while the tool call runs: the call goes on in the continuation, and nothing of the turn is written back', { timeout: 10000 }, async () => {
   const r = rig();
   let screens = 0, followups = 0;
   r.hooks.register({ on: 'screen',   pluginName: 'count', handler: async () => { screens++; return undefined; } });
@@ -174,17 +180,18 @@ test('a detach lands at the round boundary: the tool call in flight finishes, an
   assert.deepEqual(r.runner.detach(r.sid), { outcome: 'pending', traceId });
   // Asking again changes nothing.
   assert.deepEqual(r.runner.detach(r.sid, { traceId }), { outcome: 'pending', traceId });
-  r.release.open();
+  // Landed with the tool still held: it is not waited for.
   await r.until(ev => ev.type === 'detach' && ev.state === 'detached' && ev.traceId === traceId);
 
-  // The parent holds nothing of it, and is free: the next question runs at once.
+  // The parent holds nothing of it, and is free: the next question runs at once, the tool call still running.
   assert.deepEqual(roles(r.store.peek(r.sid)), []);
   assert.equal(r.runner.status(r.sid).parallel, 1);
   assert.deepEqual(r.runner.detach(r.sid, { traceId }), { outcome: 'parallel', traceId });
   const second = await ask(r, 'second');
   await r.until(ev => ev.type === 'usage' && ev.traceId === second.traceId);
 
-  // The continuation saw the tool's result, which the parent turn's round never got to read.
+  // The call goes on in the continuation, which reads its result before it calls the model again.
+  r.release.open();
   r.workAnswer.open();
   await r.until(ev => ev.type === 'merged' && ev.traceId === traceId);
   const cont = r.seen.get('work')!.at(-1)!;
@@ -209,6 +216,63 @@ test('a detach lands at the round boundary: the tool call in flight finishes, an
   const ends  = mine.filter(ev => ev.type === 'done' || ev.type === 'aborted' || ev.type === 'error' || ev.type === 'cancelled');
   assert.deepEqual(ends.map(ev => ev.type), ['done']);
   assert.ok(mine.findIndex(ev => ev.type === 'detach' && ev.state === 'detached') < mine.indexOf(ends[0]!));
+});
+
+// A tool that runs until its turn is stopped, saying whether it was.
+function untilStopped(): { tool: Tool; stopped: Promise<boolean> } {
+  let stopped!: (yes: boolean) => void;
+  const said = new Promise<boolean>(r => { stopped = r; });
+  const tool: Tool = {
+    name: 'endless', description: 'runs until stopped', inputSchema: { type: 'object' },
+    executor: { execute(_input, ctx) { return (async function* () {
+      await new Promise<void>(r => ctx.signal.addEventListener('abort', () => r(), { once: true }));
+      stopped(true);
+      yield { type: 'error' as const, message: 'stopped' };
+    })(); } },
+  };
+  return { tool, stopped: said };
+}
+
+test('a detached turn\'s ■ stops the tool call it took over; the session\'s Stop does not', { timeout: 10000 }, async () => {
+  const { tool, stopped } = untilStopped();
+  const r = rig([tool]);
+  const { traceId } = await ask(r, 'work:endless');
+  await r.until(ev => ev.type === 'tool:start' && ev.traceId === traceId);
+  r.runner.detach(r.sid);
+  await r.until(ev => ev.type === 'detach' && ev.state === 'detached');
+  // The conversation's Stop is for what runs in it, which this call no longer does.
+  r.runner.stop(r.sid);
+  const early = await Promise.race([stopped, new Promise<boolean>(res => setTimeout(() => res(false), 50))]);
+  assert.equal(early, false);
+  assert.equal(r.runner.abortParallel(r.sid, traceId), true);
+  assert.equal(await stopped, true);
+  await settled(r);
+  const placed = r.store.peek(r.sid)!.messages;
+  assert.equal(placed.at(-1)!.role, 'assistant');
+  assert.match(textOf(placed.at(-1)!), /^\(No reply — this message's parallel turn was stopped/);
+});
+
+test('a round handed over mid-call finishes in the continuation: its later calls run once, its hooks once', { timeout: 10000 }, async () => {
+  let ticks = 0;
+  const tick: Tool = {
+    name: 'tick', description: 'counts', inputSchema: { type: 'object' },
+    executor: { execute() { return (async function* () { ticks++; yield { type: 'result' as const, value: ticks }; })(); } },
+  };
+  const r = rig([tick]);
+  const results: string[] = [];
+  r.hooks.register({ on: 'toolresult', pluginName: 'count', handler: ctx => { results.push(ctx.toolCall.name); return ctx.result; } });
+  const { traceId } = await ask(r, 'pair');
+  await r.started.wait;
+  r.runner.detach(r.sid);
+  await r.until(ev => ev.type === 'detach' && ev.state === 'detached' && ev.traceId === traceId);
+  assert.equal(ticks, 0, 'the round\'s second call has not run yet');
+  r.release.open();
+  await settled(r);
+  assert.equal(ticks, 1);
+  assert.deepEqual(results, ['slow', 'tick']);
+  const tools = r.store.peek(r.sid)!.messages.filter(m => m.role === 'tool');
+  assert.deepEqual(tools.map(m => m.content.map(c => c.type === 'tool-result' && c.id)), [['p1', 'p2']]);
+  assert.equal(roles(r.store.peek(r.sid)).at(-1), 'assistant:pair done');
 });
 
 test('resultDetail conclusion places the head, its markers, the trail wrapped, and the final reply', { timeout: 10000 }, async () => {
@@ -378,7 +442,7 @@ test('refused while the running turn has a prompt open, but not for one open in 
   await settled(r2);
 });
 
-test('a turn detaches itself from its own tool call without waiting for it, and lands at the next boundary', { timeout: 10000 }, async () => {
+test('a turn detaches itself from its own tool call, which finishes in the continuation', { timeout: 10000 }, async () => {
   let result: unknown;
   let rr: Rig | undefined;
   const self: Tool = {

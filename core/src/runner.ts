@@ -92,6 +92,19 @@ function abandonDeadline(signal: AbortSignal, ms: number): { wait: Promise<typeo
   };
 }
 
+type PendingCall = { id: string; name: string; input: unknown; meta?: ProviderMeta; truncated?: { bytes: number; stopReason?: string } };
+
+const DETACH_ASKED = Symbol('detach-asked');
+const NEVER_ABORTED = new AbortController().signal;
+
+// Aborts `ac` when `signal` does, until the returned function unlinks them.
+function follow(signal: AbortSignal, ac: AbortController): () => void {
+  if (signal.aborted) { ac.abort(signal.reason); return () => {}; }
+  const onAbort = (): void => ac.abort(signal.reason);
+  signal.addEventListener('abort', onAbort, { once: true });
+  return () => signal.removeEventListener('abort', onAbort);
+}
+
 // Substituted for an errored tool result when the turn was aborted (e.g. a mid-turn steer interrupt):
 // the tool was cut off, not genuinely faulty, and the raw abort reason ("Error: steer") is a leaked
 // internal token that reads as a real failure. A steer's continuation turn is the one place a model
@@ -193,14 +206,21 @@ export interface RunSessionOpts {
    */
   interject?:     (session: Session) => { session: Session; merged: string[] } | undefined;
   /**
-   * Consulted at the top of every round, after the abort and round-limit checks: a request from `requested`
-   * detaches the turn there, at its `at` (the turn's head), and `reason` rides on the event. The session is written back cut short before that message (the turn's head),
-   * so nothing of the turn is committed, `carry` is handed what lives only in this call and the turn's whole
-   * copy, and the call returns after `detach` (`detached`) with no terminal: the turn is not over, and its
-   * terminal is the continuation's. The round top because it is where every tool call so far has its
-   * result, so the copy is whole wire and the call in flight when the detach was asked for has finished.
+   * Consulted at the top of every round, after the abort and round-limit checks, and while a round's tool
+   * calls run: a request from `requested` detaches the turn, at its `at` (the turn's head), and `reason` rides
+   * on the event. The session is written back cut short before that message, so nothing of the turn is
+   * committed, `carry` is handed what lives only in this call and the turn's whole copy, and the call returns
+   * after `detach` (`detached`) with no terminal: the turn is not over, and its terminal is the continuation's.
+   * Asked while tool calls run, they go on in the continuation (`TurnCarry.round`), which has them answered
+   * before it calls the model again; no copy with an unanswered call is ever written.
    */
-  detach?:        { requested(): { at: string; reason?: string } | undefined; carry(state: TurnCarry, copy: Session): void };
+  detach?:        {
+    requested(): { at: string; reason?: string } | undefined;
+    /** Settles once a detach may have been asked, so a round's tool calls can be handed over without waiting
+     *  for them to end. `requested` says whether one really was. */
+    asked(): Promise<void>;
+    carry(state: TurnCarry, copy: Session): void;
+  };
   /** This call continues a turn detached from another (`detach`, above), on that turn's copy: `screen` is
    *  not run again, since it ran once for the turn, and what it and the rounds so far left is taken from
    *  here instead. */
@@ -222,6 +242,23 @@ export interface TurnCarry {
   tools:       TurnToolSource[];
   rounds:      number;
   attachments: Map<string, Message>;
+  round?:      RoundInFlight;
+}
+
+/** What a round's tool calls leave: the messages to append (its tool results, then its markers), the media a
+ *  tool handed the model, pinned after the tool message, and, if a `toolcall` hook stopped the turn, why. */
+export type RoundOutcome = { appended: Message[]; media?: { after: string; message: Message }; aborted?: string };
+
+/**
+ * A round whose tool calls were still running when the turn was detached, handed to the continuation, which
+ * finishes it before its first round. The same calls, not new ones: `next` is the read already in flight, so
+ * nothing is asked of a tool twice. `follow` moves what stops the calls onto another signal: the detached
+ * turn's own stop as soon as it exists, then the continuation's.
+ */
+export interface RoundInFlight {
+  next:   Promise<IteratorResult<TurnEvent, RoundOutcome>>;
+  rest:   AsyncIterator<TurnEvent, RoundOutcome>;
+  follow(signal: AbortSignal): void;
 }
 
 // Yields TurnEvent, not PipelineEvent: a single turn never produces the session-level `idle` — that is
@@ -382,6 +419,281 @@ export async function* runSession(opts: RunSessionOpts): AsyncIterable<TurnEvent
   // prompt cache and leaving the model referring to something no longer there.
   const sessionMedia = await resolveSessionMedia(session.messages, opts.mediaStore, MEDIA_RESIDENCY_BYTES, signal);
 
+  // One round's tool calls, run in order against the session as the round began, under `signal`: the round's
+  // own, which follows the turn's and, should the turn be detached while they run, the continuation's. Nothing
+  // here writes or ends the turn: whoever drives it — this call, or the continuation it is handed to — appends
+  // what it leaves and ends the turn as it says, against its own store.
+  async function* executeRound(pendingCalls: PendingCall[], session: Session, signal: AbortSignal): AsyncGenerator<TurnEvent, RoundOutcome, undefined> {
+    const appended:    Message[]        = [];
+    const toolResults: MessageContent[] = [];
+    const toolMarkers: MessageContent[] = [];
+    const toolMedia:   ModelContent[]   = [];
+
+    for (const [callIdx, tc] of pendingCalls.entries()) {
+      yield { type: 'tool:start', callId: tc.id, name: tc.name, input: tc.input, traceId };
+
+      const tool = (opts.toolRegistry !== undefined ? opts.toolRegistry.resolve(tc.name) : tools.get(tc.name))
+        ?? turnTools.get(tc.name);
+      if (!tool) {
+        const err = { error: `Unknown tool: ${tc.name}` };
+        toolResults.push({ type: 'tool-result', id: tc.id, result: err, isError: true });
+        yield { type: 'tool:end', callId: tc.id, result: err, isError: true, traceId };
+        continue;
+      }
+
+      // Arguments severed mid-stream (the provider hit its token limit part-way through the call).
+      // The call cannot run, but it must still be answered: the assistant message above carries a
+      // `tool-call` block for it, and an unpaired `tool_use` is rejected by the next submission. So it
+      // is recorded as a call that failed — no execution, no side effect — and the model reads the
+      // failure in the slot it expects and retries smaller, which is the ordinary self-correction the
+      // loop already does for a rejected or unknown tool. No retry counter: a model that keeps
+      // overflowing burns rounds and meets `maxRounds`, exactly as one repeatedly calling any failing
+      // tool does.
+      //
+      // `toolcall` is skipped — there is nothing to judge, the call cannot proceed whatever a hook
+      // says — but `toolresult` runs, because it owns the LLM-facing text and is where a consumer
+      // folds in advice the harness cannot have: which of THIS tool's parameters offers a cheaper
+      // edit. See `isTruncatedToolResult`.
+      if (tc.truncated) {
+        const truncated: TruncatedToolResult = {
+          error:
+            `Arguments for "${tc.name}" were cut off after ${tc.truncated.bytes} bytes and could not be parsed` +
+            `${tc.truncated.stopReason !== undefined ? ` (stop reason "${tc.truncated.stopReason}")` : ''}. ` +
+            'The call did NOT run and had no effect. Retry it smaller — fewer operations in one call, ' +
+            'or split the work across several calls.',
+          truncated: { tool: tc.name, bytes: tc.truncated.bytes,
+            ...(tc.truncated.stopReason !== undefined ? { stopReason: tc.truncated.stopReason } : {}) },
+        };
+        const shaped = await hookReg.runToolResult({
+          session, config, signal,
+          toolCall: { id: tc.id, name: tc.name, input: tc.input },
+          tool, result: truncated, isError: true, durationMs: 0,
+        });
+        toolResults.push({ type: 'tool-result', id: tc.id, result: shaped, isError: true });
+        yield { type: 'tool:end', callId: tc.id, result: shaped, isError: true, traceId };
+        continue;
+      }
+
+      const decision = await hookReg.runToolCall({
+        session, config, signal,
+        toolCall: { id: tc.id, name: tc.name, input: tc.input },
+        tool,
+      });
+      if (decision.abort) {
+        // The turn is committed before it ends (the driver's `settleRound` → `end` — nothing is written
+        // mid-turn, so an exit that skips it discards the whole turn: every earlier round's assistant message
+        // and tool results, plus this round's response, all of which the frontend had already drawn). This
+        // path is where that was first found and fixed.
+        //
+        // Committing requires closing the tool_use/tool_result pairing first: the assistant message
+        // above carries a `tool-call` block per pending call, and a `tool_use` left unpaired is
+        // rejected by the next submission (Anthropic 400s; nothing downstream reconciles them). The
+        // abort is a turn-level stop rather than a verdict on the tools, so the calls that never ran
+        // are recorded as not-run. `tool:end` is carried only for the call the hook actually judged —
+        // the rest never had a `tool:start`, so a frontend has no bubble to close for them.
+        const stopped = { error: `Tool call not executed — the turn was aborted (${decision.abort}).` };
+        toolResults.push({ type: 'tool-result', id: tc.id, result: stopped, isError: true });
+        yield { type: 'tool:end', callId: tc.id, result: stopped, isError: true, traceId };
+        for (const rest of pendingCalls.slice(callIdx + 1)) {
+          toolResults.push({ type: 'tool-result', id: rest.id, result: stopped, isError: true });
+        }
+        appended.push(createMessage({ role: 'tool', content: toolResults, traceId }));
+        if (toolMarkers.length > 0) {
+          appended.push(createMessage({ role: 'marker', content: toolMarkers, traceId }));
+          yield { type: 'marker', content: toolMarkers, traceId };
+        }
+        return { appended, aborted: decision.abort };
+      }
+      if (decision.rejectTool) {
+        const err = { error: decision.rejectTool.message };
+        toolResults.push({ type: 'tool-result', id: tc.id, result: err, isError: true });
+        yield { type: 'tool:end', callId: tc.id, result: err, isError: true, traceId };
+        continue;
+      }
+
+      let result: unknown;
+      let isError = false;
+      // Token accounting for completions this tool runs (via singleTurn/complete) accrues into the
+      // ambient turn scope, stamped with the site established below — never attached to this message.
+      // A tool message is popped wholesale by a retract-and-rerun, which would take its accounting
+      // somewhere no reduction over the session can reach; the entry lives on the turn head instead.
+      const site: UsageSite = { kind: 'tool', callId: tc.id, tool: tc.name };
+      const startedAt = Date.now();
+
+      const toolCtx: ToolContext = {
+        callId: tc.id, session, signal, vault,
+        provider:     config.provider,
+        prompt:       promptFn,
+        ...bindPluginOps(opts, promptFn),
+        // `opts.prompt`, deliberately NOT `promptFn`: the stand-in above answers with the field's own
+        // default, so a gate handed it could never tell "no human is reachable" from "a human answered
+        // with the default" — and would get the fallback back one layer too late to reason about.
+        // `ToolContext.prompt` keeps the stand-in exactly as before; only the gate sees the truth.
+        ...bindGate(opts.permissionGate, tool, opts.prompt, { session: session.id, turn: traceId }, opts.toolRegistry ?? { resolve: n => tools.get(n) ?? null }),
+        ...(opts.workdir     !== undefined ? { workdir:     opts.workdir     } : {}),
+        ...(opts.files       !== undefined ? { files:       opts.files       } : {}),
+        ...(opts.appender    !== undefined ? { appender:    opts.appender    } : {}),
+        ...(turnTools.size   > 0         ? { turnTools                      } : {}),
+      };
+
+      // Iterated by hand rather than with `for await`, so the read can be bounded once the turn is
+      // aborted (see ABANDONED_TOOL_GRACE_MS): an executor that never returns would otherwise hold this
+      // turn open for ever, with no path back for the session.
+      const events   = siteScoped(site, tool.executor.execute(tc.input, toolCtx))[Symbol.asyncIterator]();
+      const deadline = abandonDeadline(signal, ABANDONED_TOOL_GRACE_MS);
+      try {
+        for (;;) {
+          const step = await Promise.race([events.next(), deadline.wait]);
+          if (step === ABANDON) {
+            console.warn(`[matbot] tool "${tc.name}" did not return ${ABANDONED_TOOL_GRACE_MS}ms after the turn was aborted — abandoned.`);
+            // Not awaited: a tool that ignored the abort may well not return from `return()` either, and
+            // awaiting it here is the same hang one frame further out.
+            void events.return?.(undefined as never);
+            isError = true;
+            break;
+          }
+          if (step.done === true) break;
+          const toolEv = step.value;
+          switch (toolEv.type) {
+            case 'stdout':   yield { type: 'tool:stdout', callId: tc.id, chunk: toolEv.chunk, traceId }; break;
+            case 'stderr':   yield { type: 'tool:stderr', callId: tc.id, chunk: toolEv.chunk, traceId }; break;
+            case 'file':     yield { type: 'file', handle: toolEv.handle, traceId }; break;
+            case 'result':   result = toolEv.value; break;
+            // Built from `creator` and `data` alone: where the marker came from is the host's to say (CallFrame),
+            // so this call's frame leads and only the frames a box attached for nested calls follow it.
+            case 'marker':   toolMarkers.push({ type: 'marker', creator: toolEv.creator, data: toolEv.data,
+                                                by: [callFrame(tc.name, tool, tc.id), ...(callFramesOf(toolEv) ?? [])] }); break;
+            case 'model-content': toolMedia.push(...toolEv.content); break;
+            case 'progress': yield { type: 'tool:progress', callId: tc.id, pct: toolEv.pct, ...(toolEv.message !== undefined ? { message: toolEv.message } : {}), traceId }; break;
+            case 'error':    result = {
+              error: toolEv.message,
+              // Beside the message, so the model can tell "try again later" from "this will never work"
+              // without the tool having had to say so in prose — the choice to retry is the model's.
+              ...(toolEv.failure !== undefined ? { failure: toolEv.failure } : {}),
+              ...(toolEv.stdout !== undefined ? { stdout: toolEv.stdout } : {}),
+              ...(toolEv.stderr !== undefined ? { stderr: toolEv.stderr } : {}),
+            }; isError = true; break;
+          }
+        }
+      } catch (e) {
+        const failure = failureOf(e);
+        result  = { error: errorText(e), ...(failure !== undefined ? { failure } : {}) };
+        isError = true;
+      } finally {
+        deadline.dispose();
+      }
+
+      // A tool that errored under an aborted signal did so because it was cut off (a steer interrupt,
+      // a user cancel), not a genuine fault — reframe it before it is recorded, so the raw abort reason
+      // never reaches the model or the transcript. Covers both the throw and the yielded-`error` paths;
+      // a successful result is left untouched.
+      if (signal.aborted && isError) {
+        result = INTERRUPTED_TOOL_RESULT;
+      }
+
+      // toolresult — last chance to transform the result before it's recorded/yielded (hard redaction),
+      // or to observe it (auditing: args + result + timing). Owns the LLM-facing + persisted surfaces.
+      const durationMs = Date.now() - startedAt;
+
+      // The bracket, recorded for EVERY tool call — not just the ones that spent tokens. Most tools
+      // (bash, http, workspace) run no completion at all, so hanging duration off an accounting record
+      // would capture it precisely for the tools that happen to call an LLM and lose it for the rest.
+      // Previously this number was computed, handed to the `toolresult` hook, and then discarded, so a
+      // consumer had to re-derive it — less accurately — from event arrival times.
+      recordSpan(site, new Date(startedAt).toISOString(), durationMs);
+
+      result = await hookReg.runToolResult({
+        session, config, signal,
+        toolCall: { id: tc.id, name: tc.name, input: tc.input },
+        tool, result, isError, durationMs,
+      });
+
+      toolResults.push({ type: 'tool-result', id: tc.id, result, isError });
+      yield { type: 'tool:end', callId: tc.id, result, isError, durationMs, traceId };
+    }
+
+    // Add tool results message, then loop for the next provider call.
+    const toolMsg = createMessage({ role: 'tool', content: toolResults, traceId });
+    appended.push(toolMsg);
+
+    // Media the tools handed over for the model to look at. Held wire-side only — pinned directly
+    // after the tool message it came from (so it keeps a stable history position, and so the model
+    // reads it as the answer to that call) and spliced into `outgoing` on every remaining round of
+    // this turn. Never appended to `session`: the transcript records what the tool returned, not the
+    // bytes it showed.
+    const media = toolMedia.length > 0
+      ? { media: { after: toolMsg.id, message: createMessage({ role: 'user', content: toolMedia, traceId }) } }
+      : {};
+
+    // Markers a tool emitted while running: persist as their own marker-role message (elided from
+    // provider submission) and carry live so a frontend can render them without a reload.
+    if (toolMarkers.length > 0) {
+      appended.push(createMessage({ role: 'marker', content: toolMarkers, traceId }));
+      yield { type: 'marker', content: toolMarkers, traceId };
+    }
+    return { appended, ...media };
+  }
+
+  // A detach asked of this turn lands here, if it can: the session written back cut short before the turn's
+  // head (anything placed into the turn is ahead of the head, so it is in what is written back as well as in
+  // the copy that goes on), and the copy handed over with what lives only in this call. With `inFlight`, the
+  // round's tool calls go with it. False, with nothing done, when no detach is asked or the head is not in
+  // this copy, so there is nothing to cut at: the turn goes on here, and the late pull is simply this round's.
+  async function* land(inFlight?: RoundInFlight): AsyncGenerator<TurnEvent, boolean, undefined> {
+    const detach = opts.detach;
+    const asked  = detach?.requested();
+    if (detach === undefined || asked === undefined) return false;
+    const late = opts.interject?.(session);
+    if (late !== undefined) session = late.session;
+    const at = session.messages.findIndex(m => m.id === asked.at);
+    if (at >= 0) await store.set(session.id, { ...session, messages: session.messages.slice(0, at) });
+    if (late !== undefined) for (const from of late.merged) yield { type: 'merged', traceId: from, into: traceId };
+    if (at < 0) return false;
+    // Off this turn's signal now: what stops the session's running turn no longer stops these calls. The
+    // detached turn's own stop takes them over as it is set up (`TurnCarry.round`).
+    inFlight?.follow(NEVER_ABORTED);
+    detach.carry({ ephemeral, deferred, tools: turnToolSources, rounds: round, attachments,
+      ...(inFlight !== undefined ? { round: inFlight } : {}) }, session);
+    yield { type: 'detach', state: 'detached', traceId, ...(asked.reason !== undefined ? { reason: asked.reason } : {}) };
+    return true;
+  }
+
+  // Runs a round's tool calls to their end, carrying their events. While `detachable`, a detach asked meanwhile
+  // lands at once, handing the calls still running to the continuation, and this returns undefined. Once a
+  // landing is not possible (the head is not in this copy), the rest of the round is not raced again.
+  async function* drive(inFlight: RoundInFlight, detachable: boolean): AsyncGenerator<TurnEvent, RoundOutcome | undefined, undefined> {
+    let racing = detachable && opts.detach !== undefined;
+    for (;;) {
+      const step = racing
+        ? await Promise.race([inFlight.next, opts.detach!.asked().then((): typeof DETACH_ASKED => DETACH_ASKED)])
+        : await inFlight.next;
+      if (step === DETACH_ASKED) {
+        if (yield* land(inFlight)) return undefined;
+        if (opts.detach!.requested() !== undefined) racing = false;
+        continue;
+      }
+      if (step.done === true) return step.value;
+      yield step.value;
+      inFlight.next = inFlight.rest.next();
+    }
+  }
+
+  // Appends what a round left. True when a `toolcall` hook stopped the turn, which has then ended.
+  async function* settleRound(outcome: RoundOutcome): AsyncGenerator<TurnEvent, boolean, undefined> {
+    for (const m of outcome.appended) session = appendMessage(session, m);
+    if (outcome.media !== undefined) attachments.set(outcome.media.after, outcome.media.message);
+    if (outcome.aborted === undefined) return false;
+    yield* end({ type: 'aborted', reason: outcome.aborted, session, traceId });
+    return true;
+  }
+
+  // A detached turn's round, still running when it was handed over, is finished before anything else.
+  if (opts.resume?.round !== undefined) {
+    opts.resume.round.follow(signal);
+    const outcome = yield* drive(opts.resume.round, false);
+    if (outcome !== undefined && (yield* settleRound(outcome))) return;
+  }
+
   for (;;) {
     // Respect an abort that arrived between turns (e.g. during tool execution).
     if (signal.aborted) {
@@ -399,25 +711,8 @@ export async function* runSession(opts: RunSessionOpts): AsyncIterable<TurnEvent
       return;
     }
 
-    // Before this round's interject pull, which the cut below makes itself: anything placed into the turn
-    // is ahead of its head, so it is in what is written back as well as in the copy that goes on.
-    const detach = opts.detach;
-    const asked  = detach?.requested();
-    if (detach !== undefined && asked !== undefined) {
-      const late = opts.interject?.(session);
-      if (late !== undefined) session = late.session;
-      const at = session.messages.findIndex(m => m.id === asked.at);
-      if (at >= 0) {
-        await store.set(session.id, { ...session, messages: session.messages.slice(0, at) });
-        if (late !== undefined) for (const from of late.merged) yield { type: 'merged', traceId: from, into: traceId };
-        detach.carry({ ephemeral, deferred, tools: turnToolSources, rounds: round, attachments }, session);
-        yield { type: 'detach', state: 'detached', traceId, ...(asked.reason !== undefined ? { reason: asked.reason } : {}) };
-        return;
-      }
-      // Its head is not in this copy, so there is nothing to cut at: the turn goes on here, and the late
-      // pull is simply this round's.
-      if (late !== undefined) for (const from of late.merged) yield { type: 'merged', traceId: from, into: traceId };
-    }
+    // Before this round's interject pull, which the landing makes itself.
+    if (yield* land()) return;
     round += 1;
 
     const interjected = opts.interject?.(session);
@@ -436,8 +731,7 @@ export async function* runSession(opts: RunSessionOpts): AsyncIterable<TurnEvent
         name => tools.has(name) || (opts.toolRegistry?.resolve(name) ?? null) !== null, turnToolWarned);
     }
 
-    const pendingCalls: Array<{ id: string; name: string; input: unknown; meta?: ProviderMeta;
-      truncated?: { bytes: number; stopReason?: string } }> = [];
+    const pendingCalls: PendingCall[] = [];
     const assistantParts: MessageContent[] = [];
     let textAcc = '';
     let turnUsage: Usage | undefined;
@@ -647,213 +941,17 @@ export async function* runSession(opts: RunSessionOpts): AsyncIterable<TurnEvent
 
     // ── 3. Execute tool calls ────────────────────────────────────────────────
 
-    const toolResults: MessageContent[] = [];
-    const toolMarkers: MessageContent[] = [];
-    const toolMedia:   ModelContent[]   = [];
-
-    for (const [callIdx, tc] of pendingCalls.entries()) {
-      yield { type: 'tool:start', callId: tc.id, name: tc.name, input: tc.input, traceId };
-
-      const tool = (opts.toolRegistry !== undefined ? opts.toolRegistry.resolve(tc.name) : tools.get(tc.name))
-        ?? turnTools.get(tc.name);
-      if (!tool) {
-        const err = { error: `Unknown tool: ${tc.name}` };
-        toolResults.push({ type: 'tool-result', id: tc.id, result: err, isError: true });
-        yield { type: 'tool:end', callId: tc.id, result: err, isError: true, traceId };
-        continue;
-      }
-
-      // Arguments severed mid-stream (the provider hit its token limit part-way through the call).
-      // The call cannot run, but it must still be answered: the assistant message above carries a
-      // `tool-call` block for it, and an unpaired `tool_use` is rejected by the next submission. So it
-      // is recorded as a call that failed — no execution, no side effect — and the model reads the
-      // failure in the slot it expects and retries smaller, which is the ordinary self-correction the
-      // loop already does for a rejected or unknown tool. No retry counter: a model that keeps
-      // overflowing burns rounds and meets `maxRounds`, exactly as one repeatedly calling any failing
-      // tool does.
-      //
-      // `toolcall` is skipped — there is nothing to judge, the call cannot proceed whatever a hook
-      // says — but `toolresult` runs, because it owns the LLM-facing text and is where a consumer
-      // folds in advice the harness cannot have: which of THIS tool's parameters offers a cheaper
-      // edit. See `isTruncatedToolResult`.
-      if (tc.truncated) {
-        const truncated: TruncatedToolResult = {
-          error:
-            `Arguments for "${tc.name}" were cut off after ${tc.truncated.bytes} bytes and could not be parsed` +
-            `${tc.truncated.stopReason !== undefined ? ` (stop reason "${tc.truncated.stopReason}")` : ''}. ` +
-            'The call did NOT run and had no effect. Retry it smaller — fewer operations in one call, ' +
-            'or split the work across several calls.',
-          truncated: { tool: tc.name, bytes: tc.truncated.bytes,
-            ...(tc.truncated.stopReason !== undefined ? { stopReason: tc.truncated.stopReason } : {}) },
-        };
-        const shaped = await hookReg.runToolResult({
-          session, config, signal,
-          toolCall: { id: tc.id, name: tc.name, input: tc.input },
-          tool, result: truncated, isError: true, durationMs: 0,
-        });
-        toolResults.push({ type: 'tool-result', id: tc.id, result: shaped, isError: true });
-        yield { type: 'tool:end', callId: tc.id, result: shaped, isError: true, traceId };
-        continue;
-      }
-
-      const decision = await hookReg.runToolCall({
-        session, config, signal,
-        toolCall: { id: tc.id, name: tc.name, input: tc.input },
-        tool,
-      });
-      if (decision.abort) {
-        // Commit the turn before leaving (`end`, above — nothing is written mid-turn, so an exit that
-        // skips it discards the whole turn: every earlier round's assistant message and tool results,
-        // plus this round's response, all of which the frontend had already drawn). This path is where
-        // that was first found and fixed.
-        //
-        // Committing requires closing the tool_use/tool_result pairing first: the assistant message
-        // above carries a `tool-call` block per pending call, and a `tool_use` left unpaired is
-        // rejected by the next submission (Anthropic 400s; nothing downstream reconciles them). The
-        // abort is a turn-level stop rather than a verdict on the tools, so the calls that never ran
-        // are recorded as not-run. `tool:end` is carried only for the call the hook actually judged —
-        // the rest never had a `tool:start`, so a frontend has no bubble to close for them.
-        const stopped = { error: `Tool call not executed — the turn was aborted (${decision.abort}).` };
-        toolResults.push({ type: 'tool-result', id: tc.id, result: stopped, isError: true });
-        yield { type: 'tool:end', callId: tc.id, result: stopped, isError: true, traceId };
-        for (const rest of pendingCalls.slice(callIdx + 1)) {
-          toolResults.push({ type: 'tool-result', id: rest.id, result: stopped, isError: true });
-        }
-        session = appendMessage(session, createMessage({ role: 'tool', content: toolResults, traceId }));
-        if (toolMarkers.length > 0) {
-          session = appendMessage(session, createMessage({ role: 'marker', content: toolMarkers, traceId }));
-          yield { type: 'marker', content: toolMarkers, traceId };
-        }
-        yield* end({ type: 'aborted', reason: decision.abort, session, traceId });
-        return;
-      }
-      if (decision.rejectTool) {
-        const err = { error: decision.rejectTool.message };
-        toolResults.push({ type: 'tool-result', id: tc.id, result: err, isError: true });
-        yield { type: 'tool:end', callId: tc.id, result: err, isError: true, traceId };
-        continue;
-      }
-
-      let result: unknown;
-      let isError = false;
-      // Token accounting for completions this tool runs (via singleTurn/complete) accrues into the
-      // ambient turn scope, stamped with the site established below — never attached to this message.
-      // A tool message is popped wholesale by a retract-and-rerun, which would take its accounting
-      // somewhere no reduction over the session can reach; the entry lives on the turn head instead.
-      const site: UsageSite = { kind: 'tool', callId: tc.id, tool: tc.name };
-      const startedAt = Date.now();
-
-      const toolCtx: ToolContext = {
-        callId: tc.id, session, signal, vault,
-        provider:     config.provider,
-        prompt:       promptFn,
-        ...bindPluginOps(opts, promptFn),
-        // `opts.prompt`, deliberately NOT `promptFn`: the stand-in above answers with the field's own
-        // default, so a gate handed it could never tell "no human is reachable" from "a human answered
-        // with the default" — and would get the fallback back one layer too late to reason about.
-        // `ToolContext.prompt` keeps the stand-in exactly as before; only the gate sees the truth.
-        ...bindGate(opts.permissionGate, tool, opts.prompt, { session: session.id, turn: traceId }, opts.toolRegistry ?? { resolve: n => tools.get(n) ?? null }),
-        ...(opts.workdir     !== undefined ? { workdir:     opts.workdir     } : {}),
-        ...(opts.files       !== undefined ? { files:       opts.files       } : {}),
-        ...(opts.appender    !== undefined ? { appender:    opts.appender    } : {}),
-        ...(turnTools.size   > 0         ? { turnTools                      } : {}),
-      };
-
-      // Iterated by hand rather than with `for await`, so the read can be bounded once the turn is
-      // aborted (see ABANDONED_TOOL_GRACE_MS): an executor that never returns would otherwise hold this
-      // turn open for ever, with no path back for the session.
-      const events   = siteScoped(site, tool.executor.execute(tc.input, toolCtx))[Symbol.asyncIterator]();
-      const deadline = abandonDeadline(signal, ABANDONED_TOOL_GRACE_MS);
-      try {
-        for (;;) {
-          const step = await Promise.race([events.next(), deadline.wait]);
-          if (step === ABANDON) {
-            console.warn(`[matbot] tool "${tc.name}" did not return ${ABANDONED_TOOL_GRACE_MS}ms after the turn was aborted — abandoned.`);
-            // Not awaited: a tool that ignored the abort may well not return from `return()` either, and
-            // awaiting it here is the same hang one frame further out.
-            void events.return?.(undefined as never);
-            isError = true;
-            break;
-          }
-          if (step.done === true) break;
-          const toolEv = step.value;
-          switch (toolEv.type) {
-            case 'stdout':   yield { type: 'tool:stdout', callId: tc.id, chunk: toolEv.chunk, traceId }; break;
-            case 'stderr':   yield { type: 'tool:stderr', callId: tc.id, chunk: toolEv.chunk, traceId }; break;
-            case 'file':     yield { type: 'file', handle: toolEv.handle, traceId }; break;
-            case 'result':   result = toolEv.value; break;
-            // Built from `creator` and `data` alone: where the marker came from is the host's to say (CallFrame),
-            // so this call's frame leads and only the frames a box attached for nested calls follow it.
-            case 'marker':   toolMarkers.push({ type: 'marker', creator: toolEv.creator, data: toolEv.data,
-                                                by: [callFrame(tc.name, tool, tc.id), ...(callFramesOf(toolEv) ?? [])] }); break;
-            case 'model-content': toolMedia.push(...toolEv.content); break;
-            case 'progress': yield { type: 'tool:progress', callId: tc.id, pct: toolEv.pct, ...(toolEv.message !== undefined ? { message: toolEv.message } : {}), traceId }; break;
-            case 'error':    result = {
-              error: toolEv.message,
-              // Beside the message, so the model can tell "try again later" from "this will never work"
-              // without the tool having had to say so in prose — the choice to retry is the model's.
-              ...(toolEv.failure !== undefined ? { failure: toolEv.failure } : {}),
-              ...(toolEv.stdout !== undefined ? { stdout: toolEv.stdout } : {}),
-              ...(toolEv.stderr !== undefined ? { stderr: toolEv.stderr } : {}),
-            }; isError = true; break;
-          }
-        }
-      } catch (e) {
-        const failure = failureOf(e);
-        result  = { error: errorText(e), ...(failure !== undefined ? { failure } : {}) };
-        isError = true;
-      } finally {
-        deadline.dispose();
-      }
-
-      // A tool that errored under an aborted signal did so because it was cut off (a steer interrupt,
-      // a user cancel), not a genuine fault — reframe it before it is recorded, so the raw abort reason
-      // never reaches the model or the transcript. Covers both the throw and the yielded-`error` paths;
-      // a successful result is left untouched.
-      if (signal.aborted && isError) {
-        result = INTERRUPTED_TOOL_RESULT;
-      }
-
-      // toolresult — last chance to transform the result before it's recorded/yielded (hard redaction),
-      // or to observe it (auditing: args + result + timing). Owns the LLM-facing + persisted surfaces.
-      const durationMs = Date.now() - startedAt;
-
-      // The bracket, recorded for EVERY tool call — not just the ones that spent tokens. Most tools
-      // (bash, http, workspace) run no completion at all, so hanging duration off an accounting record
-      // would capture it precisely for the tools that happen to call an LLM and lose it for the rest.
-      // Previously this number was computed, handed to the `toolresult` hook, and then discarded, so a
-      // consumer had to re-derive it — less accurately — from event arrival times.
-      recordSpan(site, new Date(startedAt).toISOString(), durationMs);
-
-      result = await hookReg.runToolResult({
-        session, config, signal,
-        toolCall: { id: tc.id, name: tc.name, input: tc.input },
-        tool, result, isError, durationMs,
-      });
-
-      toolResults.push({ type: 'tool-result', id: tc.id, result, isError });
-      yield { type: 'tool:end', callId: tc.id, result, isError, durationMs, traceId };
-    }
-
-    // Add tool results message, then loop for the next provider call.
-    const toolMsg = createMessage({ role: 'tool', content: toolResults, traceId });
-    session = appendMessage(session, toolMsg);
-
-    // Media the tools handed over for the model to look at. Held wire-side only — pinned directly
-    // after the tool message it came from (so it keeps a stable history position, and so the model
-    // reads it as the answer to that call) and spliced into `outgoing` on every remaining round of
-    // this turn. Never appended to `session`: the transcript records what the tool returned, not the
-    // bytes it showed.
-    if (toolMedia.length > 0) {
-      attachments.set(toolMsg.id, createMessage({ role: 'user', content: toolMedia, traceId }));
-    }
-
-    // Markers a tool emitted while running: persist as their own marker-role message (elided from
-    // provider submission) and carry live so a frontend can render them without a reload.
-    if (toolMarkers.length > 0) {
-      session = appendMessage(session, createMessage({ role: 'marker', content: toolMarkers, traceId }));
-      yield { type: 'marker', content: toolMarkers, traceId };
-    }
+    const roundAc = new AbortController();
+    let unfollow  = follow(signal, roundAc);
+    const rest    = executeRound(pendingCalls, session, roundAc.signal)[Symbol.asyncIterator]();
+    const inFlight: RoundInFlight = {
+      next: rest.next(), rest,
+      follow: next => { unfollow(); unfollow = follow(next, roundAc); },
+    };
+    const outcome = yield* drive(inFlight, true);
+    if (outcome === undefined) return;
+    unfollow();
+    if (yield* settleRound(outcome)) return;
   }
 
   // ── 4. Persist and finish ──────────────────────────────────────────────────

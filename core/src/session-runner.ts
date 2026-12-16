@@ -143,7 +143,7 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
     let s = states.get(id);
     if (s === undefined) {
       s = { queue: [], running: false, runningTraceId: undefined, current: undefined, ac: undefined, subscribers: new Set(), replay: [],
-            parallel: new Map(), detach: undefined, detachedHeads: new Set(), merges: [], turnHead: undefined, interjected: [],
+            parallel: new Map(), detach: undefined, detachWake: undefined, detachedHeads: new Set(), merges: [], turnHead: undefined, interjected: [],
             wake: undefined, writes: [] };
       states.set(id, s);
     }
@@ -356,6 +356,10 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
           let terminal: PipelineEvent['type'] | undefined;
           // What a detach landing hands over (see `RunSessionOpts.detach`).
           const leaving: { carry?: TurnCarry; copy?: Session } = {};
+          const requested = (): { at: string; reason?: string } | undefined => {
+            const at = s.detach?.traceId === head.traceId && !ac.signal.aborted ? s.turnHead?.id : undefined;
+            return at === undefined ? undefined : { at, ...(s.detach?.reason !== undefined ? { reason: s.detach.reason } : {}) };
+          };
           try {
             let session = await deps.store.get(id);
             if (session === null) {
@@ -465,13 +469,11 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
                   ...(inject             !== undefined ? { injectedEphemeral: inject } : {}),
                   ...(head.resume        !== undefined ? { resume: head.resume.carry } : {}),
                   interject:      interjectInto(s),
-                  // Asked again at the boundary: the turn may have been stopped since, and then stop wins.
+                  // Asked again where it lands: the turn may have been stopped since, and then stop wins.
                   detach: {
-                    requested: () => {
-                      const at = s.detach?.traceId === head.traceId && !ac.signal.aborted ? s.turnHead?.id : undefined;
-                      return at === undefined ? undefined : { at, ...(s.detach?.reason !== undefined ? { reason: s.detach.reason } : {}) };
-                    },
-                    carry:     (carry, copy) => { leaving.carry = carry; leaving.copy = copy; },
+                    requested,
+                    asked: () => new Promise<void>(wake => { s.detachWake = wake; if (requested() !== undefined) wake(); }),
+                    carry: (carry, copy) => { leaving.carry = carry; leaving.copy = copy; },
                   },
                 })) {
                   // A detach that landed is no terminal — the turn goes on, and ends on its continuation's —
@@ -622,6 +624,7 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
             emit(s, { type: 'error', error: errorText(e), traceId: head.traceId, ...(failure !== undefined ? { failure } : {}) });
           } finally {
             dropDetach(s, head.traceId);
+            s.detachWake = undefined;
             s.ac = undefined;
             s.turnHead = undefined;
             // Every terminal commits, and the replies placed into the turn went with it. No terminal means
@@ -858,7 +861,7 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
     }
   };
 
-  // A turn detached at a round boundary goes on as a parallel turn under its own traceId, on the copy it
+  // A turn detached goes on as a parallel turn under its own traceId, on the copy it
   // stopped with. Registered in this same step, so the pump that ran it — about to take the next item or
   // idle — finds it out and holds for it, and anything asked of that traceId from now finds it here.
   const detached = (id: string, s: SessionState, head: QueuedItem, turnHead: { id: string; request: string }, copy: Session, carry: TurnCarry): void => {
@@ -868,6 +871,9 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
     // Its events so far move with it: the running turn's replay is the next turn's from here, and a
     // subscriber joining now must still see what this one did.
     const rec: ParallelRun = { replay: s.replay, stop: new AbortController(), traces: new Set([head.traceId]) };
+    // Tool calls it was running when it left are stopped by its own ■ from now, even before its continuation
+    // runs, which takes them over in turn.
+    carry.round?.follow(rec.stop.signal);
     s.replay = [];
     s.parallel.set(head.traceId, rec);
     s.detachedHeads.add(turnHead.id);
@@ -1129,6 +1135,9 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
         const why = opts.reason !== undefined ? { reason: opts.reason } : {};
         s.detach = { traceId: cur.traceId, resultDetail: opts.resultDetail ?? 'full', ...why };
         emit(s, { type: 'detach', state: 'pending', traceId: cur.traceId, ...why });
+        const wake = s.detachWake;
+        s.detachWake = undefined;
+        wake?.();
       }
       return { outcome: 'pending', traceId: cur.traceId };
     },

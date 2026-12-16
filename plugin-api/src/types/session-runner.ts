@@ -132,7 +132,7 @@ export interface DetachOpts {
 /** The answer to {@link SessionRunner.detach}, given at once: what the detach itself did is reported on
  *  the session's events (`detach`: `pending`, then `detached` or `dropped`), because it lands later. */
 export type DetachRequest =
-  /** It lands at the turn's next round boundary. */
+  /** It lands while the turn's tool calls run, or else at its next round. */
   | { outcome: 'pending';  traceId: string }
   /** That turn already runs beside the session: nothing to do. `traceId` is the parallel turn's own. */
   | { outcome: 'parallel'; traceId: string }
@@ -190,9 +190,10 @@ export interface SessionRunner {
    *  pending detach of the running turn. */
   stop(sessionId: string): void;
   /**
-   * Move the running turn out of the way: it stops at its next round boundary — the tool call in flight
-   * finishes, so its result is not lost — and continues as a `parallel` turn on a copy holding its work so
-   * far, under the same traceId. Its head and partial span are not written back to the session; they come
+   * Move the running turn out of the way: it continues as a `parallel` turn on a copy holding its work so
+   * far, under the same traceId. It lands at once if the turn is running tool calls, which go on in the
+   * continuation and are answered there before it calls the model again, and otherwise at its next round:
+   * a model call in progress is not handed over. Its head and partial span are not written back to the session; they come
    * back, per `resultDetail`, when it settles, like any parallel turn's. The session is free for the next
    * submission meanwhile.
    *

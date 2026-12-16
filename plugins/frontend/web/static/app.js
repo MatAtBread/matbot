@@ -4792,7 +4792,7 @@ function setDetaching(traceId, reason) {
   const on = traceId !== null;
   stopBtn.classList.toggle('detaching', on);
   stopBtn.title = on
-    ? `Detaching${reason ? ` (${reason})` : ''}… the turn moves aside at its next step. Click to stop it instead.`
+    ? `Detaching${reason ? ` (${reason})` : ''}… the turn moves aside in a moment. Click to stop it instead.`
     : 'Stop the running turn and drop anything queued. Hold to detach it: it finishes beside the conversation, which is free at once.';
   const label = stopBtn.querySelector('.ctl-label');
   if (label) label.textContent = on ? 'Detaching…' : 'Stop';

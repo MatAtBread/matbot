@@ -72,8 +72,8 @@ export type TurnEvent =
   // it landed: the pair went into that turn's history, ahead of its user message (where the copy it ran
   // on ended), at a round boundary. Absent ⇒ nothing was running and it was appended.
   | { type: 'merged';         traceId: string; into?: string }
-  // A detach of the running turn (`SessionRunner.detach`) was asked for (`pending`: it lands at the turn's
-  // next round boundary) or will not happen after all (`dropped`: the turn finished its rounds first, or
+  // A detach of the running turn (`SessionRunner.detach`) was asked for (`pending`: it lands while the turn's
+  // tool calls run, or at its next round) or will not happen after all (`dropped`: the turn finished its rounds first, or
   // was stopped), or has landed (`detached`): nothing of the turn was written back (the session's history
   // ends before its user message), and it goes on as a `parallel` turn under this same `traceId`, whose
   // events follow, whose terminal is this turn's, and whose work is placed into the session, as any

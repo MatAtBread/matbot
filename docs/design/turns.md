@@ -229,8 +229,8 @@ not the resubmit, so history written before it reads exactly as it did.
 ## Detach (`SessionRunner.detach`)
 
 A turn can be almost all research and almost no answer, and the moment to move it out of the way comes after
-the work has visibly grown, not before. `detach` stops the running turn at its next round boundary and goes on
-with it as a **`parallel` turn** on a copy holding its work so far, under the same traceId. From then on it is
+the work has visibly grown, not before. `detach` moves the running turn aside and goes on with it as a
+**`parallel` turn** on a copy holding its work so far, under the same traceId. From then on it is
 a parallel turn in every respect: the same prompt routing, the same placement when it settles, its own ■
 (`abortParallel`). There is no new session, so no fork, title, lifetime or owner to decide.
 
@@ -242,11 +242,18 @@ The session then holds no stub: as with any parallel turn, the head is in the st
 the live stream shows it meanwhile. History ends before the head, so the wire stays valid and the next
 question runs at once.
 
-**At a round boundary, from inside or outside.** It is the one point where every tool call so far has its
-result, so the copy is whole wire and the call in flight when the detach was asked finishes and its result
-goes to the worker. So `detach` never waits: it records the request (a `detach` event, `pending`) and
-returns, which is what lets a turn's own tool call detach it without deadlock. The boundary asks again
-whether the turn is still the one meant and not being stopped. A turn that answers first, or is stopped,
+**While its tool calls run, from inside or outside.** A tool call is where a turn spends its long minutes,
+so a detach asked while the round's calls run lands at once, and those calls go on in the continuation
+(`TurnCarry.round`): the same calls, their reads already in flight, not run again. The copy then holds calls
+not yet answered, which is not valid wire, but no one sends it: the session is written back cut before the
+head, and the continuation finishes the round, `toolresult` hooks included, before it calls the model. The
+calls are stopped by what stops the turn they belong to, so they move from the session's running turn to the
+detached turn's own ■ as it lands, and the session's Stop no longer reaches them. Asked while the model is
+answering, the detach lands at the round's tool calls, or at the next round top: a model call is bounded,
+and handing over a half-read stream gains little. `detach` itself never waits: it records the request (a
+`detach` event, `pending`), wakes the turn, and returns, which is what lets a turn's own tool call detach it
+without deadlock; that call is then itself one of those handed over. Where it lands, the turn asks again
+whether it is still the one meant and not being stopped. A turn that answers first, or is stopped,
 drops the request (`detach`, `dropped`): **Stop means stop**. An `interrupt` arriving while a detach is
 pending queues instead: the detach lands, and the message runs in the session it leaves free.
 

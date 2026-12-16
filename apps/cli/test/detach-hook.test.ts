@@ -148,15 +148,15 @@ test('a turn is detached at its Nth tool call, and its conclusion placed when it
   r.plugin.stop();
 });
 
-test('a turn parked in one long tool call is detached once it has run the time limit', { timeout: 10000 }, async () => {
+test('a turn parked in one long tool call is detached once it has run the time limit, without waiting for the call', { timeout: 10000 }, async () => {
   const r = rig(limits(5, 50));
   const { traceId } = await r.ask('slow');
-  for (let i = 0; i < 200 && r.detaches().length === 0; i++) await new Promise(res => setTimeout(res, 5));
-  assert.deepEqual(r.detaches().map(ev => [ev.state, ev.traceId]), [['pending', traceId]]);
+  for (let i = 0; i < 200 && r.detaches().length < 2; i++) await new Promise(res => setTimeout(res, 5));
+  assert.deepEqual(r.detaches().map(ev => [ev.state, ev.traceId]), [['pending', traceId], ['detached', traceId]]);
   assert.match(r.detaches()[0]!.reason ?? '', /^Detached after \d+ s by matbot-detach-hook$/);
   r.release();
   await r.settled();
-  assert.deepEqual(r.detaches().map(ev => ev.state), ['pending', 'detached']);
+  assert.equal(textOf(r.store.peek(r.sid)!.messages.at(-1)!), 'slow done');
   r.plugin.stop();
 });
 

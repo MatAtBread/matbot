@@ -31,8 +31,9 @@ churn and less likely to affect a consumer who doesn't use them.
   document an adapter cannot send (`undeliveredDocument` in `matbot-core/providers-base`), were named with
   nothing to say their contents were absent.
 - **`SessionRunner.detach(sessionId, { traceId?, resultDetail?, reason? })` moves the running turn out of the way.** It
-  stops at its next round boundary, after the tool call in flight, writes nothing back, and goes on as a
-  parallel turn on a copy holding its work so far; the session is free for the next question at once. It never
+  writes nothing back and goes on as a parallel turn on a copy holding its work so far; the session is free
+  for the next question at once. Asked while tool calls run, it lands without waiting for them: they go on in
+  the continuation, which has them answered before it calls the model again. It never
   waits, so a turn's own tool call can ask it, and is refused while the turn has a prompt open. Reported on the
   session's events as `detach` (`pending`, then `detached` or `dropped`). That is no terminal: the turn goes
   on under the same traceId and ends on its own `done`, `aborted` or `error`, so a consumer that knows

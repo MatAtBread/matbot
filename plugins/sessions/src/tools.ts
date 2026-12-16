@@ -215,7 +215,7 @@ function makeSessionActionTool(store: Store<Session>, env: SessionToolEnv): Tool
       'work between them folded away; the default, "full", places all of it.\n\n' +
       '"detach" moves a turn that is still working out of the way of the conversation, which is then free for ' +
       'the next message at once; the turn carries on beside it, and its work is placed into the conversation ' +
-      'when it finishes. It takes effect after the tool calls already made, and the result says "detaching", ' +
+      'when it finishes. It takes effect at once, tool calls in progress carrying on with it (this call included), and the result says "detaching", ' +
       'or "already-detached" when the turn is already running beside the conversation. With no "sessionId" ' +
       'it detaches the turn making the call: use it when your work here will take long and the person need ' +
       'not wait for it, then carry on as before. With "sessionId", the turn running there (or "traceId", one ' +
