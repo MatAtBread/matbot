@@ -137,6 +137,8 @@ churn and less likely to affect a consumer who doesn't use them.
   `MediaStore`'s session media across every session (`FileStore.query`, with the media namespace ANDed in):
   newest first by default, `limit` 50 by default and at most 500, `0` to count. Each item is its store
   metadata: `id`, `originalName`, `mimeType`, `size`, `createdAt`, `sessionId`, `messageId`, `allowed`.
+  `{ action: 'delete', id }` removes one media file, and only one in the media namespace; a message that
+  attached it keeps its `file-ref`, which then reaches the model as a note naming the file.
 - **`storage-sqlite`: a file query is answered in SQL.** `SQLiteFileStore.query` makes each row's metadata the
   document its query compiler queries, so a file query is pushed down as a document query is, plain table or
   partitioned.
@@ -162,9 +164,11 @@ churn and less likely to affect a consumer who doesn't use them.
   to count, and a refusal points into the query as written.
 - **`frontend-web`: the conversation's files, from the header.** A paperclip left of Share lists the workspace
   files a turn of the open conversation wrote (`workspace_action` `query`) and what was attached to it
-  (`media_action` `query`), each by `sessionId`; a half whose tool is not loaded says "unavailable". A pick
-  opens at the URL `url_for_resource` gives, in a tab opened on the click so no popup blocker stops it.
-  In-process, where that tool is not registered, the transport's own `openFile` / `mediaUrl` open it.
+  (`media_action` `query`), each by `sessionId`, an attached image with a thumbnail; a half whose tool is
+  not loaded says "unavailable". A pick opens at the URL `url_for_resource` gives, in a tab opened on the
+  click so no popup blocker stops it; in-process, where that tool is not registered, the transport's own
+  `openFile` / `mediaUrl` open it. Hovering a file's size shows a red × that deletes it (`workspace_action`
+  / `media_action` `delete`).
 
 ## 0.5.4
 

@@ -5553,11 +5553,13 @@ async function openSessionFiles(menu) {
   menu.innerHTML = '';
   addSessionFiles(menu, 'Workspace', work, f => ({
     label: f.name, name: f.name, size: f.size, title: f.name + ' · ' + f.mimeType,
+    remove: async () => { await callTool('workspace_action', { action: 'delete', name: f.name }); loadFiles(); },
   }));
   // A media file's name in the store is its id; what the person called it is `originalName`.
   addSessionFiles(menu, 'Attached', media, m => ({
-    label: m.originalName ?? m.id, name: m.id, fileId: m.id, size: m.size,
+    label: m.originalName ?? m.id, name: m.id, fileId: m.id, size: m.size, image: m.mimeType.startsWith('image/'),
     title: (m.originalName ?? m.id) + ' · ' + m.mimeType + ' · ' + new Date(m.createdAt).toLocaleString(),
+    remove: () => callTool('media_action', { action: 'delete', id: m.id }),
   }));
 }
 
@@ -5577,10 +5579,30 @@ function addSessionFiles(menu, heading, settled, describe) {
   for (const raw of items) {
     const item = describe(raw);
     const row  = document.createElement('div');
-    row.className = 'pm-item'; row.title = item.title;
+    row.className = 'pm-item' + (item.image ? ' fm-image' : ''); row.title = item.title;
+    if (item.image) {
+      // Through the same URL the conversation's own thumbnails use; one that will not load leaves the name.
+      const img = document.createElement('img');
+      img.className = 'fm-thumb'; img.alt = ''; img.loading = 'lazy';
+      img.onerror = () => img.remove();
+      void resolveMediaUrl(item.fileId).then(u => { if (u) img.src = u; else img.remove(); });
+      row.appendChild(img);
+    }
     const nm   = document.createElement('span'); nm.className = 'pm-name'; nm.textContent = item.label;
     const size = document.createElement('span'); size.className = 'fm-size'; size.textContent = formatSize(item.size);
-    row.appendChild(nm); row.appendChild(size);
+    // The size gives way to a delete on hover: one cell, so the row does not reflow.
+    const end  = document.createElement('span'); end.className = 'fm-end';
+    const del  = document.createElement('button');
+    del.className = 'fm-del'; del.textContent = '\u00d7'; del.title = 'Delete ' + item.label;
+    del.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      if (row.classList.contains('fm-busy')) return;
+      row.classList.add('fm-busy');
+      try { await item.remove(); row.remove(); }
+      catch (err) { row.classList.remove('fm-busy'); alert('Delete failed: ' + (err?.message ?? err)); }
+    });
+    end.appendChild(size); end.appendChild(del);
+    row.appendChild(nm); row.appendChild(end);
     row.addEventListener('click', (e) => { e.stopPropagation(); void openSessionFile(item, row); });
     menu.appendChild(row);
   }

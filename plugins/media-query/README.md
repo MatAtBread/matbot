@@ -2,7 +2,7 @@
 
 This is a [matbot](https://github.com/MatAtBread/matbot) plugin.
 
-Queries session media: the files people attached to their messages, which core keeps in the `MediaStore`
+Queries and deletes session media: the files people attached to their messages, which core keeps in the `MediaStore`
 under its media namespace. A session finds its own attachments through the `file-ref`s in its messages;
 this finds them from the store's side, across every session, including files no message names any more.
 
@@ -18,6 +18,10 @@ this finds them from the store's side, across every session, including files no 
 media namespace to it, so it finds nothing else. Every key is optional: by default the newest 50 (at most 500;
 `limit: 0` counts). The answer is a store query's, `{ items, total, cursor? }`, each item
 `{ id, originalName?, mimeType, size, createdAt, sessionId?, messageId?, allowed? }`.
+
+`{ "action": "delete", "id": "…" }` removes one media file. Only a file in the media namespace: an id
+naming anything else in the store is reported as not found. A message that attached it keeps its
+`file-ref`, which from then on reaches the model as a note naming the file, not its contents.
 
 It reports what the store holds, and nothing about how a frontend serves it: a link to a file is the
 frontend's to make.

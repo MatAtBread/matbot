@@ -25,7 +25,9 @@ export interface MediaQuery {
 
 declare module '@matatbread/matbot-plugin-api' {
   interface ToolContracts {
-    media_action: ToolContract<{ items: MediaFile[]; total?: number; cursor?: string }, { action: 'query' } & MediaQuery>;
+    media_action:
+      | ToolContract<{ items: MediaFile[]; total?: number; cursor?: string }, { action: 'query' } & MediaQuery>
+      | ToolContract<{ id: string }, { action: 'delete'; id: string }>;                                         // the removed id
   }
 }
 
@@ -55,13 +57,30 @@ export function createMediaActionTool(services: MatbotMachine): Tool<ToolResultO
   const executor: ToolExecutor<ToolResultOf<'media_action'>> = {
     async *execute(input: unknown, _ctx: ToolContext) {
       const { action, ...rest } = (input ?? {}) as { action?: unknown } & Record<string, unknown>;
-      if (action !== 'query') {
-        yield { type: 'error', message: `Unknown action "${String(action)}". Expected: query.`, failure: 'invalid' };
+      if (action !== 'query' && action !== 'delete') {
+        yield { type: 'error', message: `Unknown action "${String(action)}". Expected: query, delete.`, failure: 'invalid' };
         return;
       }
       const store = services.MediaStore;
       if (store === undefined) {
-        yield { type: 'error', message: 'No media store is registered, so there is no session media to query.', failure: 'unavailable' };
+        yield { type: 'error', message: 'No media store is registered, so there is no session media.', failure: 'unavailable' };
+        return;
+      }
+      if (action === 'delete') {
+        const { id } = rest as { id?: unknown };
+        if (typeof id !== 'string' || id === '') {
+          yield { type: 'error', message: 'action "delete" requires "id", a media file\'s id.', failure: 'invalid' };
+          return;
+        }
+        // The store holds more than media, and an id names any file in it: only one in the media namespace is
+        // this tool's to remove. Anything else is reported as not found, as a missing one is.
+        const handle = await store.get(id);
+        if (handle === null || handle.namespace !== MEDIA_NAMESPACE) {
+          yield { type: 'error', message: `No session media file has the id "${id}".`, failure: 'invalid' };
+          return;
+        }
+        await store.delete(id);
+        yield { type: 'result', value: { id } };
         return;
       }
       const asked = rest as StoreQuery;
@@ -128,12 +147,16 @@ Returns { items, total, cursor? }: total is how many matched, items a page of th
 { id, originalName?, mimeType, size, createdAt, sessionId?, messageId?, allowed? }. originalName is what the
 person called the file (absent for files stored before it was kept). A file is stored once and never changed,
 so createdAt is also when it was last modified. sessionId is the session the file was attached in; a message
-carrying it may since have moved to another session, or been removed.`,
+carrying it may since have moved to another session, or been removed.
+
+  delete — { id }: removes one media file for good. A message that attached it keeps its reference, which from
+    then on reaches the model as a note naming the file, not its contents. Returns { id }.`,
     inputSchema: {
       type: 'object',
       required: ['action'],
       properties: {
-        action: { type: 'string', enum: ['query'] },
+        action: { type: 'string', enum: ['query', 'delete'] },
+        id:     { type: 'string', description: 'delete: the media file\'s id.' },
         where:  { type: 'object', description: 'A filter over the files\' metadata; see the description.' },
         sort:   { type: 'array', items: { type: 'object' }, description: 'Default newest first.' },
         limit:  { type: 'number', description: `Default ${DEFAULT_LIMIT}, at most ${MAX_LIMIT}; 0 counts only.` },
