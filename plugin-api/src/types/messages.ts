@@ -93,7 +93,8 @@ export interface MarkerData {
   /** A turn's working, wrapped by the runner where a turn run beside the session settles with
    *  `resultDetail: 'conclusion'` (see `ResultDetail`): its tool calls, their results, its thinking and any
    *  text before its final reply, in order. Held for a person to examine, never sent to a model. */
-  'matbot-trail': { traceId: string; messages: Message[] };
+  // `reason`: why the turn was detached (`DetachOpts.reason`), when it was.
+  'matbot-trail': { traceId: string; messages: Message[]; reason?: string };
 }
 
 export type Marker<K extends string = string> = {

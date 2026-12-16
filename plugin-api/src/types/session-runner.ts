@@ -123,6 +123,10 @@ export interface DetachOpts {
   traceId?:      string;
   /** Default `full`. */
   resultDetail?: ResultDetail;
+  /** Why the turn was detached, for a person: "Detached by UI request", "Detached after 5 tool calls by
+   *  matbot-auto-detach". It changes nothing about the detach. It rides on each `detach` event and, with
+   *  `conclusion`, in the `matbot-trail` marker. A detach already pending keeps the reason it was asked with. */
+  reason?:       string;
 }
 
 /** The answer to {@link SessionRunner.detach}, given at once: what the detach itself did is reported on

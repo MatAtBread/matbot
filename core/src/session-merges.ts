@@ -86,7 +86,7 @@ export const replyAt = (span: Message[]): number => {
  * costs a model anything, being elided from every submission. The final reply is kept whole, thinking and
  * all: a provider's round-trip token is not ours to strip.
  */
-export function concluded(head: Message, span: Message[], note: Message | undefined): [Message, ...Message[]] {
+export function concluded(head: Message, span: Message[], note: Message | undefined, reason?: string): [Message, ...Message[]] {
   const at     = note === undefined ? replyAt(span) : -1;
   const final  = span[at] ?? note;
   const cut    = at < 0 ? span.length : at;
@@ -96,7 +96,8 @@ export function concluded(head: Message, span: Message[], note: Message | undefi
     ...span.slice(0, cut).filter(m => m.role === 'marker'),
     ...(worked.length > 0 ? [createMessage({
       role: 'marker', traceId: head.traceId,
-      content: [{ type: 'marker', creator: TRAIL_CREATOR, data: { traceId: head.traceId, messages: worked } }],
+      content: [{ type: 'marker', creator: TRAIL_CREATOR,
+        data: { traceId: head.traceId, messages: worked, ...(reason !== undefined ? { reason } : {}) } }],
     })] : []),
     ...(final !== undefined ? [final] : []),
     ...span.slice(cut + 1).filter(m => m.role === 'marker'),

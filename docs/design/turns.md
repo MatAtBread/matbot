@@ -293,6 +293,13 @@ from a run on a private copy (a job's, a sub-turn's: `ctx.appender` is set), who
 holds. A job in its own process is refused outright: its parent's runner holds the turns, and the channel to
 it carries appends, not control.
 
+**A reason, for a person.** `reason` on `detach` says why it was asked, in words someone can read beside the
+turn: "Detached by UI request", "Detached after 5 tool calls by matbot-auto-detach". It changes nothing about
+the operation. Without it a turn that moved aside on its own is unexplained, and whatever moved it is the only
+one that knows why. It rides on each `detach` event, so a frontend has it when it draws the turn's parallel
+pane, and with `conclusion` it is kept in the `matbot-trail` marker, which is where the moved work is later
+seen. A detach already pending keeps the reason it was first asked with, as it keeps its `resultDetail`.
+
 ### Result detail (`resultDetail`)
 
 A parallel turn places its whole span, which is right where provenance matters and wrong where the trail is
@@ -301,7 +308,9 @@ submission chooses: `full` (the default, unchanged), or `conclusion`, which plac
 complete assistant message as messages, and **wraps the rest of the span in one `matbot-trail` marker**: kept
 for a person to examine, never sent to a model. Markers inside the span are **lifted out** rather than wrapped,
 because each is a record some reader finds by scanning the session (a `session_data` entry, a session
-function, a trigger's guard) and none costs a model anything. A turn that ended without a reply places the
+function, a trigger's guard) and none costs a model anything. The final reply is kept **whole, its thinking
+included**: a provider's round-trip token is not ours to strip, and no later turn pays for it, since every
+adapter elides a historical thinking block. A turn that ended without a reply places the
 note it always did. The conclusion does not point at the wrapper, since that invites the model to look:
 wanting the trail from a `conclusion` means `full` was the mode to ask for. The API and `session_action`
 default to `full`; a frontend's detach gesture may default otherwise.

@@ -99,7 +99,7 @@ export interface SessionState {
   // boundary) and how to stop it.
   parallel:    Map<string, ParallelRun>;
   // A detach asked of the running turn (`traceId`), landing at its next round boundary. Dies with the turn.
-  detach:      { traceId: string; resultDetail: ResultDetail } | undefined;
+  detach:      { traceId: string; resultDetail: ResultDetail; reason?: string } | undefined;
   // Heads of turns detached from this session, which are no longer in it: a parallel reply whose copy was
   // cut at one belongs where that turn's history now ends, ahead of whatever runs next.
   detachedHeads: Set<string>;

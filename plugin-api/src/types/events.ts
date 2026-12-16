@@ -78,8 +78,8 @@ export type TurnEvent =
   // ends before its user message), and it goes on as a `parallel` turn under this same `traceId`, whose
   // events follow, whose terminal is this turn's, and whose work is placed into the session, as any
   // parallel turn's, when it settles. Not a terminal, so a consumer that knows nothing of detaching sees
-  // a turn that took longer.
-  | { type: 'detach';         state: 'pending' | 'dropped' | 'detached'; traceId: string }
+  // a turn that took longer. `reason` is the one it was asked with (`DetachOpts.reason`), for a person.
+  | { type: 'detach';         state: 'pending' | 'dropped' | 'detached'; traceId: string; reason?: string }
 
   // ── terminals: exactly one per turn ──
   | { type: 'done';           session: Session;       traceId: string }

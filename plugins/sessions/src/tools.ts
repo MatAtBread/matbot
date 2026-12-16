@@ -25,7 +25,7 @@ declare module '@matatbread/matbot-plugin-api' {
       | ToolContract<{ id: string; messageIds: string[]; deferred?: true; traceId?: string }, { action: 'append'; sessionId?: string; text: string; submit?: 'queue' | 'parallel' | 'interrupt'; resultDetail?: ResultDetail }>
       // `already-detached`: the turn named is already running beside its session (a parallel turn, or one
       // detached before), so there is nothing to do.
-      | ToolContract<{ id: string; traceId: string; status: 'detaching' | 'already-detached' }, { action: 'detach'; sessionId?: string; traceId?: string; resultDetail?: ResultDetail }>;
+      | ToolContract<{ id: string; traceId: string; status: 'detaching' | 'already-detached' }, { action: 'detach'; sessionId?: string; traceId?: string; resultDetail?: ResultDetail; reason?: string }>;
   }
 }
 
@@ -132,7 +132,7 @@ type SessionInput =
   | { action: 'hide';   sessionId: string }
   | { action: 'unhide'; sessionId: string }
   | { action: 'append'; sessionId?: string; text: string; submit?: 'queue' | 'parallel' | 'interrupt'; resultDetail?: ResultDetail }
-  | { action: 'detach'; sessionId?: string; traceId?: string; resultDetail?: ResultDetail };
+  | { action: 'detach'; sessionId?: string; traceId?: string; resultDetail?: ResultDetail; reason?: string };
 
 const SUBMIT_MODES: readonly unknown[] = ['queue', 'parallel', 'interrupt'];
 const RESULT_DETAILS: readonly unknown[] = ['full', 'conclusion'];
@@ -219,7 +219,8 @@ function makeSessionActionTool(store: Store<Session>, env: SessionToolEnv): Tool
       'or "already-detached" when the turn is already running beside the conversation. With no "sessionId" ' +
       'it detaches the turn making the call: use it when your work here will take long and the person need ' +
       'not wait for it, then carry on as before. With "sessionId", the turn running there (or "traceId", one ' +
-      'turn in particular). "resultDetail" is as for append. Refused for a turn that has finished, and while ' +
+      'turn in particular). "resultDetail" is as for append. "reason" says why, for the person: it is shown with the ' +
+      'detached turn and changes nothing about it. Refused for a turn that has finished, and while ' +
       'the turn is waiting on a person\'s answer.\n\n' +
       'A rename, hide or unhide of a session with a turn running in it — including the one this call is ' +
       'made from — is applied once that turn ends, and the result says "deferred": true. Do not re-issue it.\n\n' +
@@ -242,7 +243,8 @@ function makeSessionActionTool(store: Store<Session>, env: SessionToolEnv): Tool
         action:          { type: 'string', enum: ['list', 'query', 'get', 'rename', 'hide', 'unhide', 'append', 'detach'], description: 'The operation to perform.' },
         sessionId:       { type: 'string', description: 'ID of the target session. Required for get/rename/hide/unhide. For append it is optional, and when given it wins outright; when omitted the default is the conversation the run reports to — never a background job\'s own session, which is a throwaway. For detach, omitted means the turn making the call.' },
         traceId:         { type: 'string', description: 'detach only, with "sessionId": the turn to detach. Omit for whichever turn is running there.' },
-        resultDetail:    { type: 'string', enum: ['full', 'conclusion'], description: 'append with submit "parallel", and detach: how much of the turn\'s work is placed in the conversation — "full" (default) or "conclusion" (the request and its final answer, the work between folded away).' },
+        resultDetail:    { type: 'string', enum: ['full', 'conclusion'], description: 'append with submit "parallel", and detach: how much of the turn\'s work is placed in the conversation — "full" (default) or "conclusion" (the request and its final answer, kept whole with its reasoning, the work between folded away).' },
+        reason:          { type: 'string', description: 'detach only: why the turn is being detached, shown to the person with it — e.g. "Detached after 5 tool calls by matbot-auto-detach". It changes nothing about the detach.' },
         text:            { type: 'string', description: 'append only: the message to post.' },
         submit:          { type: 'string', enum: ['queue', 'parallel', 'interrupt'], description: 'append only: post "text" as a request the conversation answers, rather than as a message from you, and say how it meets a turn running there: "queue" (after it, and after everything appended meanwhile), "parallel" (at once, beside it, without what was appended) or "interrupt" (stop it, then this). Omit to post a message without starting a turn.' },
         title:           { type: 'string', description: 'New title — required for action "rename".' },
@@ -433,9 +435,13 @@ function makeSessionActionTool(store: Store<Session>, env: SessionToolEnv): Tool
           }
 
           case 'detach': {
-            const { sessionId, traceId, resultDetail } = args as Extract<SessionInput, { action: 'detach' }>;
+            const { sessionId, traceId, resultDetail, reason } = args as Extract<SessionInput, { action: 'detach' }>;
             if (resultDetail !== undefined && !RESULT_DETAILS.includes(resultDetail)) {
               yield { type: 'error', message: badResultDetail(resultDetail), failure: 'invalid' };
+              return;
+            }
+            if (reason !== undefined && typeof reason !== 'string') {
+              yield { type: 'error', message: `"reason" is a string; got ${JSON.stringify(reason)}.`, failure: 'invalid' };
               return;
             }
             if (isSubAgent()) { yield { type: 'error', message: JOB_CANNOT_DETACH, failure: 'invalid' }; return; }
@@ -463,6 +469,7 @@ function makeSessionActionTool(store: Store<Session>, env: SessionToolEnv): Tool
             const req = run.detach(target.sessionId, {
               ...(target.traceId !== undefined ? { traceId: target.traceId } : {}),
               ...(resultDetail !== undefined ? { resultDetail } : {}),
+              ...(reason !== undefined ? { reason } : {}),
             });
             switch (req.outcome) {
               case 'pending':  yield { type: 'result', value: { id: target.sessionId, traceId: req.traceId, status: 'detaching' } }; return;

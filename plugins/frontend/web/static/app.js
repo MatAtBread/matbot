@@ -2617,7 +2617,7 @@ function clearParallelPanes() {
 // (`parallelTraces`). The nodes are MOVED, so the renderer's handles on them stay good. Its divider is
 // dropped: the index it carried is where the turn no longer is.
 const detachedTraces = new Set();
-function detachToPane(traceId) {
+function detachToPane(traceId, reason) {
   parallelTraces.add(traceId);
   detachedTraces.add(traceId);
   const mine  = [...messagesEl.children].filter(n => n.dataset.trace === traceId || n.dataset.markerTrace === traceId);
@@ -2628,6 +2628,14 @@ function detachToPane(traceId) {
   const asked = nodes.find(n => n.classList.contains('user') || n.classList.contains('robo'));
   const summary = pane.querySelector('.parallel-summary');
   if (summary) summary.textContent = asked?.querySelector('.md-body')?.textContent || '(detached turn)';
+  // Outside the body, so it is pane chrome and never lands in the thread; the minimised pane keeps it as a tooltip.
+  if (reason) {
+    const why = document.createElement('div');
+    why.className = 'parallel-reason';
+    why.textContent = reason;
+    pane.insertBefore(why, pane.querySelector('.parallel-body'));
+    pane.title = reason;
+  }
 }
 
 // Where the pair went, from `merged`: `into` is the turn it landed inside (ahead of that turn's user
@@ -3173,7 +3181,8 @@ function renderMarker(part) {
     const calls = msgs.reduce((n, m) => n + (m.content || []).filter(c => c.type === 'tool-call').length, 0);
     const wrap  = document.createElement('div');
     wrap.className = 'message assistant marker-block trail';
-    const { details, content: body } = makeThinkingBlock(`🧾 Working — ${calls} tool call${calls === 1 ? '' : 's'}`, false);
+    const why   = typeof data.reason === 'string' && data.reason ? ` · ${data.reason}` : '';
+    const { details, content: body } = makeThinkingBlock(`🧾 Working — ${calls} tool call${calls === 1 ? '' : 's'}${why}`, false);
     details.classList.add('trail-block');
     body.style.whiteSpace = 'normal';
     for (const m of msgs) {
@@ -4054,9 +4063,9 @@ async function renderTurn(sid, traceId) {
         // A detach of this turn: asked for (`pending`), not happening after all (`dropped`), or landed
         // (`detached`) — from which point it is a parallel turn, still running, under this traceId.
         case 'detach': {
-          if (ev.state === 'pending') setDetaching(traceId);
+          if (ev.state === 'pending') setDetaching(traceId, ev.reason);
           else if (detachingTrace === traceId) setDetaching(null);
-          if (ev.state === 'detached') detachToPane(traceId);
+          if (ev.state === 'detached') detachToPane(traceId, ev.reason);
           break;
         }
 
@@ -4766,7 +4775,7 @@ async function requestDetach() {
   const target = currentSessionId;
   if (!target) return;
   try {
-    await callTool('session_action', { action: 'detach', sessionId: target, resultDetail: 'conclusion' });
+    await callTool('session_action', { action: 'detach', sessionId: target, resultDetail: 'conclusion', reason: 'Detached by UI request' });
   } catch (e) {
     if (target === currentSessionId) alert('Detach failed: ' + (e?.message ?? e));
   }
@@ -4774,12 +4783,12 @@ async function requestDetach() {
 
 // The running turn whose detach is pending, as the session stream reports it — whoever asked for it.
 let detachingTrace = null;
-function setDetaching(traceId) {
+function setDetaching(traceId, reason) {
   detachingTrace = traceId;
   const on = traceId !== null;
   stopBtn.classList.toggle('detaching', on);
   stopBtn.title = on
-    ? 'Detaching… the turn moves aside at its next step. Click to stop it instead.'
+    ? `Detaching${reason ? ` (${reason})` : ''}… the turn moves aside at its next step. Click to stop it instead.`
     : 'Stop the running turn and drop anything queued. Hold to detach it: it finishes beside the conversation, which is free at once.';
   const label = stopBtn.querySelector('.ctl-label');
   if (label) label.textContent = on ? 'Detaching…' : 'Stop';

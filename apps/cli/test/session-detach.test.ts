@@ -494,6 +494,44 @@ test('session_action detach naming a session detaches the turn running there; a 
   await settled(r);
 });
 
+test('a detach\'s reason rides on each detach event and in the conclusion\'s trail, and changes nothing else', { timeout: 10000 }, async () => {
+  const r = rig();
+  const tool = sessionAction(r);
+  const reason = 'Detached after 1 tool call by a test';
+  const { traceId } = await ask(r, 'work');
+  await r.started.wait;
+  assert.deepEqual(await call(tool, { action: 'detach', sessionId: r.sid, resultDetail: 'conclusion', reason }, outside('#http')),
+    { type: 'result', value: { id: r.sid, traceId, status: 'detaching' } });
+  // Asked again with another reason, the pending detach keeps its own.
+  r.runner.detach(r.sid, { reason: 'another' });
+  r.release.open();
+  r.workAnswer.open();
+  await settled(r);
+  const detaches = r.events.filter(ev => ev.type === 'detach' && ev.traceId === traceId);
+  assert.deepEqual(detaches.map(ev => ev.type === 'detach' && [ev.state, ev.reason]), [['pending', reason], ['detached', reason]]);
+  assert.deepEqual(roles(r.store.peek(r.sid)), ['user:work', 'marker:marker', 'marker:marker', 'assistant:work done']);
+  const trail = r.store.peek(r.sid)!.messages[2]!.content[0]!;
+  assert.equal(trail.type === 'marker' && (trail.data as { reason?: string }).reason, reason);
+});
+
+test('a dropped detach says the reason it was asked with', { timeout: 10000 }, async () => {
+  const r = rig();
+  const { traceId } = await ask(r, 'work');
+  await r.started.wait;
+  r.runner.detach(r.sid, { reason: 'why' });
+  r.runner.stop(r.sid);
+  r.release.open();
+  await settled(r);
+  const dropped = r.events.find(ev => ev.type === 'detach' && ev.state === 'dropped' && ev.traceId === traceId);
+  assert.equal(dropped?.type === 'detach' && dropped.reason, 'why');
+});
+
+test('session_action detach refuses a reason that is not a string', { timeout: 10000 }, async () => {
+  const r = rig();
+  const out = await call(sessionAction(r), { action: 'detach', sessionId: r.sid, reason: 5 }, outside('#http'));
+  assert.equal(out.type === 'error' && out.failure, 'invalid');
+});
+
 test('session_action detach refusals', { timeout: 10000 }, async () => {
   const r = rig();
   const tool = sessionAction(r);

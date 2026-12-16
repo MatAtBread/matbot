@@ -61,8 +61,8 @@ The ones that need behaviour beyond rendering:
   one, you must not assume the turn is still running. See **Recovery**.
 - **`detach`** — the running turn is being moved out of the way (`pending`), will not be after all
   (`dropped`), or has been (`detached`): from then on it is a parallel turn under the same `traceId`, its
-  terminal still to come, and its `session` that turn's own copy. Ignoring it costs only drawing the turn as
-  the running one until it ends.
+  terminal still to come, and its `session` that turn's own copy. An optional `reason` says why, for showing
+  with the turn. Ignoring it costs only drawing the turn as the running one until it ends.
 - **`idle`** — session-level (no `traceId`); the runner's queue is drained.
 
 ### Socket budget

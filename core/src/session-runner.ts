@@ -134,7 +134,7 @@ type ParallelStart =
   | { kind: 'submit'; content: MessageContent[]; metadata?: Record<string, unknown>;
       head: { id: string; request: string } | undefined; interjected: Message[] }
   | { kind: 'continue'; copy: Session; head: { id: string; request: string }; carry: TurnCarry;
-      rootTraceId: string; resubmitDepth: number };
+      rootTraceId: string; resubmitDepth: number; reason?: string };
 
 export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
   const states = new Map<string, SessionState>();
@@ -215,8 +215,9 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
   // A pending detach of turn `traceId` that will not land: the turn finished its rounds, or was stopped.
   const dropDetach = (s: SessionState, traceId: string): void => {
     if (s.detach?.traceId !== traceId) return;
+    const { reason } = s.detach;
     s.detach = undefined;
-    emit(s, { type: 'detach', state: 'dropped', traceId });
+    emit(s, { type: 'detach', state: 'dropped', traceId, ...(reason !== undefined ? { reason } : {}) });
   };
 
   // Before a robo-submit's turn: past UNATTENDED_ROBO_SUBMITS in a row, a person decides whether it goes on
@@ -466,7 +467,10 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
                   interject:      interjectInto(s),
                   // Asked again at the boundary: the turn may have been stopped since, and then stop wins.
                   detach: {
-                    requested: () => s.detach?.traceId === head.traceId && !ac.signal.aborted ? s.turnHead?.id : undefined,
+                    requested: () => {
+                      const at = s.detach?.traceId === head.traceId && !ac.signal.aborted ? s.turnHead?.id : undefined;
+                      return at === undefined ? undefined : { at, ...(s.detach?.reason !== undefined ? { reason: s.detach.reason } : {}) };
+                    },
                     carry:     (carry, copy) => { leaving.carry = carry; leaving.copy = copy; },
                   },
                 })) {
@@ -801,7 +805,7 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
       reply = {
         traceId:  p.traceId,
         messages: p.resultDetail === 'conclusion'
-          ? concluded(headMsg, span, note)
+          ? concluded(headMsg, span, note, start.kind === 'continue' ? start.reason : undefined)
           : [headMsg, ...span, ...(note !== undefined ? [note] : [])],
       };
     } catch (e) {
@@ -859,6 +863,7 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
   // idle — finds it out and holds for it, and anything asked of that traceId from now finds it here.
   const detached = (id: string, s: SessionState, head: QueuedItem, turnHead: { id: string; request: string }, copy: Session, carry: TurnCarry): void => {
     const resultDetail = s.detach?.resultDetail ?? 'full';
+    const reason       = s.detach?.reason;
     s.detach = undefined;
     // Its events so far move with it: the running turn's replay is the next turn's from here, and a
     // subscriber joining now must still see what this one did.
@@ -872,7 +877,8 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
     void runParallel(id, s, rec, {
       traceId: head.traceId, provider: head.provider, principal: head.principal, resultDetail,
       ...(head.prompt !== undefined ? { prompt: head.prompt } : {}),
-      start: { kind: 'continue', copy, head: turnHead, carry, rootTraceId: head.rootTraceId, resubmitDepth: head.resubmitDepth },
+      start: { kind: 'continue', copy, head: turnHead, carry, rootTraceId: head.rootTraceId, resubmitDepth: head.resubmitDepth,
+        ...(reason !== undefined ? { reason } : {}) },
     });
   };
 
@@ -1120,8 +1126,9 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
       if (s.ac?.signal.aborted === true) return { outcome: 'refused', reason: 'This turn is being stopped.' };
       if ((cur.asking?.n ?? 0) > 0) return { outcome: 'refused', reason: 'Answer the prompt before detaching this operation.' };
       if (s.detach?.traceId !== cur.traceId) {
-        s.detach = { traceId: cur.traceId, resultDetail: opts.resultDetail ?? 'full' };
-        emit(s, { type: 'detach', state: 'pending', traceId: cur.traceId });
+        const why = opts.reason !== undefined ? { reason: opts.reason } : {};
+        s.detach = { traceId: cur.traceId, resultDetail: opts.resultDetail ?? 'full', ...why };
+        emit(s, { type: 'detach', state: 'pending', traceId: cur.traceId, ...why });
       }
       return { outcome: 'pending', traceId: cur.traceId };
     },

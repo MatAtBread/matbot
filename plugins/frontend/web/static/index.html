@@ -1388,6 +1388,9 @@
     /* Minimised: one line, the submission, capped — it is a placeholder for something in flight, not a
        thing to read. `fit-content` so a short message does not leave a wide empty card. */
     .parallel-summary { display: none; }
+    /* Why a detached turn is here (the detach's `reason`), under its chrome. */
+    .parallel-reason { font-size: 0.82em; color: var(--indigo-700); margin: 0 0 6px; }
+    .parallel-pane.minimized .parallel-reason { display: none; }
     /* Minimised: one line high, sized to its title, and gathered at the right by the overlay's
        `justify-content` — so several of them share a row. `min-width` because the pill sits at the left
        edge and the chrome at the right, and a short title would otherwise let them collide. */

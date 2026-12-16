@@ -193,14 +193,14 @@ export interface RunSessionOpts {
    */
   interject?:     (session: Session) => { session: Session; merged: string[] } | undefined;
   /**
-   * Consulted at the top of every round, after the abort and round-limit checks: an id from `requested`
-   * detaches the turn there. The session is written back cut short before that message (the turn's head),
+   * Consulted at the top of every round, after the abort and round-limit checks: a request from `requested`
+   * detaches the turn there, at its `at` (the turn's head), and `reason` rides on the event. The session is written back cut short before that message (the turn's head),
    * so nothing of the turn is committed, `carry` is handed what lives only in this call and the turn's whole
    * copy, and the call returns after `detach` (`detached`) with no terminal: the turn is not over, and its
    * terminal is the continuation's. The round top because it is where every tool call so far has its
    * result, so the copy is whole wire and the call in flight when the detach was asked for has finished.
    */
-  detach?:        { requested(): string | undefined; carry(state: TurnCarry, copy: Session): void };
+  detach?:        { requested(): { at: string; reason?: string } | undefined; carry(state: TurnCarry, copy: Session): void };
   /** This call continues a turn detached from another (`detach`, above), on that turn's copy: `screen` is
    *  not run again, since it ran once for the turn, and what it and the rounds so far left is taken from
    *  here instead. */
@@ -402,16 +402,16 @@ export async function* runSession(opts: RunSessionOpts): AsyncIterable<TurnEvent
     // Before this round's interject pull, which the cut below makes itself: anything placed into the turn
     // is ahead of its head, so it is in what is written back as well as in the copy that goes on.
     const detach = opts.detach;
-    const cutAt  = detach?.requested();
-    if (detach !== undefined && cutAt !== undefined) {
+    const asked  = detach?.requested();
+    if (detach !== undefined && asked !== undefined) {
       const late = opts.interject?.(session);
       if (late !== undefined) session = late.session;
-      const at = session.messages.findIndex(m => m.id === cutAt);
+      const at = session.messages.findIndex(m => m.id === asked.at);
       if (at >= 0) {
         await store.set(session.id, { ...session, messages: session.messages.slice(0, at) });
         if (late !== undefined) for (const from of late.merged) yield { type: 'merged', traceId: from, into: traceId };
         detach.carry({ ephemeral, deferred, tools: turnToolSources, rounds: round, attachments }, session);
-        yield { type: 'detach', state: 'detached', traceId };
+        yield { type: 'detach', state: 'detached', traceId, ...(asked.reason !== undefined ? { reason: asked.reason } : {}) };
         return;
       }
       // Its head is not in this copy, so there is nothing to cut at: the turn goes on here, and the late
