@@ -45,6 +45,11 @@ churn and less likely to affect a consumer who doesn't use them.
   (the default) is unchanged.
 - **`SessionRunner.stop`** ends the running turn and the queue and leaves parallel turns running, where
   `abort` ends those too.
+- **A permission can be given "for this turn"** (#127). `PermissionContext.turn` names the turn an act is
+  made in (the runner states its `traceId`), and the default policy offers the `turn` lifetime there, beside
+  *this session* and *always*: the answer holds for the rest of that turn, a detached one included, and is
+  only ever kept in memory, whatever `#session-store` says. Reported as source `turn`. A body walking a tree
+  answers "anything in it, for this turn" once. `gate_action` does not list these answers.
 
 ### Bug fixes
 
@@ -91,6 +96,10 @@ churn and less likely to affect a consumer who doesn't use them.
   A status from the stream, opening a session and redrawing it each read `GET /sessions/:id`, and only the
   answer to the latest read is applied, so an earlier answer arriving late cannot put back a busy the
   session has left. Stop stayed up on an idle session when a detached turn landed with nothing else running.
+- **`gate-fs-node`: a directory's own answer says it covers nothing in it** (#127). Asked about a directory,
+  the choices for the path itself read "…the directory /home/me itself, not anything in it": "read /home/me"
+  read as the files in it, so an answer meant for a walk allowed only the listing of its top, and every
+  path below was asked about again.
 
 ## 0.5.4
 

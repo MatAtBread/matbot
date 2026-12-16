@@ -20,9 +20,12 @@ path the body names is asked about again:
 - **standing answers on offer:** the path itself, for this function or for **any** function (`* <path>`);
   anything in its directory, for this function or for any function (`* <dir>/`). A directory grant covers everything below it. A body that moves
   above it is asked again, and so is one that follows a symlink out of it, because the link is asked about
-  at its target. A grant for a file covers that file only, not `notes.txt.bak` beside it.
-- **for this session or always:** "allow anything in `~/Photos/` for this session" is how a piece of work
-  reaches a directory without asking about every file, and without granting it for ever.
+  at its target. A grant for a file covers that file only, not `notes.txt.bak` beside it. When the path is a
+  directory, "the path itself" is the directory alone, and its label says so ("…the directory ~/Photos
+  itself, not anything in it"): to walk a tree, choose "anything in" it.
+- **for this turn, this session or always:** "allow anything in `~/Photos/` for this session" is how a piece
+  of work reaches a directory without asking about every file, and without granting it for ever; "for this
+  turn" does the same for one reply, such as one walk of a tree, and is never written anywhere.
 
 It uses the same `PermissionGate` and the same store of standing answers as every other gate, so there's no
 separate setting. `gate_action` lists and clears these answers like any others. To pre-authorise, or to deny

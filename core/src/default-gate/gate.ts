@@ -269,26 +269,70 @@ function rememberInMemory(session: string, key: string, subject: string | true):
   keys.set(key, adding(keys.get(key), subject));
 }
 
+// ── Turn answers ──────────────────────────────────────────────────────────────
+// principal and turn → settings key → answer. Only ever here, whatever `#session-store` says: a turn is over
+// in minutes and its id is never asked about again. Nothing tells a policy that a turn has ended, so past
+// TURNS_HELD the oldest go; a turn outliving that many newer ones that were given answers is asked again,
+// which is the safe way to be wrong.
+
+const turnMemory = new Map<string, Map<string, StandingAnswer>>();
+const TURNS_HELD = 256;
+const turnKey = (turn: string): string => `${principalKey()}\0${turn}`;
+
+/** This principal's answers for `turn`, live. */
+const turnAnswers = (turn: string | undefined): ReadonlyMap<string, StandingAnswer> | undefined =>
+  turn !== undefined ? turnMemory.get(turnKey(turn)) : undefined;
+
+function rememberForTurn(turn: string, key: string, subject: string | true): void {
+  const at = turnKey(turn);
+  let keys = turnMemory.get(at);
+  if (keys === undefined) {
+    keys = new Map();
+    turnMemory.set(at, keys);
+    for (const oldest of turnMemory.keys()) {
+      if (turnMemory.size <= TURNS_HELD) break;
+      turnMemory.delete(oldest);
+    }
+  }
+  keys.set(key, adding(keys.get(key), subject));
+}
+
+/** The scope a turn's answers are read under. Not a key settings can hold an answer for: {@link inEffect}
+ *  drops one that a stored document names, since a turn's answers are only ever in memory. */
+const TURN_SCOPE = '\0turn';
+
 /**
- * The scopes an answer is looked up in for this context, most specific first: the context's session, then
- * everywhere. `*` holds everywhere — a `#http` call is covered by an answer given for every door.
+ * The scopes an answer is looked up in for this context, most specific first: the context's turn, its
+ * session, then everywhere. `*` holds everywhere — a `#http` call is covered by an answer given for every door.
  */
 function scopesFor(context: PermissionContext): string[] {
-  return context.session !== undefined && context.session !== EVERYWHERE ? [context.session, EVERYWHERE] : [EVERYWHERE];
+  const scopes = context.session !== undefined && context.session !== EVERYWHERE ? [context.session, EVERYWHERE] : [EVERYWHERE];
+  return context.turn !== undefined ? [TURN_SCOPE, ...scopes] : scopes;
 }
 
 /** A session someone works in, so one a "for this session" answer can be given for — not a door sentinel. */
 const workable = (session: string | undefined): session is string =>
   session !== undefined && session !== EVERYWHERE && !session.startsWith('#');
 
-/** The scoped answers for one key in this context: what settings hold, with this session's memory merged in. */
-function inEffect(stored: ScopedAnswers | undefined, key: string, context: PermissionContext, held: Map<string, Map<string, StandingAnswer>>): ScopedAnswers | undefined {
-  if (context.session === undefined) return stored;
-  const remembered = held.get(context.session)?.get(key);
-  if (remembered === undefined) return stored;
+/** The scoped answers for one key in this context: what settings hold, with this session's memory and this
+ *  turn's answers (`turn`, keyed by settings key) merged in. */
+function inEffect(
+  stored:  ScopedAnswers | undefined,
+  key:     string,
+  context: PermissionContext,
+  held:    Map<string, Map<string, StandingAnswer>>,
+  turn:    ReadonlyMap<string, StandingAnswer> | undefined,
+): ScopedAnswers | undefined {
+  const remembered = context.session !== undefined ? held.get(context.session)?.get(key) : undefined;
+  const forTurn = turn?.get(key);
+  if (remembered === undefined && forTurn === undefined && stored?.has(TURN_SCOPE) !== true) return stored;
   const merged = new Map(stored);
-  const persisted = merged.get(context.session) ?? [];
-  merged.set(context.session, remembered === true ? true : remembered.reduce<StandingAnswer>(adding, persisted));
+  merged.delete(TURN_SCOPE);
+  if (remembered !== undefined && context.session !== undefined) {
+    const persisted = merged.get(context.session) ?? [];
+    merged.set(context.session, remembered === true ? true : remembered.reduce<StandingAnswer>(adding, persisted));
+  }
+  if (forTurn !== undefined) merged.set(TURN_SCOPE, forTurn);
   return merged;
 }
 
@@ -304,7 +348,7 @@ function inEffect(stored: ScopedAnswers | undefined, key: string, context: Permi
  *      the depth of prefix between them — so a deeper answer beats a shallower one whichever subjects they
  *      reach; `true` (every subject) is farthest of all;
  *   2. then the earliest of the call site's subjects at that distance;
- *   3. then this session's answer before one held everywhere;
+ *   3. then this turn's answer, then this session's, before one held everywhere;
  *   4. then a denial before an allow — a tie that should not arise, and is refused if it does.
  * So an allow of `* node:fs` beside a denial of `* node:` admits `node:fs` and nothing else under `node:`, a
  * denial of one file or subdirectory carves it out of a directory granted to any function or to one, and an
@@ -318,7 +362,7 @@ function inEffect(stored: ScopedAnswers | undefined, key: string, context: Permi
  * A request that permits no lifetime ({@link PermissionRequest.lifetimes} empty) is asked every time: no
  * standing answer decides it, stored or configured.
  *
- * A session's answer is reported as `session`; one held everywhere or at a door as `configuration` — settings
+ * A turn's answer is reported as `turn`, a session's as `session`; one held everywhere or at a door as `configuration` — settings
  * reads are layered, so a configured floor and a remembered answer cannot be told apart, and claiming `user`
  * for either would be a lie half the time.
  */
@@ -362,20 +406,23 @@ function standingDecision(read: (key: string) => ScopedAnswers | undefined, req:
     });
   }
   if (best === undefined) return undefined;
-  const source = workable(scopes[best.scope]) ? 'session' : 'configuration';
+  const scope = scopes[best.scope];
+  const source = scope === TURN_SCOPE ? 'turn' : workable(scope) ? 'session' : 'configuration';
   return best.deny ? refused(source) : permitted(source);
 }
 
 // ── The prompt ────────────────────────────────────────────────────────────────
 
 /** The lifetimes a prompt can remember an answer for, beside "this time". */
-type Remembered = 'session' | 'always';
+type Remembered = 'turn' | 'session' | 'always';
 
-/** What may be remembered here: what the call site permits, of what this policy implements, and a session
- *  only where there is one somebody is working in. */
+/** What may be remembered here: what the call site permits, of what this policy implements, a turn only
+ *  where the act is made in one, and a session only where there is one somebody is working in. */
 function lifetimesFor(req: PermissionRequest, context: PermissionContext): Remembered[] {
-  const permits = req.lifetimes ?? ['session', 'always'];
-  return (['session', 'always'] as const).filter(l => permits.includes(l) && (l !== 'session' || workable(context.session)));
+  const permits = req.lifetimes ?? ['turn', 'session', 'always'];
+  return (['turn', 'session', 'always'] as const).filter(l => permits.includes(l)
+    && (l !== 'session' || workable(context.session))
+    && (l !== 'turn' || context.turn !== undefined));
 }
 
 const EVERY = 'every';
@@ -404,6 +451,7 @@ function promptFor(req: PermissionRequest, context: PermissionContext): { field:
   if (!offered.some(o => o.subject === req.subject)) offered.unshift({ subject: req.subject, label: `"${req.subject}"` });
   const exact     = String(offered.findIndex(o => o.subject === req.subject));
   const lifetimes = lifetimesFor(req, context);
+  const turn      = lifetimes.includes('turn');
   const session   = lifetimes.includes('session');
   const always    = lifetimes.includes('always');
   const yes = req.answers?.yes ?? 'Allow';
@@ -428,10 +476,12 @@ function promptFor(req: PermissionRequest, context: PermissionContext): { field:
   ];
   const options: FormOption[] = [
     { value: encode('deny', 'once', exact), label: no },
+    ...(turn    ? [{ value: encode('deny', 'turn',    exact), label: 'Deny for this turn' }] : []),
     ...(session ? [{ value: encode('deny', 'session', exact), label: 'Deny for this session' }] : []),
     ...(always  ? [{ value: encode('deny', 'always',  exact), label: 'Always deny' }] : []),
     { value: encode('allow', 'once', exact), label: yes },
     ...offered.flatMap((o, i) => [
+      ...(turn    ? [{ value: encode('allow', 'turn',    String(i)), label: `Allow ${o.label} for this turn` }] : []),
       ...(session ? [{ value: encode('allow', 'session', String(i)), label: `Allow ${o.label} for this session` }] : []),
       ...(always  ? [{ value: encode('allow', 'always',  String(i)), label: `Always allow ${o.label}` }] : []),
     ]),
@@ -446,6 +496,7 @@ function promptFor(req: PermissionRequest, context: PermissionContext): { field:
       { name: 'subject', label: req.gate, options: subjects },
       { name: 'lifetime', options: [
         { value: 'once', label: 'this time' },
+        ...(turn    ? [{ value: 'turn',    label: 'for this turn' }] : []),
         ...(session ? [{ value: 'session', label: 'for this session' }] : []),
         ...(always  ? [{ value: 'always',  label: 'always' }] : []),
       ] },
@@ -482,7 +533,7 @@ export const migratedFor = (settings: PluginSettings): Promise<void> => migratio
 
 /**
  * The policy that reproduces matbot's historical behaviour, generalised from tool names to
- * `(gate, subject)` and given lifetimes: ask, offer standing answers for this session or always, remember
+ * `(gate, subject)` and given lifetimes: ask, offer standing answers for this turn, this session or always, remember
  * them. It keeps its own settings namespace, out of the reserved `__matbot_core__`, and sits behind the
  * `PermissionGate` seam, so an installation can *replace* a policy rather than defeat one.
  *
@@ -543,7 +594,8 @@ export function createDefaultGate(
       await migrated();
       const [entries, before] = await Promise.all([standing.entries(), previous?.snapshot(context)]);
       const held = new Map([...sessionMemory()].map(([s, keys]) => [s, new Map(keys)]));
-      const read = (key: string): ScopedAnswers | undefined => inEffect(scopedOf(key, entries[key]), key, context, held);
+      const turn = new Map(turnAnswers(context.turn));
+      const read = (key: string): ScopedAnswers | undefined => inEffect(scopedOf(key, entries[key]), key, context, held, turn);
       return req => standingDecision(read, req, context) ?? before?.(req) ?? fallback(req);
     },
 
@@ -552,7 +604,8 @@ export function createDefaultGate(
       const keys = [req.gate, denyKey(req.gate)];
       const values = await Promise.all(keys.map(k => standing.get(k)));
       const held = sessionMemory();
-      const answers = new Map(keys.map((k, i) => [k, inEffect(scopedOf(k, values[i]), k, context, held)]));
+      const turn = turnAnswers(context.turn);
+      const answers = new Map(keys.map((k, i) => [k, inEffect(scopedOf(k, values[i]), k, context, held, turn)]));
       const known = standingDecision(k => answers.get(k), req, context);
       if (known !== undefined) return known;
 
@@ -569,7 +622,10 @@ export function createDefaultGate(
       if (chosen === undefined) return refused('user');
       const { effect, lifetime, subject } = chosen;
       const key = effect === 'deny' ? denyKey(req.gate) : req.gate;
-      if (lifetime === 'session') {
+      if (lifetime === 'turn') {
+        // `lifetimesFor` offers a turn only where the context names one. Memory only, whatever `#session-store` says.
+        rememberForTurn(context.turn!, key, subject);
+      } else if (lifetime === 'session') {
         // `lifetimesFor` offers a session only where `workable` holds.
         const session = context.session!;
         if (await settings.get<unknown>(SESSION_STORE_KEY) === 'settings') await rememberStanding(settings, key, session, subject);

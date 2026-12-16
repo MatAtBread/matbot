@@ -96,6 +96,9 @@ export interface PermissionRequest {
 export type PermissionLifetime =
   /** This act, now. Nothing is remembered. */
   | 'once'
+  /** Every act it covers in the {@link PermissionContext.turn} it was given in — what the reply being worked on
+   *  needs, such as a walk of the directory asked about — and no other. Held in memory only. */
+  | 'turn'
   /** Every act it covers in the {@link PermissionContext.session} it was given in, and no other. */
   | 'session'
   /** Every act it covers, wherever it is asked — every session, and every door. */
@@ -117,6 +120,12 @@ export interface PermissionContext {
    * `session` lifetime there.
    */
   readonly session?: string;
+  /**
+   * The turn the act is made in (its `traceId`), which a `turn` answer is held against. Absent where no turn
+   * makes the act — a direct HTTP call, a registration, a tool invoked from outside one — so a `turn`
+   * lifetime cannot be offered there. A detached turn keeps its traceId, and so its answers.
+   */
+  readonly turn?: string;
 }
 
 /** The {@link PermissionContext.session} of a tool called directly over HTTP (`POST /tools/:name`): one fixed
@@ -141,6 +150,8 @@ export type PermissionSource =
   /** A standing answer held for this session only ({@link PermissionLifetime}): a decision someone made for
    *  the work in hand, which a new session asks about again. */
   | 'session'
+  /** A standing answer held for this turn only: given at a prompt earlier in the same reply. */
+  | 'turn'
   /** Nothing decided and nobody was reachable: {@link PermissionRequest.fallback} stands. */
   | 'fallback'
   | (string & {});
@@ -195,6 +206,7 @@ export function refusalMessage(decision: PermissionDecision, act?: string): stri
     case 'user':          return `${what} — the user declined. ${stop}`;
     case 'configuration': return `${what} — the installation's permission policy does not allow it${key}. ${stop}`;
     case 'session':       return `${what} — the user declined it for this session. ${stop}`;
+    case 'turn':          return `${what} — the user declined it for this turn. ${stop}`;
     case 'fallback':      return `${what} — permission was required and nobody could be asked, so the non-interactive default applied${key}. Nothing is broken; it needs a user present, or a standing answer in the installation's policy.`;
     default:              return `${what} — refused by the permission policy (${decision.source})${key}. ${stop}`;
   }

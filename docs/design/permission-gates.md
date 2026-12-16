@@ -39,7 +39,10 @@ session lifetime, with nothing failing. A registration (`tools.overwrite`) has n
 has no session of its own, so it states a fixed sentinel, `HTTP_TOOL_SESSION` (`#http`), as its stub
 session's id: something an installation can configure what that door may do unattended against, which a
 fresh id per request was not. A `#` session is a door, not work anybody is doing, so no *session* answer
-is offered there. The context is open: a later field (which door a call came in by) is how
+is offered there. Beside the session the runner states the **turn** (`PermissionContext.turn`, its
+`traceId`), which a *for this turn* answer is held against; a detached turn keeps its traceId, and so its
+answers. `invokeTool` states none, having no turn to name, so no turn lifetime is offered there. The
+context is open: a later field (which door a call came in by) is how
 *interactive* or *background* answers would become expressible, as more scopes to look an answer up in,
 without another parameter.
 
@@ -101,8 +104,8 @@ nothing to branch on and no distinct denial error.
 
 **The answer carries `source`, and it is for the REPORT, not the control flow.** A decision is
 `{ allowed, source }`, where `source` names *which test in the cascade produced the answer* — not who
-the actor was: `user` (a human was asked and answered, a no included), `session` (an answer held for
-this session), `configuration` (a standing answer held everywhere or at a door), `fallback` (nothing
+the actor was: `user` (a human was asked and answered, a no included), `turn` (an answer held for this
+turn), `session` (an answer held for this session), `configuration` (a standing answer held everywhere or at a door), `fallback` (nothing
 decided and nobody was reachable). It exists because a refusal
 that says only `Cancelled.` reads to a model as a malfunction, so it goes looking for the malfunction:
 it retries under another spelling, probes for a bug, or reaches for a route around the gate. Call sites
@@ -141,8 +144,12 @@ hand-assembled machine.
 
 It reproduces today's behaviour — ask, offer standing answers, remember them — keyed
 `(gate, subject)`, in its own settings namespace, with **lifetimes**: an answer is for *this time*, *this
-session* or *always*, and the same three for a denial. *For this session* is the reason: "this work needs
-my photos directory" should neither grant it for ever nor ask about every file. The prompt is three
+turn*, *this session* or *always*, and the same four for a denial. *For this session* is the reason: "this
+work needs my photos directory" should neither grant it for ever nor ask about every file. *For this turn*
+is the same for the reply being worked on — a body walking a tree is asked once — and is only ever held
+in memory, whatever `#session-store` says; nothing tells the policy a turn has ended, so it keeps the
+answers of the most recent turns (256) and a turn older than that is asked again. *This time* remembers
+nothing, so a subject chosen with it is the act alone. `gate_action` does not list a turn's answers. The prompt is three
 independent choices — subject, lifetime, effect — sent as `FormField.axes`, which the web UI draws as two
 dropdowns and the Allow / Deny buttons that answer (`FormAxis.submit`), reading as a phrase ending in its
 verb; a frontend that draws only buttons ignores `axes` and is offered a short list of the common
@@ -185,7 +192,7 @@ previous)`) keeps the per-key layering.
 **The most specific answer wins**, and the policy still parses nothing to find it: the call site lists an
 act's subjects narrowest first, so a match ranks by how far below the stored subject the nearest subject it
 covers lies (0 for an exact match, otherwise the depth of prefix between them), then by the earliest of the
-call site's subjects at that distance, then this session's answer before one held everywhere, then a denial
+call site's subjects at that distance, then this turn's answer, then this session's, before one held everywhere, then a denial
 before an allow should two tie. So an allow of `* node:fs` beside a denial of `* node:` admits that module
 and no other builtin, a denial of one file (`* /p/.env`) or subdirectory carves it out of a directory
 granted to any function or to one, and an allow of one function's directory reopens it inside a denial for

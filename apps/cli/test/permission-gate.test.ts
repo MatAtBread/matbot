@@ -1071,6 +1071,65 @@ test('a session lifetime is offered only where there is a session someone works 
   ]);
 });
 
+// ── For this turn ─────────────────────────────────────────────────────────────
+
+test('"for this turn" holds in that turn only, is never written, and is seen by its snapshots', async () => {
+  const at = { session: 'turn-memory-s', turn: 'turn-memory-1' };
+  const { gate, docs } = policy({ '#session-store': 'settings' });
+  assert.deepEqual(await gate.decide(importReq(), recorder('1|turn|allow').ask, at), permitted('user'));
+  assert.equal(docs.size, 0, 'nothing written, even where session answers go to settings');
+
+  const again = recorder('0|once|deny');
+  assert.deepEqual(await gate.decide(importReq({ subject: 'probe node:fs', standing: [{ subject: 'probe node:fs', label: 'x' }, { subject: 'probe node:', label: 'y' }] }),
+                   again.ask, at), permitted('turn'), 'the remembered generalisation covers another builtin in the same turn');
+  assert.equal(again.asked.length, 0);
+  assert.deepEqual((await gate.snapshot(at))(importReq()), permitted('turn'));
+  assert.deepEqual(await gate.decide(importReq(), undefined, { ...at, turn: 'turn-memory-2' }), refused('fallback'), 'the next turn is asked');
+  assert.deepEqual(await gate.decide(importReq(), undefined, { session: at.session }), refused('fallback'), 'it is not a session answer');
+  await runAs({ id: 'someone-else', type: 'user' }, async () => {
+    assert.deepEqual(await gate.decide(importReq(), undefined, at), refused('fallback'));
+  });
+});
+
+test('a turn denial refuses unasked in that turn and says so, and ranks before the session\'s answer', async () => {
+  const at = { session: 'turn-deny-s', turn: 'turn-deny-1' };
+  const { gate } = policy();
+  assert.deepEqual(await gate.decide(req(), recorder('0|turn|deny').ask, at), refused('user'));
+  // The session's allow of the same subject, given in another of its turns.
+  assert.deepEqual(await gate.decide(req(), recorder('0|session|allow').ask, { ...at, turn: 'turn-deny-2' }), permitted('user'));
+  const d = await gate.decide(req(), undefined, at);
+  assert.deepEqual(d, refused('turn'), 'the same subject: this turn\'s answer before this session\'s');
+  assert.match(refusalMessage(d), /declined it for this turn/);
+  assert.deepEqual(await gate.decide(req(), undefined, { ...at, turn: 'turn-deny-3' }), permitted('session'));
+});
+
+test('a turn lifetime is offered only where the act is made in a turn, and as the call site permits', async () => {
+  const labels = async (context: PermissionContext, over: Partial<PermissionRequest> = {}): Promise<string[]> => {
+    const seen = recorder('0|once|deny');
+    await policy().gate.decide(req(over), seen.ask, context);
+    return seen.asked[0]?.options?.map(optionLabel) ?? [];
+  };
+  assert.deepEqual(await labels({ session: 'offer-t', turn: 'offer-t-1' }), [
+    'Deny', 'Deny for this turn', 'Deny for this session', 'Always deny', 'Allow',
+    'Allow "@x/foo" for this turn', 'Allow "@x/foo" for this session', 'Always allow "@x/foo"', 'Always allow every plugin.add',
+  ]);
+  assert.deepEqual(await labels({ turn: 'offer-t-2' }), [
+    'Deny', 'Deny for this turn', 'Always deny', 'Allow', 'Allow "@x/foo" for this turn', 'Always allow "@x/foo"', 'Always allow every plugin.add',
+  ], 'a turn needs no session');
+  assert.deepEqual(await labels({ session: 'offer-t', turn: 'offer-t-1' }, { lifetimes: ['session'] }),
+                   ['Deny', 'Deny for this session', 'Allow', 'Allow "@x/foo" for this session']);
+  const seen = recorder('0|once|deny');
+  await policy().gate.decide(req(), seen.ask, { session: 'offer-t', turn: 'offer-t-1' });
+  assert.deepEqual(seen.asked[0]?.axes?.find(a => a.name === 'lifetime')?.options.map(optionValue), ['once', 'turn', 'session', 'always']);
+  assert.deepEqual(await policy().gate.decide(req(), recorder('0|turn|allow').ask, { session: 'offer-t' }), refused('user'), 'no turn here');
+});
+
+test('a stored scope cannot pose as a turn\'s', async () => {
+  const { gate } = policy({ 'plugin.add': { '\0turn': ['@x/foo'] } });
+  assert.deepEqual(await gate.decide(req(), undefined, { turn: 'posed-1' }), refused('fallback'));
+  assert.deepEqual((await gate.snapshot({ turn: 'posed-1' }))(req()), refused('fallback'));
+});
+
 test('an answer naming a lifetime or subject that was not offered is a refusal and stores nothing', async () => {
   const { gate, docs } = policy();
   assert.deepEqual(await gate.decide(req(), recorder('0|session|allow').ask, NOWHERE), refused('user'), 'no session here');
