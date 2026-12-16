@@ -18,6 +18,7 @@ interface DriveFileMeta {
   messageId?: string;
   namespace?: string;
   allowed?:   boolean;
+  originalName?: string;
 }
 
 interface Slot {
@@ -116,6 +117,7 @@ export class DriveFileStore implements FileStore {
         ...(meta?.messageId !== undefined ? { messageId: meta.messageId } : {}),
         ...(meta?.namespace !== undefined ? { namespace: meta.namespace } : {}),
         ...(meta?.allowed   !== undefined ? { allowed:   meta.allowed   } : {}),
+        ...(meta?.originalName !== undefined ? { originalName: meta.originalName } : {}),
       };
 
       const dataBody = new Blob([bytes], { type: mimeType });

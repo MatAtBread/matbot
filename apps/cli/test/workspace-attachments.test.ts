@@ -16,7 +16,7 @@ const PNG  = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 async function setup(attached: { name: string; mimeType: string; bytes: Uint8Array }[]) {
   const media: FileStore = new MemoryFileStore();
   const files: FileStore = new MemoryFileStore();
-  await workspacePlugin.setup!({ MediaStore: media, Notifier: { notify: () => {} } } as unknown as MatbotMachine);
+  await workspacePlugin.setup!({ MediaStore: media, Notifier: { notify: () => {} }, isSubAgent: () => false } as unknown as MatbotMachine);
   const content = [];
   for (const a of attached) {
     const h = await media.put(undefined, a.mimeType as MimeType, (async function* () { yield a.bytes; })(), { namespace: 'session-media' });
@@ -30,7 +30,7 @@ async function setup(attached: { name: string; mimeType: string; bytes: Uint8Arr
     for await (const ev of tool.executor.execute(input, ctx)) out.push(ev);
     return out;
   };
-  return { run, files, content, id: (i: number) => attachmentId(message.id, i) };
+  return { run, files, content, session, id: (i: number) => attachmentId(message.id, i) };
 }
 
 const valueOf = (events: ToolEvent[]): unknown => {
@@ -88,4 +88,16 @@ test("another conversation's attachment is not found", async () => {
 test('text under an unknown type is read, not shown on every round left in the turn', async () => {
   const { run, id } = await setup([step]);
   assert.match(errorOf(await run({ action: 'show', name: id(0) })), /is text.*"read"/);
+});
+
+test('a write or copy is credited to the session that made it, and a call with no conversation to none', async () => {
+  const { run, files, session } = await setup([]);
+  await run({ action: 'write', name: 'a.txt', content: 'hello' });
+  await run({ action: 'copy', from: 'a.txt', name: 'b.txt' });
+  assert.equal((await files.getByName('a.txt', 'workspace'))!.sessionId, session.id);
+  assert.equal((await files.getByName('b.txt', 'workspace'))!.sessionId, session.id);
+
+  // The HTTP tool door calls on a session holding no messages; a turn's always holds its request.
+  await run({ action: 'write', name: 'a.txt', content: 'again' }, createSession());
+  assert.equal((await files.getByName('a.txt', 'workspace'))!.sessionId, undefined, 'the last write is the one kept');
 });

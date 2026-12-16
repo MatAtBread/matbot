@@ -36,6 +36,7 @@ export class SQLiteFileStore implements FileStore {
       session_id  TEXT,
       message_id  TEXT,
       allowed     INTEGER,
+      original_name TEXT,
       data        BLOB    NOT NULL`;
     db.exec(partition === undefined
       ? `CREATE TABLE IF NOT EXISTS ${t} (
@@ -53,6 +54,8 @@ export class SQLiteFileStore implements FileStore {
     if (partition === undefined) {
       try { db.exec(`ALTER TABLE ${t} ADD COLUMN allowed INTEGER`); } catch { /* column exists */ }
     }
+    // `original_name` came after the partitioned table, so tables of both kinds may lack it.
+    try { db.exec(`ALTER TABLE ${t} ADD COLUMN original_name TEXT`); } catch { /* column exists */ }
   }
 
   async put(
@@ -76,13 +79,13 @@ export class SQLiteFileStore implements FileStore {
       prevMeta  = this.db.prepare(`${this.select()} AND id = ?`).get(...this.scoped, id) as unknown as MetaRow | undefined;
       createdAt = prevMeta?.created_at ?? now;
       const values: SqlParam[] = [id, id, mimeType, size, createdAt];
-      const cols = 'id, name, mime_type, size, created_at, namespace, session_id, message_id, allowed, data';
+      const cols = 'id, name, mime_type, size, created_at, namespace, session_id, message_id, allowed, original_name, data';
       this.db.prepare(this.part === undefined
-        ? `INSERT OR REPLACE INTO ${t} (${cols}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-        : `INSERT OR REPLACE INTO ${t} (part, ${cols}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ? `INSERT OR REPLACE INTO ${t} (${cols}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        : `INSERT OR REPLACE INTO ${t} (part, ${cols}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(...this.scoped, ...values,
              opts?.namespace ?? null, opts?.sessionId ?? null, opts?.messageId ?? null,
-             opts?.allowed ? 1 : null, blob);
+             opts?.allowed ? 1 : null, opts?.originalName ?? null, blob);
       this.db.exec('COMMIT');
     } catch (e) {
       this.db.exec('ROLLBACK');
@@ -95,6 +98,7 @@ export class SQLiteFileStore implements FileStore {
       session_id: opts?.sessionId  ?? null,
       message_id: opts?.messageId  ?? null,
       allowed:    opts?.allowed ? 1 : null,
+      original_name: opts?.originalName ?? null,
     };
     return this.buildHandle(nextRow);
   }
@@ -134,7 +138,7 @@ export class SQLiteFileStore implements FileStore {
 
   // Every metadata column except the blob — data is fetched lazily in stream().
   private select(): string {
-    return `SELECT id, name, mime_type, size, created_at, namespace, session_id, message_id, allowed FROM ${this.tbl} WHERE ${this.scope}`;
+    return `SELECT id, name, mime_type, size, created_at, namespace, session_id, message_id, allowed, original_name FROM ${this.tbl} WHERE ${this.scope}`;
   }
 
   private buildHandle(row: MetaRow): FileHandle {
@@ -150,6 +154,7 @@ export class SQLiteFileStore implements FileStore {
       ...(row.session_id !== null ? { sessionId:  row.session_id } : {}),
       ...(row.message_id !== null ? { messageId:  row.message_id } : {}),
       ...(row.allowed                 ? { allowed: true } : {}),
+      ...(row.original_name !== null ? { originalName: row.original_name } : {}),
     };
     return {
       ...meta,
@@ -174,4 +179,5 @@ interface MetaRow {
   session_id: string | null;
   message_id: string | null;
   allowed:    number | null;
+  original_name: string | null;
 }

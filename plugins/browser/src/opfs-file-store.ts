@@ -12,6 +12,7 @@ interface OPFSMeta {
   messageId?:  string;
   namespace?:  string;
   allowed?:    boolean;
+  originalName?: string;
 }
 
 // An OPFS entry name cannot hold a `/`, which an id given to `put` may. Encoding leaves the UUIDs this
@@ -97,6 +98,7 @@ export class OPFSFileStore implements FileStore {
         ...(meta.messageId !== undefined ? { messageId: meta.messageId } : {}),
         ...(meta.namespace !== undefined ? { namespace: meta.namespace } : {}),
         ...(meta.allowed   !== undefined ? { allowed:   meta.allowed   } : {}),
+        ...(meta.originalName !== undefined ? { originalName: meta.originalName } : {}),
       };
       await writeMeta(dir, fileMeta);
       return makeHandle(fileMeta, dir);
@@ -118,6 +120,7 @@ export class OPFSFileStore implements FileStore {
           ...(meta?.messageId !== undefined ? { messageId: meta.messageId } : {}),
           ...(meta?.namespace !== undefined ? { namespace: meta.namespace } : {}),
           ...(meta?.allowed   !== undefined ? { allowed:   meta.allowed   } : {}),
+          ...(meta?.originalName !== undefined ? { originalName: meta.originalName } : {}),
         };
         await writeMeta(dir, fileMeta);
         return makeHandle(fileMeta, dir);
@@ -138,6 +141,7 @@ export class OPFSFileStore implements FileStore {
       ...(meta?.messageId !== undefined ? { messageId: meta.messageId } : {}),
       ...(meta?.namespace !== undefined ? { namespace: meta.namespace } : {}),
       ...(meta?.allowed   !== undefined ? { allowed:   meta.allowed   } : {}),
+      ...(meta?.originalName !== undefined ? { originalName: meta.originalName } : {}),
     };
     await writeMeta(dir, fileMeta);
 

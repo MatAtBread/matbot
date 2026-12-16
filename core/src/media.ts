@@ -216,10 +216,11 @@ export async function ingestMedia(
     }
 
     // Anonymous put: a UUID id, so two uploads of "photo.jpg" in one session are two files rather than
-    // an upsert over each other. The display name rides on the `file-ref` block instead, which every
-    // FileStore therefore preserves without having to.
+    // an upsert over each other. The display name rides on the `file-ref` block, which every FileStore
+    // therefore preserves without having to; `originalName` is the store's copy, for asking the store
+    // what it holds, which a store that predates it drops.
     const handle = await store.put(undefined, arm.mimeType, (async function *() { yield bytes; })(),
-      { sessionId, namespace: MEDIA_NAMESPACE, allowed: true });
+      { sessionId, namespace: MEDIA_NAMESPACE, allowed: true, originalName: name });
     out.push({ type: 'file-ref', fileId: handle.id, name, mimeType: arm.mimeType });
   }
   return out;

@@ -29,6 +29,7 @@ export class MemoryFileStore implements FileStore {
       ...(opts?.messageId !== undefined ? { messageId: opts.messageId } : {}),
       ...(opts?.namespace !== undefined ? { namespace: opts.namespace } : {}),
       ...(opts?.allowed   !== undefined ? { allowed:   opts.allowed   } : {}),
+      ...(opts?.originalName !== undefined ? { originalName: opts.originalName } : {}),
     };
     const file = { meta, chunks };
     this.files.set(id, file);

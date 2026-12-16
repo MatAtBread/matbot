@@ -1,4 +1,4 @@
-import type { FileHandle, MediaStore, Tool, ToolExecutor, ToolContext, ToolContract, ToolResultOf, MatbotPluginSpec, MatbotMachine, MimeType } from '@matatbread/matbot-plugin-api';
+import type { FileHandle, FilePutOptions, MediaStore, Tool, ToolExecutor, ToolContext, ToolContract, ToolResultOf, MatbotPluginSpec, MatbotMachine, MimeType } from '@matatbread/matbot-plugin-api';
 import { PLUGIN_API_VERSION, tryCurrentPrincipal, ItemChangeKind, collectBytes, decodeBase64, encodeBase64, findAttachment, listAttachments, textOf } from '@matatbread/matbot-plugin-api';
 
 // Set in setup(); announces this tool's own writes and deletes. A file store's `watch` may also see a
@@ -9,6 +9,13 @@ let announceFile: (id: string, operation: 'saved' | 'deleted', name: string) => 
 
 // Where what a person attached is kept, which is not this tool's own store. Read per call, as it is swapped.
 let mediaStore: () => MediaStore | undefined = () => undefined;
+
+// The session a write is credited to, kept as the file's `sessionId` so a frontend can ask for a session's
+// files. A file is replaced by name, so it is the LAST session to write it. A background run's own session is
+// a throwaway nobody reads, so its writes go to the conversation it reports to, if any. A call with no
+// conversation behind it (the HTTP tool door) is made on a session holding no messages, where a call from a
+// turn always has at least the request; such a write is credited to none.
+let writerSession: (ctx: ToolContext) => string | undefined = ctx => ctx.session.messages.length > 0 ? ctx.session.id : undefined;
 
 declare module '@matatbread/matbot-plugin-api' {
   interface ToolContracts {
@@ -25,6 +32,11 @@ declare module '@matatbread/matbot-plugin-api' {
 }
 
 const WORKSPACE_NS = 'workspace';
+
+function putOptions(ctx: ToolContext): FilePutOptions {
+  const sessionId = writerSession(ctx);
+  return { namespace: WORKSPACE_NS, allowed: true, ...(sessionId !== undefined ? { sessionId } : {}) };
+}
 
 /**
  * Ceiling on one `show`. Tool media rides the outgoing copy for the REST OF THE TURN — it is re-sent on
@@ -251,7 +263,7 @@ const workspaceExecutor: ToolExecutor<ToolResultOf<'workspace_action'>> = {
 
         let handle;
         try {
-          handle = await ctx.files.put(safe, mimeFromName(safe), makeStream(), { namespace: WORKSPACE_NS, allowed: true });
+          handle = await ctx.files.put(safe, mimeFromName(safe), makeStream(), putOptions(ctx));
         } catch (e) {
           yield { type: 'error', message: String(e) };
           return;
@@ -281,7 +293,7 @@ const workspaceExecutor: ToolExecutor<ToolResultOf<'workspace_action'>> = {
           const bytes = await collectBytes(opened.handle.stream(ctx.signal));
           const typed = mimeFromName(safe);
           handle = await ctx.files.put(safe, typed === OCTET_STREAM ? opened.handle.mimeType : typed,
-            (async function* () { yield bytes; })(), { namespace: WORKSPACE_NS, allowed: true });
+            (async function* () { yield bytes; })(), putOptions(ctx));
         } catch (e) {
           yield { type: 'error', message: String(e) };
           return;
@@ -389,6 +401,12 @@ export const plugin: MatbotPluginSpec = {
   tools: [workspaceTool],
   async setup(services: MatbotMachine) {
     mediaStore = () => services.MediaStore;
+    writerSession = ctx => {
+      const throwaway = services.isSubAgent() || ctx.appender !== undefined;
+      const reportsTo = (ctx.appender ?? services.SessionAppender)?.defaultSessionId;
+      if (reportsTo !== undefined) return reportsTo;
+      return throwaway || ctx.session.messages.length === 0 ? undefined : ctx.session.id;
+    };
     announceFile = (id, operation, name) => {
       const principal = tryCurrentPrincipal();
       services.Notifier.notify({

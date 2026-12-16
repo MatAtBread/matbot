@@ -69,6 +69,18 @@ for (const [kind, make] of stores) {
     assert.deepEqual(all, [id], 'replaced, not added beside');
   });
 
+  test(`${kind}: originalName is kept beside the id, and is no key`, async t => {
+    const { store, done } = await make();
+    t.after(done);
+    const a = await store.put(undefined, 'image/png', bytes('a'), { namespace: 'media', originalName: 'image.png' });
+    const b = await store.put(undefined, 'image/png', bytes('b'), { namespace: 'media', originalName: 'image.png' });
+    assert.notEqual(a.id, b.id, 'two uploads of one name are two files');
+    assert.equal(a.originalName, 'image.png', 'on the handle put returns');
+    assert.equal((await store.get(b.id))?.originalName, 'image.png', 'and on one read back');
+    const plain = await store.put(undefined, 'image/png', bytes('c'), { namespace: 'media' });
+    assert.equal('originalName' in (await store.get(plain.id))!, false, 'absent when none was given');
+  });
+
   test(`${kind}: an id that could leave its directory is refused before anything is written`, async t => {
     const { store, done } = await make();
     t.after(done);
@@ -102,4 +114,17 @@ test('filesystem: a name is a path, so it is held to the same rule as an id', as
 
 test('fileIdProblem accepts the ids stores mint and names as written', () => {
   for (const ok of [crypto.randomUUID(), 'notes/today.md', 'a.b/c-d_e f']) assert.equal(fileIdProblem(ok), undefined, ok);
+});
+
+test('sqlite: a file table from before original_name gains the column, plain and partitioned alike', async () => {
+  const db = new DatabaseSync(':memory:');
+  try {
+    for (const [table, partition] of [['file_meta', undefined], ['partitioned_file_meta', 'p1']] as const) {
+      new SQLiteFileStore(db, partition);
+      db.exec(`ALTER TABLE ${table} DROP COLUMN original_name`);
+      const store = new SQLiteFileStore(db, partition);
+      const h = await store.put(undefined, 'image/png', bytes('x'), { originalName: 'image.png' });
+      assert.equal((await store.get(h.id))?.originalName, 'image.png', table);
+    }
+  } finally { db.close(); }
 });

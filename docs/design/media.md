@@ -69,6 +69,11 @@ port**. Two implementations of one interface get an alias, never an invented rol
 `MediaResolver` was considered and rejected: it bought nothing the alias didn't, and left something to
 implement.
 
+The display name of an upload is on its `file-ref`, and the store keeps a copy as `originalName`, so the
+store can be asked what it holds without reading every session. It cannot go in `name`, which is the upsert
+key and on some stores the id: two pastes are both "image.png". It is optional, a store that predates it
+drops it, and nothing finds a file by it.
+
 `assembleMachine` seeds the host's own file area as the boot default, so attachments work out of the box; the seed
 goes in the *registry* rather than on the base object, because `unifyServices` resolves an own property
 first and a member spelled there is one `register()` could never reach. Unregistering reverts to that

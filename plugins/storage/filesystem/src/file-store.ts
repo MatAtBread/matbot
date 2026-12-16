@@ -12,6 +12,7 @@ interface FileMeta {
   messageId?: string;
   namespace?: string;
   allowed?:   boolean;
+  originalName?: string;
   // Set on new anonymous entries (UUID id, .data extension).
   // Absent on named entries — data path mirrors the id directly.
   dataFile?:  string;
@@ -42,6 +43,7 @@ async function makeHandle(id: string, meta: FileMeta, dir: string): Promise<File
     ...(meta.messageId !== undefined ? { messageId: meta.messageId } : {}),
     ...(meta.namespace !== undefined ? { namespace: meta.namespace } : {}),
     ...(meta.allowed   !== undefined ? { allowed:   meta.allowed   } : {}),
+    ...(meta.originalName !== undefined ? { originalName: meta.originalName } : {}),
   };
   return {
     ...fileMetaData,
@@ -112,6 +114,7 @@ export class FilesystemFileStore implements FileStore {
       ...(opts?.messageId !== undefined ? { messageId: opts.messageId } : {}),
       ...(opts?.namespace !== undefined ? { namespace: opts.namespace } : {}),
       ...(opts?.allowed   !== undefined ? { allowed:   opts.allowed   } : {}),
+      ...(opts?.originalName !== undefined ? { originalName: opts.originalName } : {}),
     };
 
     if (key !== undefined) {

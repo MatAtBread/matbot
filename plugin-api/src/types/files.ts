@@ -13,6 +13,9 @@ export interface FileMetaData {
   sessionId?:  string;
   messageId?:  string;
   namespace?:  string;
+  /** What the file was called where it came from (a person's upload, say), for showing it. See
+   *  {@link FilePutOptions.originalName}. */
+  originalName?: string;
   /** Whether this file may be served at a public URL. Default-deny: absent ⇒ not servable. The
    *  flag rides in the file's own persisted metadata (no separate allow-list), so the same read that
    *  resolves a request also gates it. Producers opt in per put (the workspace tool sets it true). */
@@ -51,6 +54,13 @@ export interface FilePutOptions {
   messageId?: string;
   namespace?: string;
   allowed?:   boolean;
+  /**
+   * What the file was called where it came from, kept to be shown and never used to find it. A file stored
+   * without a `name` (an upload, which two people may both call "image.png") cannot carry it there: `name` is
+   * the key an upsert matches, and on some stores the id. A store that does not keep it is still a
+   * `FileStore`; its files are reported without one.
+   */
+  originalName?: string;
   /**
    * The id to keep the file under, for a caller that already has one it must keep — a copy between
    * backends, where a `file-ref` in a session names the file by id. A put with an id the store holds

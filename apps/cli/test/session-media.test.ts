@@ -157,6 +157,7 @@ test('an attached image reaches the model and never reaches the store', { timeou
   assert.ok(stored, 'the bytes went to the media store');
   assert.equal(stored.meta.sessionId, session.id, 'scoped to the session — this is what makes it sweepable');
   assert.equal(stored.meta.namespace, MEDIA_NAMESPACE, 'and distinguishable from workspace files sharing a store');
+  assert.equal(stored.meta.originalName, 'cat.png', 'and what the person called it, which the store can report');
 });
 
 test('an already-uploaded file-ref is passed through untouched', { timeout: 15000 }, async () => {
