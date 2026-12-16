@@ -349,7 +349,8 @@ function makeSessionEditTool(store: Store<Session>, services: MatbotMachine): To
       '  split   — Move: messages before msgIndex move to a new session; the current session keeps\n' +
       '            msgIndex onward. Both sides get cross-link markers.\n' +
       '  compact — Shrink: strip thinking blocks, tool calls, and tool results from messages before\n' +
-      '            msgIndex, keeping user/assistant text — fewer tokens, same thread. A message left\n' +
+      '            msgIndex, keeping user/assistant text and what the user supplied (attachments, form\n' +
+      '            answers, whose attachment ids still work) — fewer tokens, same thread. A message left\n' +
       '            with no content is removed, so earlier indices shift; re-read the session before\n' +
       '            using a msgIndex you read from it beforehand (the msgId of a message that survived\n' +
       '            still names it).\n' +

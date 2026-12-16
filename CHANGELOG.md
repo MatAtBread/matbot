@@ -102,6 +102,12 @@ churn and less likely to affect a consumer who doesn't use them.
   the choices for the path itself read "…the directory /home/me itself, not anything in it": "read /home/me"
   read as the files in it, so an answer meant for a walk allowed only the listing of its top, and every
   path below was asked about again.
+- **`edit-session`: compaction keeps attachments and form answers.** `session_edit` `compact` and
+  `compact_sessions` stripped `file-ref` and `form-response` blocks with the tool calls, and dropped a
+  message that held nothing else. What a person supplied cannot be asked for again as a tool can be re-run,
+  and the attachment's bytes stayed in the `MediaStore` with nothing naming them: an attachment id is an
+  address within the messages, so neither the model nor the conversation view could reach the file again.
+  Every ref of a message is kept, so attachment ids are unchanged by a compaction.
 
 ## 0.5.4
 

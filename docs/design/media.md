@@ -144,13 +144,15 @@ arms, so an arm a later plugin-api adds is rejected rather than admitted by omis
 **Referential integrity is the storage backend's job.** Whether bytes physically live inline in the
 session document or in a blob store is the `MediaStore` implementation's business and must not leak above
 the door — which is why a text-only `StorageBackend` implements *nothing*, and `cut`/`fork`/`split`/
-`compact` keep working: they move whole messages. Likewise, serving media over HTTP applies **no gate the
+`compact` keep working: the first three move whole messages, and `compact` keeps every `file-ref` (a
+ref it stripped would leave the bytes stored but unreachable, the attachment id being an address within
+the messages). Likewise, serving media over HTTP applies **no gate the
 route invents**: `allowed` is a flag the store persists and the producer opts into per put, and area
 routing is the backend's via `FilePartition`. Access control belongs to the layer implementing storage,
 not the layer exposing it — a UI can lie about a principal.
 
-Known-benign: a semantic back-reference ("that image I uploaded") cannot survive a `split` or a
-`compact` that leaves the media on the far side. "I can't see any uploaded image" is the *correct* answer
+Known-benign: a semantic back-reference ("that image I uploaded") cannot survive a `split` that leaves
+the media on the far side. "I can't see any uploaded image" is the *correct* answer
 there and is visible to the user. Structural integrity — bytes travelling with their message — is a
 separate thing and is preserved.
 
