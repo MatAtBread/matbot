@@ -13,6 +13,7 @@ const LS_PROVIDER       = 'provider';
 const LS_STEER_MODE     = 'steerMode';
 const LS_SIDEBAR        = 'sidebarSections';
 const LS_SIDEBAR_WIDTH  = 'sidebarWidth';
+const LS_THEME          = 'theme';   // read before first paint by index.html's head script
 
 let currentSessionId = null;
 let currentSessionSharedIn = false; // the open session was shared IN from another profile (set before it renders)
@@ -760,7 +761,7 @@ function renderFiles(files) {
   el.innerHTML = '';
   if (!files || !files.length) {
     const empty = document.createElement('div');
-    empty.style.cssText = 'color:#9ca3af;font-size:12px;padding:4px 10px;';
+    empty.style.cssText = 'color:var(--gray-400);font-size:12px;padding:4px 10px;';
     empty.textContent = '(empty)';
     el.appendChild(empty);
     return;
@@ -1174,7 +1175,7 @@ function renderPlugins(loaded, local, failed, triggerCounts) {
 
   if (!loaded.length && !local.length && !(failed || []).length) {
     const empty = document.createElement('div');
-    empty.style.cssText = 'color:#9ca3af;font-size:12px;padding:4px 10px;';
+    empty.style.cssText = 'color:var(--gray-400);font-size:12px;padding:4px 10px;';
     empty.textContent = '(none)';
     el.appendChild(empty);
   }
@@ -1290,7 +1291,7 @@ function renderSkills(skills) {
 
   if (!skills.length) {
     const empty = document.createElement('div');
-    empty.style.cssText = 'color:#9ca3af;font-size:12px;padding:4px 10px;';
+    empty.style.cssText = 'color:var(--gray-400);font-size:12px;padding:4px 10px;';
     empty.textContent = '(none)';
     el.appendChild(empty);
   }
@@ -4689,6 +4690,24 @@ async function init() {
     document.getElementById('fs-down').addEventListener('click', () => adjust(-1));
     document.getElementById('fs-up').addEventListener('click',   () => adjust(+1));
   };
+
+  {
+    const btn = document.getElementById('theme-btn');
+    const root = document.documentElement;
+    const label = () => { btn.title = root.dataset.theme === 'dark' ? 'Light mode' : 'Dark mode'; };
+    label();
+    btn.addEventListener('click', () => {
+      root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
+      localStorage.setItem(LS_THEME, root.dataset.theme);
+      label();
+    });
+    // Until a choice is saved the page follows the system, including a change while it is open.
+    matchMedia('(prefers-color-scheme: dark)').addEventListener('change', e => {
+      if (localStorage.getItem(LS_THEME)) return;
+      root.dataset.theme = e.matches ? 'dark' : 'light';
+      label();
+    });
+  }
 
   // ── Attach scroll listeners for user-scroll detection ─────────
   // 'wheel' / 'touchmove' catch mouse-wheel, trackpad and touch gestures at input time.
