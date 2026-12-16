@@ -6,6 +6,8 @@ import type {
   Message, PipelineEvent, Principal, MessageContent, PromptFn, SessionRunner,
 } from '@matatbread/matbot-core';
 import { createAlsPrincipalCarrier, createAlsUsageCarrier } from '@matatbread/matbot-host-node';
+import { makeSessionTools } from '@matatbread/matbot-sessions';
+import type { ToolContext, SessionAppender } from '@matatbread/matbot-core';
 
 installPrincipalCarrier(createAlsPrincipalCarrier());
 installUsageCarrier(createAlsUsageCarrier());
@@ -403,4 +405,78 @@ test('a parallel turn cut at a turn that is then detached is placed where that t
     'user:second', 'assistant:second done',
     'user:work', 'assistant:tool-call', 'tool:tool-result', 'marker:marker', 'assistant:work done',
   ]);
+});
+
+// ── session_action detach ──
+
+type Out = { type: 'result'; value: unknown } | { type: 'error'; message: string; failure?: string };
+const call = async (tool: Tool, input: unknown, ctx: ToolContext): Promise<Out> => {
+  let out: Out | undefined;
+  for await (const ev of tool.executor.execute(input, ctx) as AsyncIterable<{ type: string }>) {
+    if (ev.type === 'result' || ev.type === 'error') out = ev as Out;
+  }
+  return out!;
+};
+const sessionAction = (r: Rig, isSubAgent = false): Tool =>
+  makeSessionTools(r.store, { run: () => r.runner, isSubAgent: () => isSubAgent })[0]!;
+const outside = (sessionId: string, extra: Partial<ToolContext> = {}): ToolContext =>
+  ({ session: { ...createSession(), id: sessionId }, ...extra }) as unknown as ToolContext;
+
+test('session_action detach with no sessionId detaches the turn making the call', { timeout: 10000 }, async () => {
+  let result: Out | undefined;
+  let rr: Rig | undefined;
+  const self: Tool = {
+    name: 'self', description: 'calls session_action detach', inputSchema: { type: 'object' },
+    executor: { execute(_input, ctx) { return (async function* () {
+      result = await call(sessionAction(rr!), { action: 'detach', resultDetail: 'conclusion' }, ctx);
+      yield { type: 'result' as const, value: null };
+    })(); } },
+  };
+  const r = rr = rig([self]);
+  const { traceId } = await ask(r, 'work:self');
+  await r.until(ev => ev.type === 'detach' && ev.state === 'detached');
+  assert.deepEqual(result, { type: 'result', value: { id: r.sid, traceId, status: 'detaching' } });
+  r.workAnswer.open();
+  await settled(r);
+  // Placed as asked: the head, the trail folded into one marker, and the reply.
+  assert.deepEqual(roles(r.store.peek(r.sid)).map(x => x.split(':')[0]), ['user', 'marker', 'assistant']);
+});
+
+test('session_action detach naming a session detaches the turn running there; a parallel one is already detached', { timeout: 10000 }, async () => {
+  const r = rig();
+  const tool = sessionAction(r);
+  const { traceId } = await ask(r, 'work');
+  await r.started.wait;
+  assert.deepEqual(await call(tool, { action: 'detach', sessionId: r.sid }, outside('#http')),
+    { type: 'result', value: { id: r.sid, traceId, status: 'detaching' } });
+  r.release.open();
+  await r.until(ev => ev.type === 'detach' && ev.state === 'detached');
+  assert.deepEqual(await call(tool, { action: 'detach', sessionId: r.sid, traceId }, outside('#http')),
+    { type: 'result', value: { id: r.sid, traceId, status: 'already-detached' } });
+  r.workAnswer.open();
+  await settled(r);
+});
+
+test('session_action detach refusals', { timeout: 10000 }, async () => {
+  const r = rig();
+  const tool = sessionAction(r);
+  const err = async (input: unknown, ctx: ToolContext, t = tool): Promise<string> => {
+    const out = await call(t, input, ctx);
+    assert.equal(out.type, 'error', JSON.stringify(out));
+    return (out as { message: string }).message;
+  };
+  // Nothing to address without a session of the caller's own.
+  assert.match(await err({ action: 'detach' }, outside('#http')), /name the session/);
+  const appender = { append: async () => { throw new Error('unused'); } } as SessionAppender;
+  assert.match(await err({ action: 'detach' }, outside(r.sid, { appender })), /name the session/);
+  assert.match(await err({ action: 'detach', traceId: 'x' }, outside(r.sid)), /give both/);
+  // A job in its own process, even naming the session.
+  assert.match(await err({ action: 'detach', sessionId: r.sid }, outside('#http'), sessionAction(r, true)), /background job/);
+  assert.match(await err({ action: 'detach', sessionId: r.sid, resultDetail: 'brief' }, outside('#http')), /"full" or "conclusion"/);
+  assert.match(await err({ action: 'detach', sessionId: 'nope' }, outside('#http')), /not found/);
+  // The runner's own refusals come back as errors, classified.
+  const out = await call(tool, { action: 'detach', sessionId: r.sid }, outside('#http'));
+  assert.deepEqual(out, { type: 'error', message: 'Nothing is running in this session to detach.', failure: 'invalid' });
+  // `resultDetail` on append only with a parallel submit.
+  assert.match(await err({ action: 'append', sessionId: r.sid, text: 'hi', submit: 'queue', resultDetail: 'conclusion' }, outside('#http')), /only with "submit": "parallel"/);
 });

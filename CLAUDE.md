@@ -68,7 +68,7 @@ plugins/            — one directory per package, flat but for the frontend/pro
     tool-router/   — ToolPresenter: bounded per-turn tool window + tool_search
     tool-store/    — store_action: named persistent stores with generated CRUD tools
     edit-session/  — session_edit tool (cut/fork/split/compact)
-    sessions/      — session_action: list/get/rename/hide/append; read state (`Session.readAt`, added by
+    sessions/      — session_action: list/get/rename/hide/append/detach; read state (`Session.readAt`, added by
                      augmentation, so core carries none of it) and each session's `state` for a list
     session-data/  — session_data: intermediate results kept in a session as markers, read back by id
     parallel-map-reduce/— parallel_map_reduce: one single_turn per item, each answer appended to the session,

@@ -284,6 +284,15 @@ when it settles, or at the tail with none (`detachedHeads`).
 turn spent before it was detached is held back from the flush until its pair is placed: `flushUsage` drops an
 entry whose head is not in the session, and until then it is not.
 
+**From a tool (`session_action` `detach`).** Naming a session, anything in the process holding that session's
+runner may detach the turn running there: the HTTP tool door, a background job run in-process, a sub-turn.
+Naming none, the target is the calling turn, found as the traceId of the last user message in `ctx.session`;
+a parallel turn calling it gets `already-detached`, which is the no-op it should be. That default exists only
+for a call that has a session of its own in this runner, so it is refused from the HTTP door (`#http`) and
+from a run on a private copy (a job's, a sub-turn's: `ctx.appender` is set), whose session no runner here
+holds. A job in its own process is refused outright: its parent's runner holds the turns, and the channel to
+it carries appends, not control.
+
 ### Result detail (`resultDetail`)
 
 A parallel turn places its whole span, which is right where provenance matters and wrong where the trail is

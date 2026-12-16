@@ -31,6 +31,17 @@ churn and less likely to affect a consumer who doesn't use them.
 - **`SessionRunner.stop`** ends the running turn and the queue and leaves parallel turns running, where
   `abort` ends those too.
 
+### Optional
+
+- **`sessions`: `session_action` gains `detach`.** `{ action: 'detach' }` with no `sessionId` detaches the
+  turn making the call, so a model that finds its work will be long can free the conversation and carry on;
+  with `sessionId` (and optionally `traceId`) it detaches the turn running there. Answers `detaching`, or
+  `already-detached` for a turn already running beside its session. With no `sessionId` it is refused for a
+  call with no conversation of its own (the HTTP tool door, a background job, a sub-turn), and a job in its
+  own process is refused outright, since its parent's runner holds the turns.
+- **`sessions`, `background-jobs-node`: `append` takes `resultDetail`** with `submit: 'parallel'`
+  (`AppendSubmit.resultDetail`), so a robo-submit can ask for only its conclusion to be placed.
+
 ## 0.5.5
 
 ### API gaps filled

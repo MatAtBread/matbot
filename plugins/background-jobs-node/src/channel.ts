@@ -71,7 +71,7 @@ export function serveJob(child: Endpoint, handlers: JobHandlers): void {
 function jobText(raw: unknown): AppendMessage[] {
   if (!Array.isArray(raw) || raw.length === 0) throw new Error('Nothing to append.');
   return raw.map((m: unknown): AppendMessage => {
-    const msg = m as { role?: unknown; content?: unknown; mode?: unknown };
+    const msg = m as { role?: unknown; content?: unknown; mode?: unknown; resultDetail?: unknown };
     if (msg.role !== 'assistant' && msg.role !== 'user') throw new Error('A background job may append only assistant or user messages.');
     if (!Array.isArray(msg.content) || msg.content.length === 0) throw new Error('An appended message needs content.');
     const content = msg.content.map((c: unknown) => {
@@ -83,7 +83,10 @@ function jobText(raw: unknown): AppendMessage[] {
     if (msg.mode !== 'queue' && msg.mode !== 'parallel' && msg.mode !== 'interrupt') {
       throw new Error('A user message is submitted as a turn, and needs a mode for meeting a running one: "queue", "parallel" or "interrupt".');
     }
-    return { role: 'user', content, mode: msg.mode };
+    if (msg.resultDetail !== undefined && msg.resultDetail !== 'full' && msg.resultDetail !== 'conclusion') {
+      throw new Error('"resultDetail" is "full" or "conclusion".');
+    }
+    return { role: 'user', content, mode: msg.mode, ...(msg.resultDetail !== undefined ? { resultDetail: msg.resultDetail } : {}) };
   });
 }
 

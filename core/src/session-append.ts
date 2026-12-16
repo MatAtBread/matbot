@@ -106,6 +106,7 @@ export function createSessionAppender(deps: {
       signal:   new AbortController().signal,
       content:  message.content.map(c => ({ type: 'text' as const, text: c.text, origin: 'robo' as const })),
       mode:     message.mode,
+      ...(message.resultDetail !== undefined ? { resultDetail: message.resultDetail } : {}),
       metadata: { ...message.metadata, [ROBO_SUBMIT]: message.from !== undefined ? { from: message.from } : {} },
       ...(prompt !== undefined ? { prompt } : {}),
     });
