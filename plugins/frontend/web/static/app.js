@@ -672,14 +672,16 @@ async function apiGetSession(id)  {
 function markShown(id) { if (shownNow(id)) void apiGetSession(id); }
 document.addEventListener('visibilitychange', () => { if (currentSessionId) markShown(currentSessionId); });
 async function apiSessionBusy(id) { return T.sessionBusy(id); }
-// Bumped by each status the stream delivers for a session. A busy read by request is stale if one arrived
-// while it was in flight: the stream has applied a newer value and reports every transition after it, and
-// the read, answered behind a slower read of the session, put back a busy the session had already left.
-const busyEpochs = new Map();
-async function busyUnlessStreamed(id) {
-  const at = busyEpochs.get(id);
-  const busy = await apiSessionBusy(id);
-  return busyEpochs.get(id) === at ? busy : undefined;
+// The busy flag of the session in view is the runner's, read from the server, and never inferred from what
+// the page has seen: turns, detached turns, jobs and tools all change it. Whatever may have changed it (a
+// status from the stream, the session opened or redrawn) asks again, and only the answer to the latest
+// asking is applied. Each answer is the server's state at or after it was asked, so the last one asked after
+// the last change is right, in whatever order the answers arrive.
+let busyAsked = 0;
+async function refreshBusy(sid) {
+  const asked = ++busyAsked;
+  const busy = await apiSessionBusy(sid);
+  if (asked === busyAsked && sid === currentSessionId) setBusyState(busy);
 }
 async function apiListProviders() { try { return (await callTool('provider', { action: 'list' })).providers.filter(p => p.alias === undefined).map(p => p.name); } catch { return []; } }
 
@@ -3435,13 +3437,14 @@ async function openSession(id, scrollTarget, origin = 'user') {
   void refreshSessions();
   // The owner is needed before rendering, not just for the badge: a shared-in session's markers link to
   // its forks and splits, which were not necessarily shared with it.
-  const [session, busy, owner] = await Promise.all([apiGetSession(id), busyUnlessStreamed(id), ownerOf]);
+  const busyRead = refreshBusy(id);
+  const [session, owner] = await Promise.all([apiGetSession(id), ownerOf]);
   currentSessionSharedIn = owner !== null;
   if (session) {
     renderSession(session, undefined, scrollTarget);
     if (chatHeaderEl) chatTitleEl.textContent = session.title ?? '';
   }
-  if (busy !== undefined) setBusyState(busy);
+  await busyRead;
   // One persistent stream for this session; it replays any in-progress turn and carries all future
   // turns. Renders happen via renderTurn() keyed by traceId.
   connectSessionStream(id);
@@ -3595,10 +3598,11 @@ async function* turnEvents(traceId) {
 // `queued` event adopts the bubble history just drew rather than adding a second one.
 async function resyncSession(sid) {
   if (sid !== currentSessionId) return;
-  const [session, busy] = await Promise.all([apiGetSession(sid), busyUnlessStreamed(sid)]);
+  const busyRead = refreshBusy(sid);
+  const session = await apiGetSession(sid);
   if (sid !== currentSessionId) return;          // navigated away while we were asking
   if (session) renderSession(session);
-  if (busy !== undefined) setBusyState(busy);
+  await busyRead;
   connectSessionStream(sid);                     // aborts the stream this was called from
 }
 
@@ -4906,7 +4910,6 @@ async function init() {
   // Subscribe to session busy/idle transitions (the transport owns the wire + reconnect).
   (async function connectStatusStream() {
     for await (const { sessionId, busy, prompting } of T.statusEvents(new AbortController().signal)) {
-      busyEpochs.set(sessionId, (busyEpochs.get(sessionId) ?? 0) + 1);
       const item = sessionListEl.querySelector('[data-sid="' + sessionId + '"]');
       if (prompting) promptingSessions.add(sessionId); else promptingSessions.delete(sessionId);
       item?.classList.toggle('prompting', !!prompting);
@@ -4920,8 +4923,8 @@ async function init() {
         else markShown(sessionId);
         item?.classList.remove('busy');
       }
-      // Drive the Stop button + the busy flag for the session currently in view.
-      if (sessionId === currentSessionId) setBusyState(busy);
+      // Drive the Stop button + the busy flag for the session currently in view: shown at once, then read back.
+      if (sessionId === currentSessionId) { setBusyState(busy); void refreshBusy(sessionId); }
     }
   })();
 

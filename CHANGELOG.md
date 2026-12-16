@@ -63,9 +63,10 @@ churn and less likely to affect a consumer who doesn't use them.
   shows "Detaching…" until it lands, and a click meanwhile stops the turn instead. Not while a prompt is
   showing. The detached turn moves into a parallel pane with its own ■, and when it settles the
   conversation is redrawn from the store, its work folded into a collapsed "Working" block.
-- **`frontend-web`: Stop no longer stays up on an idle session when a busy read is answered after the
-  status stream's idle.** A read of the busy flag that a status broadcast overtakes is discarded. Seen when
-  a detached turn landed with nothing else running; opening a session as its turn ended could do the same.
+- **`frontend-web`: the busy flag (Stop) of the session in view is the server's, read back on every change.**
+  A status from the stream, opening a session and redrawing it each read `GET /sessions/:id`, and only the
+  answer to the latest read is applied, so an earlier answer arriving late cannot put back a busy the
+  session has left. Stop stayed up on an idle session when a detached turn landed with nothing else running.
 
 ## 0.5.5
 

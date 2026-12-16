@@ -4,10 +4,10 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createContext, runInContext } from 'node:vm';
 
-// Landing a detached turn re-reads the session and its busy flag together. The busy read was answered
-// before the pump's idle, the idle's broadcast cleared Stop, and the slower session read then let the stale
-// `busy: true` be applied after it, leaving Stop up on an idle session until a refresh. A read overtaken by
-// a status from the stream is discarded.
+// The busy flag of the session in view is read from the server whenever something may have changed it, and
+// only the answer to the latest asking is applied. Landing a detached turn redraws the page, and the redraw's
+// read, answered before the runner went idle, used to be applied after the status stream's idle, leaving Stop
+// up on an idle session until a refresh.
 //
 // app.js is a plain browser script, so the read is lifted out of it verbatim. A rename that breaks the
 // slice fails here loudly rather than silently testing nothing.
@@ -16,33 +16,40 @@ const source = readFileSync(join(import.meta.dirname, '..', '..', '..', 'plugins
 const from = source.indexOf('async function apiSessionBusy(id)');
 const to   = source.indexOf('async function apiListProviders()');
 assert.ok(from > 0 && to > from, 'the busy read was found in app.js');
-assert.ok(source.includes('busyEpochs.set(sessionId, (busyEpochs.get(sessionId) ?? 0) + 1);'), 'the status stream bumps the epoch');
 
 function load() {
-  let answer = (_: boolean): void => {};
+  const answers: Array<(busy: boolean) => void> = [];
+  const shown: boolean[] = [];
   const ctx = createContext({
-    T: { sessionBusy: () => new Promise<boolean>(r => { answer = r; }) },
+    T: { sessionBusy: () => new Promise<boolean>(r => { answers.push(r); }) },
+    currentSessionId: 's',
+    setBusyState: (busy: boolean) => { shown.push(busy); },
   });
-  runInContext(`${source.slice(from, to)}\nthis.read = busyUnlessStreamed; this.streamed = id => busyEpochs.set(id, (busyEpochs.get(id) ?? 0) + 1);`, ctx);
+  runInContext(`${source.slice(from, to)}\nthis.refresh = refreshBusy; this.view = id => { currentSessionId = id; };`, ctx);
   return {
-    read:     ctx.read as (id: string) => Promise<boolean | undefined>,
-    streamed: ctx.streamed as (id: string) => void,
-    answer:   (busy: boolean) => answer(busy),
+    refresh: ctx.refresh as (id: string) => Promise<void>,
+    view:    ctx.view as (id: string) => void,
+    answer:  (i: number, busy: boolean) => answers[i]!(busy),
+    shown,
   };
 }
 
-test('a busy read overtaken by a status from the stream is discarded', async () => {
+test('only the latest read is applied, in whatever order the answers arrive', async () => {
   const ui = load();
-  const reading = ui.read('s');
-  ui.streamed('s');
-  ui.answer(true);
-  assert.equal(await reading, undefined);
+  const early = ui.refresh('s');   // asked while the session was busy
+  const late  = ui.refresh('s');   // asked after it went idle
+  ui.answer(1, false);
+  await late;
+  ui.answer(0, true);              // the earlier answer, arriving last
+  await early;
+  assert.deepEqual(ui.shown, [false]);
 });
 
-test('a busy read nothing overtook is applied', async () => {
+test('a read for a session no longer in view is not applied', async () => {
   const ui = load();
-  ui.streamed('other');
-  const reading = ui.read('s');
-  ui.answer(true);
-  assert.equal(await reading, true);
+  const reading = ui.refresh('s');
+  ui.view('other');
+  ui.answer(0, true);
+  await reading;
+  assert.deepEqual(ui.shown, []);
 });

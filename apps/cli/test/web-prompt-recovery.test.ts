@@ -506,3 +506,39 @@ test('Stop cancels the running turn\'s prompt and leaves a parallel turn and its
     tab.ac.abort();
   } finally { await web.close(); }
 });
+
+// The page reads busy back from the server on each status, so the status stream must end on the runner's
+// own answer: a detached turn's work is placed after its terminal, and only then is the session idle.
+test('a detached turn that settles leaves the session idle on the status stream', { timeout: 20000 }, async () => {
+  const { session, base, web, run } = await serve(slowTool);
+  try {
+    const ac = new AbortController();
+    const busy: boolean[] = [];
+    const res = await fetch(`${base}/events`, { signal: ac.signal });
+    const reader = res.body!.getReader();
+    const dec = new TextDecoder();
+    void (async () => {
+      let buf = '';
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) return;
+          buf += dec.decode(value, { stream: true });
+          let i: number;
+          while ((i = buf.indexOf('\n\n')) !== -1) {
+            const frame = buf.slice(0, i); buf = buf.slice(i + 2);
+            if (/^event: session-busy$/m.test(frame)) busy.push(JSON.parse(/^data: (.*)$/m.exec(frame)![1]!).busy);
+          }
+        }
+      } catch { /* aborted */ }
+    })();
+    await submit(base, session.id);
+    await settle(100);
+    run.detach(session.id, { resultDetail: 'conclusion' });
+    releaseTool();
+    await settle();
+    assert.equal(run.status(session.id).busy, false);
+    assert.equal(busy.at(-1), false, `status frames: ${busy.join(', ')}`);
+    ac.abort();
+  } finally { await web.close(); }
+});
