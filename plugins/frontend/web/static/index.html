@@ -2194,6 +2194,24 @@
     }
     #stop-btn:hover    { background: #b91c1c; }
     #stop-btn:disabled { background: var(--red-300); cursor: not-allowed; }
+    /* Long-press Stop → detach: the same ring as Send's, in amber, over the same 500 ms. */
+    #stop-btn { position: relative; -webkit-touch-callout: none; user-select: none; }
+    #stop-btn.stop-arming { background: #b45309; transform: scale(0.94); }
+    #stop-btn.stop-arming::after {
+      content: '';
+      position: absolute;
+      inset: -4px;
+      border-radius: 50%;
+      background: conic-gradient(#fbbf24 var(--sweep, 0turn), transparent 0);
+      -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 3px));
+      mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 3px));
+      animation: send-arm 500ms linear forwards;
+      pointer-events: none;
+    }
+    /* A detach is pending: amber and breathing until the turn moves aside; a click still stops. */
+    #stop-btn.detaching { background: #d97706; animation: detach-pulse 1.2s ease-in-out infinite; }
+    @keyframes detach-pulse { 50% { opacity: 0.6; } }
+    @media (prefers-reduced-motion: reduce) { #stop-btn.detaching { animation: none; } }
 
     /* ── Scroll-down button (appears after generation when output extends below fold) ── */
     #send-btn.scroll-down-mode          { background: var(--blue-600); }
@@ -2839,7 +2857,7 @@
         <input id="attach-input" type="file" multiple hidden
                accept="image/png,image/jpeg,image/gif,image/webp,application/pdf,audio/*,text/*,application/json,application/xml,application/yaml,application/toml,application/sql,.csv,.tsv,.txt,.md,.log,.json,.jsonl,.ndjson,.yaml,.yml,.toml,.xml,.ini,.cfg,.conf,.sql">
         <textarea id="input" rows="1" placeholder="Shift+⬅️ to send, ⬅️ for newline"></textarea>
-        <button id="stop-btn" style="visibility:hidden" title="Stop the running turn and drop anything queued" aria-label="Stop"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1.5"/></svg><span class="ctl-label">Stop</span></button>
+        <button id="stop-btn" style="visibility:hidden" title="Stop the running turn and drop anything queued. Hold to detach it: it finishes beside the conversation, which is free at once." aria-label="Stop"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1.5"/></svg><span class="ctl-label">Stop</span></button>
         <button id="send-btn" aria-label="Send" title="Send. Hold to send in parallel — answered now, beside the running turn (same as Alt+Enter)."><svg viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M9 6v12l9-6z"/></svg><span class="ctl-label">Send</span></button>
       </div>
     </div>

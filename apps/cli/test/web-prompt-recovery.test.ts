@@ -470,3 +470,39 @@ test('cancelling a parallel turn\'s prompt stops that turn, not the one it runs 
     tab.ac.abort();
   } finally { await web.close(); }
 });
+
+// A person's Stop ends the running turn and the queue, and leaves the turns beside the session running —
+// a detached one is long by design — so it leaves their questions standing too.
+test('Stop cancels the running turn\'s prompt and leaves a parallel turn and its prompt', { timeout: 20000 }, async () => {
+  prompted.length = 0;
+  const { session, base, web, run } = await serve(confirmTool);
+  try {
+    const tab = attach(base, session.id);
+    await tab.ready;
+    const { traceId: main } = await (await submit(base, session.id)).json() as { traceId: string };
+    await settle();
+    const { traceId: side } = await (await fetch(`${base}/sessions/${session.id}/submit`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ content: 'side', provider: 'fake', mode: 'parallel' }),
+    })).json() as { traceId: string };
+    await settle();
+    assert.equal(run.status(session.id).parallel, 1);
+
+    assert.equal((await fetch(`${base}/sessions/${session.id}/stop`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).status, 200);
+    await settle();
+    const ended = tab.frames.filter(f => f.startsWith('event: aborted\n'))
+      .map(f => (JSON.parse(/^data: (.*)$/m.exec(f)![1]!) as { traceId?: string }).traceId);
+    assert.ok(ended.includes(main), 'the running turn was stopped');
+    assert.ok(!ended.includes(side), 'the parallel turn was not');
+    assert.equal(run.status(session.id).parallel, 1);
+
+    // Its question is still the one shown, and still answerable.
+    const asked = (promptsIn(tab.frames) as Array<{ promptId: string; traceId?: string }>).findLast(p => p.traceId === side);
+    assert.ok(asked, 'the parallel turn is still asking');
+    assert.equal((await answer(base, session.id, { promptId: asked.promptId, answer: 'yes' })).status, 200);
+    await settle();
+    assert.deepEqual(prompted, ['yes'], 'only the parallel turn\'s question was answered; the running turn\'s was cancelled');
+    assert.equal(run.status(session.id).busy, false);
+    tab.ac.abort();
+  } finally { await web.close(); }
+});

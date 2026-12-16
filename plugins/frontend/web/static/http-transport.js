@@ -13,7 +13,8 @@
 //   sessionEvents(sid, signal)                     -> AsyncIterable<PipelineEvent>   all turn output for the session
 //   answerPrompt(sid, body)                        -> Promise<void>    body = { answer } | { cancel: true }
 //   answerEnv(sid, body)                           -> Promise<void>    body = { callId, ok, value } | { callId, ok:false, error }
-//   abort(sid, traceId?)                           -> Promise<void>  (traceId: that parallel turn only)
+//   abort(sid, traceId?)                           -> Promise<void>  (traceId: that parallel turn only; else everything)
+//   stop(sid)                                      -> Promise<void>  the running turn and the queue, not parallel turns
 //   statusEvents(signal)                           -> AsyncIterable<{ sessionId, busy, prompting }>
 //   notifications(signal)                          -> AsyncIterable<Notification>
 //   openFile(namespace, path)                      -> void
@@ -251,6 +252,14 @@
     });
   }
 
+  async function stop(sid) {
+    await apiFetch('/sessions/' + sid + '/stop', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{}',
+    });
+  }
+
   // All global (non-session) event types share ONE EventSource to /events, demuxed by event name and
   // fanned out to per-event-name subscriber sets. Browsers cap HTTP/1.1 at ~6 sockets per host; a
   // stream per panel (status/files/tools/plugins/skills) would exhaust that and starve ordinary fetches
@@ -326,6 +335,6 @@
   window.matbotTransport = {
     hostRuntime: 'node',
     callTool, createSession, sessionBusy, submit,
-    sessionEvents, answerPrompt, answerEnv, abort, statusEvents, notifications, openFile, mediaUrl,
+    sessionEvents, answerPrompt, answerEnv, abort, stop, statusEvents, notifications, openFile, mediaUrl,
   };
 })();

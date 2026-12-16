@@ -2600,6 +2600,25 @@ function clearParallelPanes() {
   parallelPanes.clear();
   parallelMerges.clear();
   parallelEnded.clear();
+  detachedTraces.clear();
+}
+
+// A detached turn goes on beside the conversation, so from here it is drawn as a parallel turn: what it
+// has drawn so far moves into a pane of its own, with its own ■, and everything it draws next goes there
+// (`parallelTraces`). The nodes are MOVED, so the renderer's handles on them stay good. Its divider is
+// dropped: the index it carried is where the turn no longer is.
+const detachedTraces = new Set();
+function detachToPane(traceId) {
+  parallelTraces.add(traceId);
+  detachedTraces.add(traceId);
+  const mine  = [...messagesEl.children].filter(n => n.dataset.trace === traceId || n.dataset.markerTrace === traceId);
+  for (const d of mine) if (d.classList.contains('msg-divider')) d.remove();
+  const nodes = mine.filter(n => !n.classList.contains('msg-divider'));
+  const pane = paneFor(traceId);
+  pane.querySelector('.parallel-body').append(...nodes);
+  const asked = nodes.find(n => n.classList.contains('user') || n.classList.contains('robo'));
+  const summary = pane.querySelector('.parallel-summary');
+  if (summary) summary.textContent = asked?.querySelector('.md-body')?.textContent || '(detached turn)';
 }
 
 // Where the pair went, from `merged`: `into` is the turn it landed inside (ahead of that turn's user
@@ -2637,6 +2656,14 @@ function tryLandParallel(traceId) {
   const pane = parallelPanes.get(traceId);
   if (!pane) return;
   parallelPanes.delete(traceId);
+  // A detached turn's place in the thread is not where it was drawn, and what was placed may be only its
+  // conclusion, with the rest folded into a trail its live nodes do not have: so draw what was stored, as
+  // a refresh would, rather than move the nodes.
+  if (detachedTraces.delete(traceId)) {
+    pane.remove();
+    void resyncSession(currentSessionId);
+    return;
+  }
   // The pane's own nodes are MOVED, never redrawn, so nothing the renderer captured is invalidated.
   // `into`'s first tagged node is its user bubble, and the divider in front of that bubble belongs to
   // it, so go ahead of the divider too — otherwise the pair lands between a turn and its own label.
@@ -3063,7 +3090,11 @@ function appendMarker(content, traceId) {
     if (part.creator === 'matbot-retraction' && traceId) {
       messagesEl.querySelectorAll(`.message.assistant[data-trace="${traceId}"]`).forEach(el => el.remove());
     }
-    into.appendChild(renderMarker(part));
+    const el = renderMarker(part);
+    // Not `data-trace`, which a retraction reads as the turn's response: this is so a detach can find what
+    // the turn drew (`detachToPane`).
+    if (traceId) el.dataset.markerTrace = traceId;
+    into.appendChild(el);
   }
 }
 
@@ -3122,6 +3153,30 @@ function renderMarker(part) {
     body.classList.add('md-body');
     body.style.whiteSpace = 'normal';   // thinking-content defaults to pre-wrap; rendered markdown needs normal flow
     body.innerHTML = md(text || '_(no text content)_');
+    wrap.appendChild(details);
+    return wrap;
+  }
+
+  // A turn's work between its request and its conclusion (`resultDetail: 'conclusion'`), folded away:
+  // drawn collapsed, as the thinking-styled block a retraction is, and opened to read its steps.
+  if (part.creator === 'matbot-trail') {
+    const msgs  = Array.isArray(data.messages) ? data.messages : [];
+    const calls = msgs.reduce((n, m) => n + (m.content || []).filter(c => c.type === 'tool-call').length, 0);
+    const wrap  = document.createElement('div');
+    wrap.className = 'message assistant marker-block trail';
+    const { details, content: body } = makeThinkingBlock(`🧾 Working — ${calls} tool call${calls === 1 ? '' : 's'}`, false);
+    details.classList.add('trail-block');
+    body.style.whiteSpace = 'normal';
+    for (const m of msgs) {
+      if (m.role === 'assistant') { renderContentParts(body, m.content || []); continue; }
+      if (m.role !== 'tool') continue;
+      // A result joins its call, which is in this block, not yet in the thread renderContentParts searches.
+      for (const c of m.content || []) {
+        if (c.type !== 'tool-result') continue;
+        const block = c.id ? body.querySelector(`[data-call-id="${CSS.escape(c.id)}"]`) : null;
+        (block ?? body).appendChild(makeToolResultBlock(c.result, c.isError));
+      }
+    }
     wrap.appendChild(details);
     return wrap;
   }
@@ -3536,6 +3591,8 @@ async function connectSessionStream(sid) {
   turnQueues.clear();
   parallelTraces.clear();
   clearParallelPanes();
+  // The replay says again whether a detach is pending.
+  setDetaching(null);
   activeBatchHead = null;
   foldedTraces.clear();
   const ac = streamAc;
@@ -3982,6 +4039,15 @@ async function renderTurn(sid, traceId) {
             }
           }
           markStarted();
+          break;
+        }
+
+        // A detach of this turn: asked for (`pending`), not happening after all (`dropped`), or landed
+        // (`detached`) — from which point it is a parallel turn, still running, under this traceId.
+        case 'detach': {
+          if (ev.state === 'pending') setDetaching(traceId);
+          else if (detachingTrace === traceId) setDetaching(null);
+          if (ev.state === 'detached') detachToPane(traceId);
           break;
         }
 
@@ -4490,8 +4556,9 @@ async function renderTurn(sid, traceId) {
 // ── Send / Stop button handlers ───────────────────────────────────────────────
 //
 // Send has two modes: scroll-down (▼ — jump to bottom) or default (▶ — send/queue). Stop is a
-// separate button shown only while a turn is running; it aborts and clears the queue. Send and the
-// input stay live during a turn so you can type-ahead and queue.
+// separate button shown only while a turn is running; it stops that turn and clears the queue, and a
+// long press detaches the turn instead. Send and the input stay live during a turn so you can
+// type-ahead and queue.
 sendBtn.onclick = () => {
   // A long press has already sent this one, in parallel. The click that ends the press is part of the
   // same gesture, so it must not send a second time. A self-expiring stamp rather than a flag: a press
@@ -4537,7 +4604,40 @@ for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) {
 // the gesture and leaves the button armed.
 sendBtn.addEventListener('contextmenu', e => e.preventDefault());
 
-stopBtn.onclick = () => requestStop();
+// Long-press Stop → detach, the counterpart of long-press Send: the running turn is moved out of the way
+// to finish beside the conversation, which is free for the next question at once, and only its
+// conclusion is placed when it settles. A plain click stops — and a click while a detach is pending
+// stops too, which cancels the detach: Stop means stop. Not while a prompt is showing: a call in the
+// turn is awaiting that answer, and the runner refuses (its message is for other callers).
+let stopPressTimer  = null;
+let stopLongPressAt = 0;
+
+function disarmStopPress() {
+  if (stopPressTimer !== null) { clearTimeout(stopPressTimer); stopPressTimer = null; }
+  stopBtn.classList.remove('stop-arming');
+}
+
+stopBtn.addEventListener('pointerdown', e => {
+  if (e.button !== 0 || stopBtn.disabled || detachingTrace !== null || !currentSessionId
+      || promptingSessions.has(currentSessionId)) return;
+  stopBtn.classList.add('stop-arming');
+  stopPressTimer = setTimeout(() => {
+    stopPressTimer = null;
+    stopBtn.classList.remove('stop-arming');
+    stopLongPressAt = Date.now();
+    void requestDetach();
+  }, LONG_PRESS_MS);
+});
+for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) {
+  stopBtn.addEventListener(ev, disarmStopPress);
+}
+stopBtn.addEventListener('contextmenu', e => e.preventDefault());
+
+// The click that ends a long press is part of the same gesture (see the Send button's).
+stopBtn.onclick = () => {
+  if (Date.now() - stopLongPressAt < 1000) { stopLongPressAt = 0; return; }
+  requestStop();
+};
 
 document.getElementById('sessions-enable-btn').onclick = () => {
   submit('Add the plugin named exactly @matatbread/matbot-sessions to enable persistent conversations. First run the plugin discover_local action to check whether it is already available locally and add it from there; only if it is not found locally, install it from npm or github by that exact package name. Do not guess or try other name variations.');
@@ -4636,17 +4736,45 @@ function setStop(visible) {
 function setBusyState(busy) {
   sending = busy;
   setStop(busy);
+  if (!busy) setDetaching(null);
 }
 
 function requestStop() {
   const target = currentSessionId;
   if (!target) return;
   stopBtn.disabled = true;
-  // Aborts the running turn AND drops everything still queued for the session; the resulting
-  // aborted/cancelled events tidy the rendered turns over the persistent stream.
-  Promise.resolve(T.abort(target))
+  // Stops the running turn AND drops everything still queued for the session, leaving parallel turns
+  // (each has its own ■); the resulting aborted/cancelled events tidy the rendered turns over the
+  // persistent stream.
+  Promise.resolve(T.stop(target))
     .catch(() => {})
     .finally(() => { stopBtn.disabled = false; });
+}
+
+// What the detach answered is on the session stream (`detach`), since it lands at the turn's next round
+// boundary; only a refusal comes back here.
+async function requestDetach() {
+  const target = currentSessionId;
+  if (!target) return;
+  try {
+    await callTool('session_action', { action: 'detach', sessionId: target, resultDetail: 'conclusion' });
+  } catch (e) {
+    if (target === currentSessionId) alert('Detach failed: ' + (e?.message ?? e));
+  }
+}
+
+// The running turn whose detach is pending, as the session stream reports it — whoever asked for it.
+let detachingTrace = null;
+function setDetaching(traceId) {
+  detachingTrace = traceId;
+  const on = traceId !== null;
+  stopBtn.classList.toggle('detaching', on);
+  stopBtn.title = on
+    ? 'Detaching… the turn moves aside at its next step. Click to stop it instead.'
+    : 'Stop the running turn and drop anything queued. Hold to detach it: it finishes beside the conversation, which is free at once.';
+  const label = stopBtn.querySelector('.ctl-label');
+  if (label) label.textContent = on ? 'Detaching…' : 'Stop';
+  stopBtn.setAttribute('aria-label', on ? 'Detaching — click to stop instead' : 'Stop');
 }
 
 // ── Init ──────────────────────────────────────────────────────────────────────

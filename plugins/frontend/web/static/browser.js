@@ -36,6 +36,8 @@ function makeInProcessTransport(services) {
   const parkedIn = (sid, traceId) =>
     [...pendingPrompts.get(sid)?.values() ?? []].filter(p => traceId === undefined || p.traceId === traceId).reverse();
   const shownIn = sid => pendingPrompts.get(sid)?.values().next().value;
+  // The turns running beside each session, parallel or detached, whose prompts a Stop leaves (mirror server.ts).
+  const lanes = new Map();
   // callId → settlers for an in-flight web_user_environment round-trip (mirror server.ts
   // pendingEvalCalls). Keyed by the tool call's callId, answered via answerEnv.
   const pendingEvalCalls = new Map();
@@ -233,6 +235,10 @@ function makeInProcessTransport(services) {
               // left at idle (mirror server.ts, which says why — a prompt nobody awaited outlives its turn).
               if (ev.type === 'done' || ev.type === 'aborted' || ev.type === 'error' || ev.type === 'cancelled') {
                 for (const parked of parkedIn(sid, ev.traceId)) parked.cancel();
+                lanes.get(sid)?.delete(ev.traceId);
+              }
+              if (ev.type === 'parallel' || (ev.type === 'detach' && ev.state === 'detached')) {
+                lanes.set(sid, (lanes.get(sid) ?? new Set()).add(ev.traceId));
               }
               updateBusy(sid);
               if (ev.type === 'idle' && !run.status(sid).busy) {
@@ -241,7 +247,7 @@ function makeInProcessTransport(services) {
               }
             }
           } catch { /* stream torn down */ }
-          finally { busyTrackers.delete(sid); trackAc.abort(); }
+          finally { busyTrackers.delete(sid); lanes.delete(sid); trackAc.abort(); }
         })();
       }
       return { queued: view.queued, traceId: view.traceId };
@@ -336,6 +342,14 @@ function makeInProcessTransport(services) {
     // resolve(''): that hands the tool the field's default as though it had been chosen.
     for (const parked of parkedIn(sid)) parked.cancel();
     run.abort(sid);
+    updateBusy(sid);
+  }
+
+  async function stop(sid) {
+    // The running turn and the queue, leaving the turns beside the session and their prompts (mirror server.ts).
+    const lane = lanes.get(sid);
+    for (const parked of parkedIn(sid)) if (!lane?.has(parked.traceId)) parked.cancel();
+    run.stop(sid);
     updateBusy(sid);
   }
 
@@ -447,7 +461,7 @@ function makeInProcessTransport(services) {
   return {
     hostRuntime: 'browser',
     callTool, createSession: createSessionFn, sessionBusy, submit,
-    sessionEvents, answerPrompt, answerEnv, abort, statusEvents, notifications, openFile, mediaUrl,
+    sessionEvents, answerPrompt, answerEnv, abort, stop, statusEvents, notifications, openFile, mediaUrl,
   };
 }
 

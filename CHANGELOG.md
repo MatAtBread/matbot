@@ -41,6 +41,13 @@ churn and less likely to affect a consumer who doesn't use them.
   own process is refused outright, since its parent's runner holds the turns.
 - **`sessions`, `background-jobs-node`: `append` takes `resultDetail`** with `submit: 'parallel'`
   (`AppendSubmit.resultDetail`), so a robo-submit can ask for only its conclusion to be placed.
+- **`frontend-web`: Stop no longer stops parallel turns, and a long press on it detaches the running turn.**
+  Stop calls `SessionRunner.stop` (`POST /sessions/:id/stop`, transport `stop`), leaving each parallel turn
+  and its prompts to its own ■; `POST /sessions/:id/abort` with no `traceId` still stops everything. Held for
+  500 ms (an amber ring, as Send's), Stop detaches the turn with `resultDetail: 'conclusion'`: the button
+  shows "Detaching…" until it lands, and a click meanwhile stops the turn instead. Not while a prompt is
+  showing. The detached turn moves into a parallel pane with its own ■, and when it settles the
+  conversation is redrawn from the store, its work folded into a collapsed "Working" block.
 
 ## 0.5.5
 
