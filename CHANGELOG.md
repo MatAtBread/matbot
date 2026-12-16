@@ -9,7 +9,7 @@ filled**, and **Bug fixes** cover `core` (the contract consumers depend on);
 **Optional** covers new or updated plugins, frontends, and apps — more likely to
 churn and less likely to affect a consumer who doesn't use them.
 
-## Unreleased
+## 0.5.5
 
 ### Breaking changes
 
@@ -17,6 +17,19 @@ churn and less likely to affect a consumer who doesn't use them.
 
 ### API gaps filled
 
+- **An attached text file reaches the model whatever its type.** Text is recognised by content, not by
+  declared type or extension, so a file the sender's OS had no type for (`.step`, `.ini`, a `.ts` sent as
+  `video/mp2t`) is no longer reduced to `[Document: name]`. PDF, and anything that is not wholly UTF-8
+  without control characters, is handled as before. `textOf(bytes, mimeType)` in plugin-api is the test.
+- **A text attachment over 32KB is sent as an excerpt** (`TEXT_INLINE_BYTES`): its opening, and a note that it
+  is cut and that its attachment id reads the rest. It was inlined whole up to the 8MB media budget and
+  re-sent on every round. `single_turn` with `attach` and without `tools` still sends a file in full.
+- **A tool can open an attachment.** `findAttachment(messages, id)` and `listAttachments(messages)` in
+  plugin-api resolve the id a model is shown beside each attachment; core still exports `findAttachment` and
+  `attachmentId`.
+- **A file the model is not shown is said to be missing.** An attachment outside the media budget, and a
+  document an adapter cannot send (`undeliveredDocument` in `matbot-core/providers-base`), were named with
+  nothing to say their contents were absent.
 - **`SessionRunner.detach(sessionId, { traceId?, resultDetail?, reason? })` moves the running turn out of the way.** It
   stops at its next round boundary, after the tool call in flight, writes nothing back, and goes on as a
   parallel turn on a copy holding its work so far; the session is free for the next question at once. It never
@@ -42,6 +55,17 @@ churn and less likely to affect a consumer who doesn't use them.
 
 ### Optional
 
+- **`workspace`: `read` and `show` take an attachment's id, and `copy` keeps one.** What a person attached is
+  not in the workspace and no tool could open it. `{ action: 'copy', from, name }` copies an attachment, or a
+  workspace file, without its contents passing through the model. Asking for an attachment by its file name
+  is answered with its id. `show` refuses a file that is text under an unknown type, as it does `text/*`.
+- **`workspace`: `list`'s `prefix` is a plain prefix.** It matched whole `/`-separated segments, a leftover
+  from when the workspace was a directory on disk, so `prefix: "Pin Coupler"` found neither
+  `Pin Coupler (4).step` nor `Pin Coupler (4) grip.step`, and said so with an empty array that reads as
+  "no such file". A workspace name is one flat string on any medium, so the prefix is now matched as text:
+  `"char"` matches `charts/data.csv` and `charges.md`, and `"charts"` and `"charts/"` differ as any two
+  prefixes do. A leading `./` or `/` is still dropped, as no name `write` stores begins with one; a `..`
+  in a prefix is no longer an error, only a prefix that matches nothing.
 - **`sessions`: `session_action` gains `detach`.** `{ action: 'detach' }` with no `sessionId` detaches the
   turn making the call, so a model that finds its work will be long can free the conversation and carry on;
   with `sessionId` (and optionally `traceId`) it detaches the turn running there. Answers `detaching`, or
@@ -67,38 +91,6 @@ churn and less likely to affect a consumer who doesn't use them.
   A status from the stream, opening a session and redrawing it each read `GET /sessions/:id`, and only the
   answer to the latest read is applied, so an earlier answer arriving late cannot put back a busy the
   session has left. Stop stayed up on an idle session when a detached turn landed with nothing else running.
-
-## 0.5.5
-
-### API gaps filled
-
-- **An attached text file reaches the model whatever its type.** Text is recognised by content, not by
-  declared type or extension, so a file the sender's OS had no type for (`.step`, `.ini`, a `.ts` sent as
-  `video/mp2t`) is no longer reduced to `[Document: name]`. PDF, and anything that is not wholly UTF-8
-  without control characters, is handled as before. `textOf(bytes, mimeType)` in plugin-api is the test.
-- **A text attachment over 32KB is sent as an excerpt** (`TEXT_INLINE_BYTES`): its opening, and a note that it
-  is cut and that its attachment id reads the rest. It was inlined whole up to the 8MB media budget and
-  re-sent on every round. `single_turn` with `attach` and without `tools` still sends a file in full.
-- **A tool can open an attachment.** `findAttachment(messages, id)` and `listAttachments(messages)` in
-  plugin-api resolve the id a model is shown beside each attachment; core still exports `findAttachment` and
-  `attachmentId`.
-- **A file the model is not shown is said to be missing.** An attachment outside the media budget, and a
-  document an adapter cannot send (`undeliveredDocument` in `matbot-core/providers-base`), were named with
-  nothing to say their contents were absent.
-
-### Optional
-
-- **`workspace`: `read` and `show` take an attachment's id, and `copy` keeps one.** What a person attached is
-  not in the workspace and no tool could open it. `{ action: 'copy', from, name }` copies an attachment, or a
-  workspace file, without its contents passing through the model. Asking for an attachment by its file name
-  is answered with its id. `show` refuses a file that is text under an unknown type, as it does `text/*`.
-- **`workspace`: `list`'s `prefix` is a plain prefix.** It matched whole `/`-separated segments, a leftover
-  from when the workspace was a directory on disk, so `prefix: "Pin Coupler"` found neither
-  `Pin Coupler (4).step` nor `Pin Coupler (4) grip.step`, and said so with an empty array that reads as
-  "no such file". A workspace name is one flat string on any medium, so the prefix is now matched as text:
-  `"char"` matches `charts/data.csv` and `charges.md`, and `"charts"` and `"charts/"` differ as any two
-  prefixes do. A leading `./` or `/` is still dropped, as no name `write` stores begins with one; a `..`
-  in a prefix is no longer an error, only a prefix that matches nothing.
 
 ## 0.5.4
 
