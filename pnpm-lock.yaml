@@ -66,6 +66,9 @@ importers:
       '@matatbread/matbot-gate-fs-node':
         specifier: workspace:^
         version: link:../../plugins/gate-fs-node
+      '@matatbread/matbot-media-query':
+        specifier: workspace:^
+        version: link:../../plugins/media-query
       '@matatbread/matbot-parallel-map-reduce':
         specifier: workspace:^
         version: link:../../plugins/parallel-map-reduce
@@ -437,6 +440,18 @@ importers:
         specifier: workspace:^
         version: link:../http
     devDependencies:
+      '@matatbread/matbot-plugin-api':
+        specifier: workspace:^
+        version: link:../../plugin-api
+      typescript:
+        specifier: 'catalog:'
+        version: 6.0.3
+
+  plugins/media-query:
+    devDependencies:
+      '@matatbread/matbot-core':
+        specifier: workspace:^
+        version: link:../../core
       '@matatbread/matbot-plugin-api':
         specifier: workspace:^
         version: link:../../plugin-api

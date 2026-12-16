@@ -1,4 +1,4 @@
-import type { FileStore, StorageBackend, Store } from '@matatbread/matbot-core';
+import type { ImplementationOf, StorageBackend, Store } from '@matatbread/matbot-core';
 import type { DriveAuth } from './drive-auth.js';
 import { DriveClient }    from './drive-client.js';
 import { DriveStore }     from './drive-store.js';
@@ -22,7 +22,7 @@ export class GoogleDriveStorageBackend implements StorageBackend {
   private readonly drive:    DriveClient;
   private readonly rootId:   Promise<string>;
   private readonly stores = new Map<string, Store<{ id: string; version: string }>>();
-  readonly fileStore: FileStore;
+  readonly fileStore: ImplementationOf<'MediaStore'>;
 
   private constructor(drive: DriveClient, rootFolder: string) {
     this.drive  = drive;

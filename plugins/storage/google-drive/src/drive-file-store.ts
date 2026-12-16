@@ -1,5 +1,5 @@
 import { checkedFileId } from '@matatbread/matbot-core';
-import type { FileFilter, FileHandle, FilePutOptions, FileStore, MimeType } from '@matatbread/matbot-core';
+import type { FileFilter, FileHandle, FilePutOptions, ImplementationOf, MimeType } from '@matatbread/matbot-core';
 import type { DriveClient } from './drive-client.js';
 import { collectBytes } from '@matatbread/matbot-plugin-api';
 
@@ -34,7 +34,7 @@ interface Slot {
  * demand when a handle is streamed. Uploads buffer the full blob in memory before sending — adequate
  * for the chat-attachment sizes this serves, not for very large files.
  */
-export class DriveFileStore implements FileStore {
+export class DriveFileStore implements ImplementationOf<'MediaStore'> {
   private readonly drive:    DriveClient;
   private readonly folderId: Promise<string>;
   private readonly slots = new Map<string, Slot>();

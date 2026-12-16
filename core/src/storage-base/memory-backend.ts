@@ -1,6 +1,6 @@
 import { checkedFileId } from '@matatbread/matbot-plugin-api';
 import type {
-  StorageBackend, Store, FileStore, FileHandle, FileMetaData, FileFilter, FilePutOptions, MimeType,
+  StorageBackend, Store, ImplementationOf, FileHandle, FileMetaData, FileFilter, FilePutOptions, MimeType,
 } from '@matatbread/matbot-plugin-api';
 import { MemoryStore } from './memory-store.js';
 
@@ -8,7 +8,7 @@ interface MemoryFile { meta: FileMetaData; chunks: Uint8Array[] }
 
 /** A `FileStore` held in a `Map`. Ids follow the filesystem store: a named file's id IS its name, so a
  *  second put of that name replaces it; an anonymous one gets a fresh UUID. */
-export class MemoryFileStore implements FileStore {
+export class MemoryFileStore implements ImplementationOf<'MediaStore'> {
   private readonly files = new Map<string, MemoryFile>();
 
   async put(

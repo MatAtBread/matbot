@@ -1,5 +1,5 @@
 import { checkedFileId } from '@matatbread/matbot-core';
-import type { FileFilter, FileHandle, FilePutOptions, FileStore, MimeType } from '@matatbread/matbot-core';
+import type { FileFilter, FileHandle, FilePutOptions, ImplementationOf, MimeType } from '@matatbread/matbot-core';
 
 interface OPFSMeta {
   id:          string;
@@ -73,7 +73,7 @@ async function writeData(dir: FileSystemDirectoryHandle, id: string, data: Async
  * `FileStore` backed by the Origin Private File System (OPFS).
  * Requires a browser environment with `navigator.storage.getDirectory()`.
  */
-export class OPFSFileStore implements FileStore {
+export class OPFSFileStore implements ImplementationOf<'MediaStore'> {
   async put(
     name:     string | undefined,
     mimeType: MimeType,

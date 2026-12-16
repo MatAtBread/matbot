@@ -71,6 +71,8 @@ plugins/            — one directory per package, flat but for the frontend/pro
     sessions/      — session_action: list/get/rename/hide/append/detach; read state (`Session.readAt`, added by
                      augmentation, so core carries none of it) and each session's `state` for a list
     session-data/  — session_data: intermediate results kept in a session as markers, read back by id
+    media-query/   — media_action query: session media (what people attached) from the MediaStore's side,
+                     by session, type and date, across every session; reports no URL (that is a frontend's)
     parallel-map-reduce/— parallel_map_reduce: one single_turn per item, each answer appended to the session,
                      then the combining asked there as a queued robo-submit
     cognition/     — inner voice, remembered facts, dream_time consolidation

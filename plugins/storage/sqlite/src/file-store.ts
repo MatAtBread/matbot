@@ -1,14 +1,15 @@
 import { DatabaseSync } from 'node:sqlite';
 import { checkedFileId } from '@matatbread/matbot-plugin-api';
-import type { FileStore, FileHandle, FileMetaData, FileFilter, FilePutOptions, MimeType } from '@matatbread/matbot-plugin-api';
+import type { ImplementationOf, FileHandle, FileMetaData, FileFilter, FilePutOptions, MimeType, QueryResult, StoreQuery } from '@matatbread/matbot-plugin-api';
 import type { SqlParam } from './query-sql.js';
+import { queryDocs } from './store.js';
 
 const file_table_name = 'file_meta';
 // Not `file_meta` + PARTITION_SUFFIX: that is the partitioned table of a document namespace named
 // `file_meta`. A fixed table must end in neither suffix.
 const partitioned_file_table_name = 'partitioned_file_meta';
 
-export class SQLiteFileStore implements FileStore {
+export class SQLiteFileStore implements ImplementationOf<'MediaStore'> {
   private readonly db:    DatabaseSync;
   private readonly tbl:   string;
   private readonly part:  string | undefined;
@@ -130,6 +131,20 @@ export class SQLiteFileStore implements FileStore {
       if (filter?.createdBefore !== undefined && h.createdAt  >  filter.createdBefore)    continue;
       yield h;
     }
+  }
+
+  // Pushdown: each row's metadata is made the document `queryDocs` queries, so a file query is compiled to
+  // SQL as a document query is, and answers what `buildHandle` would report. `json_patch` onto `{}` drops
+  // the members that are NULL, so an absent field is absent, as on a handle, and not null.
+  async query(q: StoreQuery): Promise<QueryResult<FileMetaData>> {
+    return queryDocs<FileMetaData>(this.db, {
+      text: `(SELECT id, json_patch('{}', json_object(
+        'id', id, 'version', CAST(size AS TEXT), 'name', name, 'mimeType', mime_type, 'size', size,
+        'createdAt', created_at, 'namespace', namespace, 'sessionId', session_id, 'messageId', message_id,
+        'allowed', CASE WHEN allowed THEN json('true') END, 'originalName', original_name)) AS doc
+        FROM ${this.tbl} WHERE ${this.scope})`,
+      params: this.scoped,
+    }, q);
   }
 
   async putTemp(name: string, mimeType: MimeType, data: AsyncIterable<Uint8Array>): Promise<FileHandle> {

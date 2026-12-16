@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { promises as fs } from 'node:fs';
-import type { Store, FileStore, StorageBackend } from '@matatbread/matbot-plugin-api';
+import type { Store, ImplementationOf, StorageBackend } from '@matatbread/matbot-plugin-api';
 import { FilesystemFileStore } from './file-store.js';
 import { FilesystemStore } from './store.js';
 
@@ -28,7 +28,7 @@ export function filesystemRoot(backend: unknown): string | undefined {
 // reaching it implicitly by unregistering whatever is in force. Stores mkdir lazily, so open() opens
 // nothing eagerly (cf. SQLite, which must create its db file).
 export class FilesystemStorageBackend implements StorageBackend {
-  readonly fileStore: FileStore;
+  readonly fileStore: ImplementationOf<'MediaStore'>;
   private readonly dotData: string;
 
   constructor(dotData: string) {

@@ -44,7 +44,7 @@ export { currentPrincipal, tryCurrentPrincipal, runAs, lastActivityAt, isRequest
 // they are not on the plugin-api root. Re-exported here (not `export type *`ed) so their value meaning
 // survives.
 export {
-  unifyServices, forwardingProxy, makeSwappable, singleTurnRequest, createMountTable,
+  unifyServices, forwardingProxy, makeSwappable, supplyingProxy, singleTurnRequest, createMountTable,
   createBroadcaster, subscribable, createNotifier, scopedNotifier,
   installPrincipalCarrier, enterPrincipal, createConstantPrincipalCarrier,
   contextSwitch, machineBusy, quiesced, onContextQuiesce, scheduleAtEdge,
@@ -53,7 +53,7 @@ export {
   scopeIterator, scopeIterable,
 } from '@matatbread/matbot-plugin-api/host';
 export type {
-  Subscribable, Broadcaster, Routed, RoutedFilter, SwapFn, MountTable, PrincipalCarrier, UsageCarrier,
+  Subscribable, Broadcaster, Routed, RoutedFilter, SwapFn, CoreSupplies, MountTable, PrincipalCarrier, UsageCarrier,
   UsageScope, Quiescer, ScopeFn,
 } from '@matatbread/matbot-plugin-api/host';
 export * from './session.js';

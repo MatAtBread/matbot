@@ -1,15 +1,16 @@
 import type {
-  MatbotMachine, MatbotServices, MatbotPlugin, Store, Session, FileStore, StorageBackend, Vault, Notifier,
+  MatbotMachine, MatbotServices, MatbotPlugin, Store, Session, StorageBackend, Vault, Notifier, ImplementationOf,
   KnowledgeIndex, PermissionGate, PluginSettings, ProviderConfig, ProviderAdapter, SessionRunner, SessionAppender, ServiceOrigin, Tool, Usage,
 } from '@matatbread/matbot-plugin-api';
 import {
-  forwardingProxy, makeSwappable, createMountTable, scheduleAtEdge, createNotifier, recordUsage, singleTurnRequest,
+  forwardingProxy, makeSwappable, supplyingProxy, createMountTable, scheduleAtEdge, createNotifier, recordUsage, singleTurnRequest,
   HookRegistry,
 } from '@matatbread/matbot-plugin-api/host';
-import type { SwapFn } from '@matatbread/matbot-plugin-api/host';
+import type { CoreSupplies, SwapFn } from '@matatbread/matbot-plugin-api/host';
 import { notifyingStore, createMessage, describeProviders } from '@matatbread/matbot-plugin-api';
 import { mediumGuard } from './storage-base/medium-guard.js';
 import { MemoryStore } from './storage-base/memory-store.js';
+import { queryByListing } from './storage-base/query-by-listing.js';
 import { unifyServices } from './plugin.js';
 import {
   loadProviderAdapter, recordServiceKey, getPluginNameForSpecifier, getRegisteredPlugins, unloadPlugin, registrantOf, installServiceOrigins,
@@ -165,7 +166,16 @@ export function assembleMachine(opts: AssembleOptions): AssembledMachine {
     }
     return store as Store<T>;
   };
-  const [fileStore, swapFiles] = makeSwappable<FileStore>(activeBackend.fileStore);
+  // What `CoreMatbotImpls` promises, kept: each supplied member is made over the implementation in force.
+  const supplies: CoreSupplies = {
+    MediaStore: current => ({ query: q => queryByListing(current, q) }),
+  };
+  let activeFiles = activeBackend.fileStore;
+  const fileStore = supplyingProxy<'MediaStore'>(() => activeFiles, supplies.MediaStore);
+  // The host's file area doubles as the media store, so attachments work with no plugin; a registered one
+  // replaces it, and its unloading puts it back.
+  let activeMedia: ImplementationOf<'MediaStore'> = fileStore;
+  const mediaStore = supplyingProxy<'MediaStore'>(() => activeMedia, supplies.MediaStore);
   // Every session write announces itself: the namespace has many writers (the turn pump, session_action,
   // session_edit, a session minted over HTTP), and one wrapper covers them all, including the next.
   const sessions = notifyingStore(createStore<Session>('sessions'), notifier, 'sessions', 'session');
@@ -194,18 +204,19 @@ export function assembleMachine(opts: AssembleOptions): AssembledMachine {
     activeBackend = next;
     storageGeneration++;
     for (const [ns, [, swap]] of storeProxies) swap(next.createStore(ns));
-    swapFiles(next.fileStore);
+    activeFiles = next.fileStore;
     // The host's own is what every revert goes back to, so it stays open for as long as the machine does.
     if (removed !== bootBackend) closeBackend(removed);
     return true;
   };
 
   // ── Registries ────────────────────────────────────────────────────────────────────────────────────
-  // The host's file area doubles as the media store, so attachments work with no plugin. Seeded into the
-  // registry rather than spelled on the base object, because `unifyServices` resolves an own property
-  // first — a member spelled there is one `register()` could never reach.
+  // A service with a boot value is seeded into the registry rather than spelled on the base object, because
+  // `unifyServices` resolves an own property first — a member spelled there is one `register()` could
+  // never reach. (The media store is spelled there, as a swap-member, since what core supplies for it is
+  // supplied in its proxy.)
   //
-  // The session appender is seeded the same way, in every process: it refuses in a background job, which
+  // The session appender is seeded in every process: it refuses in a background job, which
   // registers its own (forwarding to its parent) over it — and unloading that reverts to refusing, which
   // is the honest answer for a job with no channel. Late-bound, as `services` is built below. It writes
   // through the shared runner, the one writer of the sessions in `services.sessions`.
@@ -213,7 +224,6 @@ export function assembleMachine(opts: AssembleOptions): AssembledMachine {
   // `services` before `loaded()`, which is the same moment and one mechanism rather than two. A `seed`
   // option existed for the node `FunctionRunner`, and went with it when that became a plugin.
   const seed: Partial<MatbotServices> = {
-    MediaStore:      fileStore,
     SessionAppender: createSessionAppender({
       sessions:   () => services.sessions,
       run:        () => services.run,
@@ -241,7 +251,7 @@ export function assembleMachine(opts: AssembleOptions): AssembledMachine {
   const gateSettings = makePluginSettings(gateStore, gate.namespace);
   let activeGate = gate.create(gateSettings, storedSettingsData(gateStore, gate.namespace));
 
-  const boot = { vault: activeVault, knowledge: knowledgeImpl, notifier: activeNotifier, gate: activeGate };
+  const boot = { vault: activeVault, knowledge: knowledgeImpl, notifier: activeNotifier, gate: activeGate, media: activeMedia };
 
   // ── The quiescent edge ────────────────────────────────────────────────────────────────────────────
   // A StorageBackend swap waits for it, since swapping the system of record under a running turn would
@@ -297,7 +307,7 @@ export function assembleMachine(opts: AssembleOptions): AssembledMachine {
   // The registry remembers each plugin's registration with the value it registered, so the holder of a
   // key is the registration whose value is the one in force. The storage pre-scan's backend has no such
   // registration (it was opened before the loader knew the plugin), and the host's own values none at all.
-  const SWAP_MEMBERS = ['StorageBackend', 'KnowledgeIndex', 'Vault', 'Notifier', 'PermissionGate'] as const;
+  const SWAP_MEMBERS = ['StorageBackend', 'KnowledgeIndex', 'Vault', 'Notifier', 'PermissionGate', 'MediaStore'] as const;
   const inForce = (key: string): unknown => {
     switch (key) {
       case 'StorageBackend': return activeBackend;
@@ -305,6 +315,7 @@ export function assembleMachine(opts: AssembleOptions): AssembledMachine {
       case 'Vault':          return activeVault;
       case 'Notifier':       return activeNotifier;
       case 'PermissionGate': return activeGate;
+      case 'MediaStore':     return activeMedia;
       default:               return serviceRegistry.get(key);
     }
   };
@@ -347,6 +358,7 @@ export function assembleMachine(opts: AssembleOptions): AssembledMachine {
       else if (key === 'Vault')          activeVault = value as Vault;
       else if (key === 'Notifier')       activeNotifier = value as Notifier;
       else if (key === 'PermissionGate') activeGate = value as PermissionGate;
+      else if (key === 'MediaStore')     activeMedia = value as ImplementationOf<'MediaStore'>;
       else serviceRegistry.set(key as string, value);
       if (key !== 'StorageBackend') { mountTable.markDirty(key); scheduleEdge(); }
     },
@@ -359,6 +371,7 @@ export function assembleMachine(opts: AssembleOptions): AssembledMachine {
       else if (key === 'Vault')          activeVault = boot.vault;
       else if (key === 'Notifier')       activeNotifier = boot.notifier;
       else if (key === 'PermissionGate') activeGate = boot.gate;
+      else if (key === 'MediaStore')     activeMedia = boot.media;
       else if (key in seed)              serviceRegistry.set(key, seed[key as keyof MatbotServices]);
       else serviceRegistry.delete(key);
       if (key !== 'StorageBackend') { mountTable.markDirty(key as keyof MatbotServices); scheduleEdge(); }
@@ -411,6 +424,7 @@ export function assembleMachine(opts: AssembleOptions): AssembledMachine {
     tools,
     systemContext,
     StorageBackend: backend,
+    MediaStore:     mediaStore,
     Vault:          vault,
     Notifier:       notifier,
     get PermissionGate() { return activeGate; },

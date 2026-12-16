@@ -3,3 +3,4 @@ export { CachingStorageBackend, type CachingOptions, type CacheNamespaceStats } 
 export { mediumGuard } from './medium-guard.js';
 export { MemoryStore } from './memory-store.js';
 export { MemoryStorageBackend, MemoryFileStore } from './memory-backend.js';
+export { queryByListing } from './query-by-listing.js';

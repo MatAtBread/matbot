@@ -14,8 +14,14 @@ churn and less likely to affect a consumer who doesn't use them.
 ### Breaking changes
 
 - **`SessionRunner` gains `stop` and `detach`** (below), which another implementation of it must add.
+- **`FileStore` gains `query`** (below). A class declared `implements FileStore` no longer compiles: declare
+  it `implements ImplementationOf<'MediaStore'>`, which `StorageBackend.fileStore` now is, and which leaves
+  `query` to core. A consumer holding a backend's `fileStore` directly sees `query` as optional; through
+  `services.files` or `services.MediaStore` it is always there.
 - **The `Filter` grammar gains two operators** (below): a backend that compiles a query by an exhaustive
   `switch` over `op` must add them, or refuse them.
+- **`MediaStore` is a swap-member.** `services.MediaStore` is one proxy whatever is registered, so its identity no
+  longer changes with a registration, and `services.get('MediaStore')` answers `undefined`, as for `Vault`.
 
 ### API gaps filled
 
@@ -58,6 +64,12 @@ churn and less likely to affect a consumer who doesn't use them.
   matches and on some stores the id: two uploads both called "image.png" would be one file. Optional, so a
   `FileStore` that does not keep it is still one, and reports its files without it. Core stores each upload's
   name in it (the same name its `file-ref` carries); uploads made before this have none.
+- **`FileStore.query(q)`: the files' metadata by the `StoreQuery` grammar,** with the result every `Store`
+  returns (`where`, `sort`, `limit`, `cursor`, `total`). A store need not implement it: core answers it from
+  `list` for one that does not (`queryByListing` in `matbot-core/storage-base`), and a store whose medium can
+  search implements it to search there. What core may supply is said in one type, `CoreMatbotImpls`, and
+  `register(key, value)` takes `ImplementationOf<key>`: the contract less those members, each still
+  type-checked if given.
 - **`stringStartsWith` and `stringMatches` in the store query grammar.** A prefix of a string field, and an
   ECMAScript pattern under the `u` flag, unanchored (`^`/`$` anchor it). Both case-sensitive, and neither
   matches a non-string, as `stringContains`. A pattern that does not compile is refused at validation
@@ -119,6 +131,15 @@ churn and less likely to affect a consumer who doesn't use them.
   and the attachment's bytes stayed in the `MediaStore` with nothing naming them: an attachment id is an
   address within the messages, so neither the model nor the conversation view could reach the file again.
   Every ref of a message is kept, so attachment ids are unchanged by a compaction.
+- **`media-query` (new): `media_action` `query` queries session media from the store's side.** What people
+  attached is found by a session only through its messages' `file-ref`s, so a file no message names any more
+  could not be found at all. `{ action: 'query', where?, sort?, limit?, cursor? }` is a store query over the
+  `MediaStore`'s session media across every session (`FileStore.query`, with the media namespace ANDed in):
+  newest first by default, `limit` 50 by default and at most 500, `0` to count. Each item is its store
+  metadata: `id`, `originalName`, `mimeType`, `size`, `createdAt`, `sessionId`, `messageId`, `allowed`.
+- **`storage-sqlite`: a file query is answered in SQL.** `SQLiteFileStore.query` makes each row's metadata the
+  document its query compiler queries, so a file query is pushed down as a document query is, plain table or
+  partitioned.
 - **`storage-sqlite`: compiles the new string operators.** `stringStartsWith` to `instr`; `stringMatches`
   runs the grammar's own pattern engine as a function on the connection (`withPatterns`, applied by
   `queryDocs`), so the dialect is the reference's exactly.
@@ -133,6 +154,12 @@ churn and less likely to affect a consumer who doesn't use them.
   frontend can list a session's files (`FileFilter.sessionId`). A file is replaced by name, so it is the last
   session to write it. A background run's writes go to the conversation it reports to; a call with no
   conversation (the HTTP tool door, as the web UI's file upload is) records none.
+- **`workspace`: `list` reports each file's metadata, and `query` finds files by it.** A listed file was its
+  name and size; it is now `{ name, size, mimeType, createdAt, sessionId?, originalName? }`, in name order.
+  `{ action: 'query', where?, sort?, limit?, cursor? }` is a store query over the workspace's files
+  (`FileStore.query`, the namespace ANDed in), so "the files this conversation wrote" is
+  `{ op: 'eq', field: 'sessionId', value }`: newest first by default, `limit` 50 by default and at most 500, `0`
+  to count, and a refusal points into the query as written.
 
 ## 0.5.4
 

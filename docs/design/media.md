@@ -70,14 +70,14 @@ port**. Two implementations of one interface get an alias, never an invented rol
 implement.
 
 The display name of an upload is on its `file-ref`, and the store keeps a copy as `originalName`, so the
-store can be asked what it holds without reading every session. It cannot go in `name`, which is the upsert
-key and on some stores the id: two pastes are both "image.png". It is optional, a store that predates it
-drops it, and nothing finds a file by it.
+store can be asked what it holds without reading every session (`media-query`). It cannot go in `name`,
+which is the upsert key and on some stores the id: two pastes are both "image.png". It is optional, a store
+that predates it drops it, and nothing finds a file by it.
 
-`assembleMachine` seeds the host's own file area as the boot default, so attachments work out of the box; the seed
-goes in the *registry* rather than on the base object, because `unifyServices` resolves an own property
-first and a member spelled there is one `register()` could never reach. Unregistering reverts to that
-default rather than turning media off.
+`assembleMachine` makes the host's own file area the boot default, so attachments work out of the box.
+`MediaStore` is a swap-member: `services.MediaStore` is a proxy over the store in force, since that proxy
+is where core supplies `query` to a store that leaves it out (see *Service registry* in services). Registering
+one repoints it; unregistering reverts to that default rather than turning media off.
 
 **A model names an attachment by the id it is shown beside it** (`<message id>#<index>`,
 `withAttachmentsShown`), on the outgoing copy only. A model never sees a `file-ref`: it gets bytes, which carry

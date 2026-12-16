@@ -3,7 +3,7 @@ import { createReadStream } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { checkedFileId, withFailure } from '@matatbread/matbot-plugin-api';
-import type { FileFilter, FileHandle, FileMetaData, FilePutOptions, FileStore, MimeType } from '@matatbread/matbot-plugin-api';
+import type { FileFilter, FileHandle, FileMetaData, FilePutOptions, ImplementationOf, MimeType } from '@matatbread/matbot-plugin-api';
 
 // Only what the filesystem cannot derive: semantic metadata.
 interface FileMeta {
@@ -64,7 +64,7 @@ async function *nodeStreamToAsyncIterable(
   }
 }
 
-export class FilesystemFileStore implements FileStore {
+export class FilesystemFileStore implements ImplementationOf<'MediaStore'> {
   private readonly dir: string;
   constructor(dir: string) { this.dir = dir; }
 

@@ -1,4 +1,5 @@
 import type { ISODate, MimeType } from './primitives.js';
+import type { QueryResult, StoreQuery } from '../store-query.js';
 import { withFailure } from '../errors.js';
 
 // ── Files ─────────────────────────────────────────────────────────────────────
@@ -107,5 +108,11 @@ export interface FileStore {
   getByName(name: string, namespace?: string): Promise<FileHandle | null>;
   delete(id: string): Promise<void>;
   list(filter?: FileFilter): AsyncIterable<FileHandle>;
+  /**
+   * The files' metadata, by the grammar every `Store` answers (a file's metadata is a document: it has an id
+   * and a version). Always present to a consumer; a store need not implement it, since core answers it from
+   * `list` where it is absent (see `CoreMatbotImpls`). A store whose medium can search does, to search there.
+   */
+  query(q: StoreQuery): Promise<QueryResult<FileMetaData>>;
   putTemp(name: string, mimeType: MimeType, data: AsyncIterable<Uint8Array>): Promise<FileHandle>;
 }

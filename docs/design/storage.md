@@ -10,7 +10,7 @@ Moved unchanged from `CLAUDE.md`, which keeps the short form of these rules.
 currently holds, without which nothing can traverse one (copy, audit, report). Optional because absence
 is a type — a medium with no listing operation must degrade, not guess. Never implement it as "the
 namespaces `createStore` was called with this session": that is a lower bound wearing an answer's
-clothes. Files are a separate axis (`FileStore.list`), never a namespace.
+clothes. Files are a separate axis (`FileStore.list`, and `FileStore.query` over their metadata), never a namespace.
 
 **Exactly one backend is active.** The boot pre-scan opens the first configured plugin offering a
 `storageBackend` and stops; a plugin registering one later displaces it at the quiescent edge. Nothing

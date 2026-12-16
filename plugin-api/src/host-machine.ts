@@ -1,5 +1,5 @@
 import type {
-  CompletionRequest, MatbotMachine, MatbotServices, Mounted, SingleTurnRequest,
+  CompletionRequest, CoreMatbotImpls, ImplementationOf, MatbotMachine, MatbotServices, Mounted, SingleTurnRequest,
 } from './plugin.js';
 import { RegistryChangeKind } from './notify.js';
 import { createMessage } from './session.js';
@@ -62,20 +62,58 @@ export type SwapFn<T extends object> = (next: T) => void;
  * previously-read method. Capture the SERVICE and call through it; do not capture its methods.
  */
 export function forwardingProxy<T extends object>(getCurrent: () => T | undefined): T {
+  return proxyOver<T>(getCurrent, () => undefined);
+}
+
+/** For each entry of {@link CoreMatbotImpls}, the members core supplies, made over the implementation in force. */
+export type CoreSupplies = {
+  readonly [K in keyof CoreMatbotImpls]: (current: ImplementationOf<K>) => CoreMatbotImpls[K];
+};
+
+/**
+ * A {@link forwardingProxy} over an implementation that may leave out what core supplies: a member the
+ * implementation in force has is its own, and one it lacks is answered by `supply` over that implementation.
+ * Asked per read, as the implementation is, so a swap to a store that has the member makes its own the answer.
+ */
+export function supplyingProxy<K extends keyof CoreMatbotImpls>(
+  getCurrent: () => ImplementationOf<K>,
+  supply:     CoreSupplies[K],
+): NonNullable<MatbotServices[K]> {
+  return proxyOver<NonNullable<MatbotServices[K]>>(getCurrent, () => supply(getCurrent()));
+}
+
+function proxyOver<T extends object>(getCurrent: () => object | undefined, getSupplied: () => object | undefined): T {
+  // The supplied members are made only for a member the implementation lacks: most reads are of its own.
+  const holder = (cur: object, prop: PropertyKey): object | undefined => Reflect.has(cur, prop) ? cur : getSupplied();
   return new Proxy({} as T, {
     get(_t, prop) {
       const cur = getCurrent();
       if (cur === undefined) return undefined;
-      const val = Reflect.get(cur, prop, cur);
-      return typeof val === 'function' ? (val as (...a: unknown[]) => unknown).bind(cur) : val;
+      const from = holder(cur, prop);
+      if (from === undefined) return undefined;
+      const val = Reflect.get(from, prop, from);
+      return typeof val === 'function' ? (val as (...a: unknown[]) => unknown).bind(from) : val;
     },
-    has(_t, prop)    { const cur = getCurrent(); return cur !== undefined && Reflect.has(cur, prop); },
+    has(_t, prop) {
+      const cur = getCurrent();
+      if (cur === undefined) return false;
+      const from = holder(cur, prop);
+      return from !== undefined && Reflect.has(from, prop);
+    },
     getPrototypeOf() { const cur = getCurrent(); return cur === undefined ? null : Reflect.getPrototypeOf(cur); },
-    ownKeys()        { const cur = getCurrent(); return cur === undefined ? [] : Reflect.ownKeys(cur); },
+    ownKeys() {
+      const cur = getCurrent();
+      if (cur === undefined) return [];
+      const own = Reflect.ownKeys(cur);
+      const supplied = getSupplied();
+      return supplied === undefined ? own : [...own, ...Reflect.ownKeys(supplied).filter(k => !Reflect.has(cur, k))];
+    },
     getOwnPropertyDescriptor(_t, prop) {
       const cur = getCurrent();
       if (cur === undefined) return undefined;
-      const d = Reflect.getOwnPropertyDescriptor(cur, prop);
+      const from = holder(cur, prop);
+      if (from === undefined) return undefined;
+      const d = Reflect.getOwnPropertyDescriptor(from, prop);
       if (d !== undefined) d.configurable = true; // Proxy invariant: props absent from the {} target must be configurable.
       return d;
     },

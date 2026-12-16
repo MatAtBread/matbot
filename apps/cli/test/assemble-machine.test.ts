@@ -7,9 +7,10 @@ import {
   assembleMachine, ProviderRegistryImpl, installPrincipalCarrier, createConstantPrincipalCarrier, quiesced, createSession,
   installUsageCarrier, onContextQuiesce, RegistryChangeKind,
 } from '@matatbread/matbot-core';
-import type { Vault, FileStore, KnowledgeIndex, CompletionEvent, ProviderAdapter, MatbotPlugin } from '@matatbread/matbot-core';
+import type { Vault, KnowledgeIndex, CompletionEvent, ProviderAdapter, MatbotPlugin } from '@matatbread/matbot-core';
 import { createAlsUsageCarrier } from '@matatbread/matbot-host-node';
 import { defaultGate } from '@matatbread/matbot-core';
+import { MemoryFileStore } from '@matatbread/matbot-core/storage-base';
 import { FilesystemStorageBackend } from '@matatbread/matbot-storage-filesystem';
 
 // Both hosts now stand their machine up through `assembleMachine`, so what used to be two hand-kept
@@ -19,6 +20,8 @@ import { FilesystemStorageBackend } from '@matatbread/matbot-storage-filesystem'
 
 installPrincipalCarrier(createConstantPrincipalCarrier({ id: 'tester', type: 'user' }));
 installUsageCarrier(createAlsUsageCarrier());
+
+async function* bytes(text: string): AsyncIterable<Uint8Array> { yield new TextEncoder().encode(text); }
 
 const vault = (secrets: Record<string, string>): Vault => ({
   resolve: async (ref: string) => ref.replace(/\$\{(\w+)\}/g, (_, k: string) => secrets[k] ?? ''),
@@ -61,15 +64,43 @@ test('a StorageBackend swap lands at the edge, and unregistering reverts to the 
   assert.equal((await store.get('a'))?.v, 'on boot', 'back on the host\'s own backend');
 });
 
-test('a seeded service reverts on unregister rather than disappearing', async t => {
+test('the media store is a swap-member: a registered one is used, and unregistering reverts to the host file area', async t => {
   const { services } = await machine(t);
-  const hostFiles = services.MediaStore;
-  assert.ok(hostFiles, 'the host file area is the media store out of the box');
+  const media = services.MediaStore;
+  assert.ok(media, 'the host file area is the media store out of the box');
+  await media.put(undefined, 'image/png', bytes('host'), { namespace: 'session-media' });
 
-  await services.register('MediaStore', {} as FileStore);
-  assert.notEqual(services.MediaStore, hostFiles);
+  const replacement = new MemoryFileStore();
+  await replacement.put(undefined, 'image/png', bytes('elsewhere'), { namespace: 'session-media', sessionId: 's1' });
+  await services.register('MediaStore', replacement);
+  assert.deepEqual((await media.query({})).items.map(f => f.sessionId), ['s1'], 'the captured reference follows the registration');
+
   services.unregister('MediaStore');
-  assert.equal(services.MediaStore, hostFiles);
+  const back = (await media.query({})).items;
+  assert.equal(back.length, 1);
+  assert.equal(back[0]?.sessionId, undefined, 'back on the host\'s file area');
+});
+
+test('core supplies the query a file store leaves out, from its listing; a store\'s own query is its answer', async t => {
+  const { services } = await machine(t);
+  const files = services.files;
+  assert.ok(files);
+  await files.put('a.txt', 'text/plain', bytes('a'), { namespace: 'workspace' });
+  await files.put(undefined, 'image/png', bytes('png'), { namespace: 'session-media', sessionId: 's1', originalName: 'cat.png' });
+  await files.put(undefined, 'image/jpeg', bytes('jpg'), { namespace: 'session-media', sessionId: 's2' });
+
+  const images = await files.query({ where: { op: 'eq', field: 'namespace', value: 'session-media' }, sort: [{ field: 'mimeType', dir: 'asc' }] });
+  assert.deepEqual(images.items.map(f => f.mimeType), ['image/jpeg', 'image/png']);
+  assert.equal(images.total, 2);
+  assert.equal(images.items[1]?.originalName, 'cat.png');
+  assert.equal('stream' in (images.items[0] ?? {}), false, 'metadata, not handles');
+  assert.equal((await files.query({ limit: 0 })).total, 3, 'the count form');
+  assert.ok('query' in files, 'the supplied member is a member');
+
+  const own = { items: [], total: 42 };
+  class Searching extends MemoryFileStore { async query() { return own; } }
+  await services.register('MediaStore', new Searching());
+  assert.equal(await services.MediaStore?.query({}), own);
 });
 
 test('a swap-member is capture-safe and reverts to its boot impl', async t => {
