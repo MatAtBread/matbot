@@ -212,7 +212,7 @@ The reasoning behind the rules, moved here from this file unchanged. A reference
 | [permission gates](docs/design/permission-gates.md) | Permission gates | `ctx.gate`, the default policy, `gate_action` |
 | [function bodies](docs/design/function-bodies.md) | Module access from a `tool_function` (secrets a body obtains) | `function-tools`, `function-runner-node`, `gate-fs-node` |
 | [notifications](docs/design/notifications.md) | Notifications | the `Notifier`, `ItemChange`, a new `kind` |
-| [turns and sessions](docs/design/turns.md) | Sub-turns · Parallel map-reduce · Session appends (robo-submit) · Session data · Markers | `single_turn`, the appender, `session_data`, markers |
+| [turns and sessions](docs/design/turns.md) | Sub-turns · Parallel map-reduce · Session appends (robo-submit) · Detach (result detail, `stop`) · Session data · Markers | `single_turn`, the appender, `detach`, `session_data`, markers |
 | [accounting and failures](docs/design/accounting-and-failures.md) | Accounting · Reporting failures | usage entries, `FailureClass`, the pump |
 | [media](docs/design/media.md) | Media | attachments, `MediaStore`, `model-content` |
 

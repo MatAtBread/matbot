@@ -1,0 +1,406 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createSessionRunner, createSession, installPrincipalCarrier, installUsageCarrier, HookRegistry } from '@matatbread/matbot-core';
+import type {
+  Session, Store, Tool, ToolRegistry, ProviderAdapter, ProviderConfig, CompletionEvent,
+  Message, PipelineEvent, Principal, MessageContent, PromptFn, SessionRunner,
+} from '@matatbread/matbot-core';
+import { createAlsPrincipalCarrier, createAlsUsageCarrier } from '@matatbread/matbot-host-node';
+
+installPrincipalCarrier(createAlsPrincipalCarrier());
+installUsageCarrier(createAlsUsageCarrier());
+
+// `SessionRunner.detach`: the running turn stops at its next round boundary, writes nothing back, and goes on
+// as a parallel turn on a copy holding its work so far, under the same traceId; its work is placed into the
+// session, as `resultDetail` says, when it settles.
+
+const principal: Principal = { id: 'tester', type: 'user' };
+
+function memStore(seed: Session): Store<Session> & { peek(id: string): Session | undefined } {
+  const m = new Map<string, Session>([[seed.id, seed]]);
+  let v = 0;
+  const bump = (doc: Session): Session => ({ ...doc, version: String(++v) });
+  return {
+    peek: id => m.get(id),
+    get: async id => m.get(id) ?? null,
+    set: async (id, val) => { m.set(id, bump(val)); },
+    cas: async (id, expected, next) => {
+      const cur = m.get(id) ?? null;
+      if (cur === null || cur.version !== expected) return { ok: false, current: cur };
+      const doc = bump(next);
+      m.set(id, doc);
+      return { ok: true, doc };
+    },
+    delete: async () => { throw new Error('delete unused'); },
+    query: async () => { throw new Error('query unused'); },
+  };
+}
+
+function gate(): { open: () => void; wait: Promise<void> } {
+  let open = (): void => {};
+  const wait = new Promise<void>(r => { open = r; });
+  return { open, wait };
+}
+
+function registry(...tools: Tool[]): ToolRegistry {
+  const map = new Map<string, Tool>(tools.map(t => [t.name, t]));
+  return {
+    register: t => { map.set(t.name, t); },
+    remove: n => { map.delete(n); },
+    resolve: n => map.get(n) ?? null,
+    list: () => [...map.values()],
+    removeByPlugin: () => {},
+    watch: async function* () {},
+  };
+}
+
+const textOf = (m: Pick<Message, 'content'>): string =>
+  m.content.filter((c): c is Extract<MessageContent, { type: 'text' }> => c.type === 'text').map(c => c.text).join(' ');
+const userText = (msgs: Message[]): string => textOf(msgs.findLast(m => m.role === 'user') ?? { content: [] });
+const submit = (text: string) => [{ type: 'text' as const, text }];
+
+interface Rig {
+  sid:     string;
+  store:   ReturnType<typeof memStore>;
+  runner:  SessionRunner;
+  events:  PipelineEvent[];
+  // Each provider call's messages, by the request it answers.
+  seen:    Map<string, Message[][]>;
+  // The `work` turn's tool call has started, and is held until `release`.
+  started: ReturnType<typeof gate>;
+  release: ReturnType<typeof gate>;
+  // Hold `work`'s answer after its tool call, `second`'s answer, and a parallel `Q`'s.
+  workAnswer:   ReturnType<typeof gate>;
+  secondAnswer: ReturnType<typeof gate>;
+  qAnswer:      ReturnType<typeof gate>;
+  hooks:   HookRegistry;
+  until:   (pred: (ev: PipelineEvent) => boolean) => Promise<PipelineEvent>;
+}
+
+// `work…` calls a tool once (`slow`, or whichever its text names after a colon), then answers; `second`
+// answers at once; `Q…` is a parallel submission. Every call books one unit of spend.
+function rig(extraTools: Tool[] = []): Rig {
+  const session = createSession();
+  const store   = memStore(session);
+  const seen    = new Map<string, Message[][]>();
+  const started = gate(), release = gate(), workAnswer = gate(), secondAnswer = gate(), qAnswer = gate();
+  const slow: Tool = {
+    name: 'slow', description: 'blocks until released', inputSchema: { type: 'object' },
+    executor: { execute() { return (async function* () {
+      started.open();
+      yield { type: 'marker' as const, creator: 'test-record', data: { kept: true } };
+      await release.wait;
+      yield { type: 'result' as const, value: { found: 'the answer' } };
+    })(); } },
+  };
+  const provider: ProviderAdapter = {
+    name: 'fake',
+    async health() { return { ok: true } as never; },
+    complete(messages, _config, _tools, signal): AsyncIterable<CompletionEvent> {
+      // A held answer gives up when the turn is stopped, as a real provider's stream does.
+      const held = (g: Promise<void>): Promise<void> => Promise.race([g, new Promise<void>((_, reject) => {
+        if (signal.aborted) reject(new Error('aborted'));
+        signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+      })]);
+      const asked = userText(messages);
+      seen.set(asked, [...(seen.get(asked) ?? []), messages]);
+      return (async function* () {
+        yield { type: 'usage', inputTokens: 1, outputTokens: 1 };
+        if (asked.startsWith('work')) {
+          // Markers reach an adapter, which is what elides them.
+          if (messages.findLast(m => m.role !== 'marker')?.role === 'tool') {
+            await held(workAnswer.wait);
+            yield { type: 'text-delta', delta: 'work done' };
+          } else {
+            yield { type: 'tool-call', id: 'c1', name: /^work:(\w+)/.exec(asked)?.[1] ?? 'slow', input: {} };
+          }
+        } else if (asked.startsWith('second')) {
+          await held(secondAnswer.wait);
+          yield { type: 'text-delta', delta: 'second done' };
+        } else {
+          await held(qAnswer.wait);
+          yield { type: 'text-delta', delta: 'A' };
+        }
+        yield { type: 'done' };
+      })();
+    },
+  };
+  const config: ProviderConfig = { name: 'fake', module: 'fake', model: 'fake' };
+  const hooks  = new HookRegistry();
+  const runner = createSessionRunner({
+    store, hooks,
+    resolveProvider: async () => ({ adapter: provider, config }),
+    tools: registry(slow, ...extraTools),
+    loadPlugin: async () => { throw new Error('loadPlugin unused'); },
+    unloadPlugin: async () => false,
+  });
+
+  const events: PipelineEvent[] = [];
+  const waiters: Array<{ pred: (ev: PipelineEvent) => boolean; resolve: (ev: PipelineEvent) => void }> = [];
+  void (async () => {
+    const view = await runner.open({ sessionId: session.id, signal: new AbortController().signal });
+    for await (const ev of view.events) {
+      events.push(ev);
+      for (const w of waiters.splice(0)) { if (w.pred(ev)) w.resolve(ev); else waiters.push(w); }
+    }
+  })();
+  const until = (pred: (ev: PipelineEvent) => boolean): Promise<PipelineEvent> => {
+    const had = events.find(pred);
+    return had !== undefined ? Promise.resolve(had) : new Promise(resolve => { waiters.push({ pred, resolve }); });
+  };
+  return { sid: session.id, store, runner, events, seen, started, release, workAnswer, secondAnswer, qAnswer, hooks, until };
+}
+
+const ask = (r: Rig, text: string, extra: { mode?: 'queue' | 'parallel' | 'interrupt'; prompt?: PromptFn; resultDetail?: 'full' | 'conclusion' } = {}) =>
+  r.runner.open({ sessionId: r.sid, signal: new AbortController().signal, content: submit(text), provider: 'fake', principal, ...extra });
+
+const settled = async (r: Rig): Promise<void> => {
+  for (let i = 0; i < 200 && r.runner.status(r.sid).busy; i++) await new Promise(res => setTimeout(res, 5));
+  assert.equal(r.runner.status(r.sid).busy, false, 'the session settles');
+};
+
+const roles = (s: Session | undefined): string[] => (s?.messages ?? []).map(m => `${m.role}:${textOf(m) || m.content.map(c => c.type).join(',')}`);
+
+test('a detach lands at the round boundary: the tool call in flight finishes, and nothing of the turn is written back', { timeout: 10000 }, async () => {
+  const r = rig();
+  let screens = 0, followups = 0;
+  r.hooks.register({ on: 'screen',   pluginName: 'count', handler: async () => { screens++; return undefined; } });
+  r.hooks.register({ on: 'followup', pluginName: 'count', handler: async () => { followups++; return undefined; } });
+
+  const { traceId } = await ask(r, 'work');
+  await r.started.wait;
+  assert.deepEqual(r.runner.detach(r.sid), { outcome: 'pending', traceId });
+  // Asking again changes nothing.
+  assert.deepEqual(r.runner.detach(r.sid, { traceId }), { outcome: 'pending', traceId });
+  r.release.open();
+  await r.until(ev => ev.type === 'detach' && ev.state === 'detached' && ev.traceId === traceId);
+
+  // The parent holds nothing of it, and is free: the next question runs at once.
+  assert.deepEqual(roles(r.store.peek(r.sid)), []);
+  assert.equal(r.runner.status(r.sid).parallel, 1);
+  assert.deepEqual(r.runner.detach(r.sid, { traceId }), { outcome: 'parallel', traceId });
+  const second = await ask(r, 'second');
+  await r.until(ev => ev.type === 'usage' && ev.traceId === second.traceId);
+
+  // The continuation saw the tool's result, which the parent turn's round never got to read.
+  r.workAnswer.open();
+  await r.until(ev => ev.type === 'merged' && ev.traceId === traceId);
+  const cont = r.seen.get('work')!.at(-1)!;
+  assert.equal(cont.findLast(m => m.role !== 'marker')!.role, 'tool');
+  r.secondAnswer.open();
+  await settled(r);
+
+  // Placed ahead of the turn running when it settled — where the history it was generated against ends.
+  assert.deepEqual(roles(r.store.peek(r.sid)), [
+    'user:work', 'assistant:tool-call', 'tool:tool-result', 'marker:marker', 'assistant:work done',
+    'user:second', 'assistant:second done',
+  ]);
+  // One screen and one followup per turn, detached or not.
+  assert.equal(screens, 2);
+  assert.equal(followups, 2);
+  // The spend before the detach and after it both land on the head.
+  const head = r.store.peek(r.sid)!.messages[0]!;
+  assert.equal(head.traceId, traceId);
+  assert.equal(head.activity?.filter(e => e.kind === 'call').length, 2);
+  // The detach was no terminal: the turn has exactly one, its continuation's `done`, after it.
+  const mine  = r.events.filter(ev => 'traceId' in ev && ev.traceId === traceId);
+  const ends  = mine.filter(ev => ev.type === 'done' || ev.type === 'aborted' || ev.type === 'error' || ev.type === 'cancelled');
+  assert.deepEqual(ends.map(ev => ev.type), ['done']);
+  assert.ok(mine.findIndex(ev => ev.type === 'detach' && ev.state === 'detached') < mine.indexOf(ends[0]!));
+});
+
+test('resultDetail conclusion places the head, its markers, the trail wrapped, and the final reply', { timeout: 10000 }, async () => {
+  const r = rig();
+  const { traceId } = await ask(r, 'work');
+  await r.started.wait;
+  r.runner.detach(r.sid, { resultDetail: 'conclusion' });
+  r.release.open();
+  r.workAnswer.open();
+  await settled(r);
+  const msgs = r.store.peek(r.sid)!.messages;
+  assert.deepEqual(roles(r.store.peek(r.sid)), ['user:work', 'marker:marker', 'marker:marker', 'assistant:work done']);
+  const [record, trail] = [msgs[1]!.content[0]!, msgs[2]!.content[0]!];
+  assert.equal(record.type === 'marker' && record.creator, 'test-record');
+  assert.ok(trail.type === 'marker' && trail.creator === 'matbot-trail');
+  const data = trail.data as { traceId: string; messages: Message[] };
+  assert.equal(data.traceId, traceId);
+  assert.deepEqual(data.messages.map(m => m.role), ['assistant', 'tool']);
+});
+
+test('a parallel submission with resultDetail conclusion is wrapped the same way', { timeout: 10000 }, async () => {
+  const r = rig();
+  r.release.open();
+  r.workAnswer.open();
+  const second = await ask(r, 'second');
+  await r.until(ev => ev.type === 'usage' && ev.traceId === second.traceId);
+  const w = await ask(r, 'work', { mode: 'parallel', resultDetail: 'conclusion' });
+  await r.until(ev => ev.type === 'merged' && ev.traceId === w.traceId);
+  r.secondAnswer.open();
+  await settled(r);
+  assert.deepEqual(roles(r.store.peek(r.sid)), [
+    'user:work', 'marker:marker', 'marker:marker', 'assistant:work done', 'user:second', 'assistant:second done',
+  ]);
+});
+
+test('stop cancels a pending detach: the turn stops and commits as any stopped turn', { timeout: 10000 }, async () => {
+  const r = rig();
+  const { traceId } = await ask(r, 'work');
+  await r.started.wait;
+  r.runner.detach(r.sid);
+  r.runner.stop(r.sid);
+  r.release.open();
+  await settled(r);
+  assert.ok(r.events.some(ev => ev.type === 'detach' && ev.state === 'dropped' && ev.traceId === traceId));
+  assert.ok(!r.events.some(ev => ev.type === 'detach' && ev.state === 'detached'));
+  assert.ok(r.events.some(ev => ev.type === 'aborted' && ev.traceId === traceId));
+  assert.equal(roles(r.store.peek(r.sid))[0], 'user:work');
+});
+
+test('a turn that answers before its next round boundary is not detached; a finished one is refused', { timeout: 10000 }, async () => {
+  const r = rig();
+  let followups = 0;
+  r.hooks.register({ on: 'followup', pluginName: 'count', handler: async () => { followups++; return undefined; } });
+  // `second` answers in its first round, so it never reaches another boundary.
+  const { traceId } = await ask(r, 'second');
+  await r.until(ev => ev.type === 'usage' && ev.traceId === traceId);
+  assert.deepEqual(r.runner.detach(r.sid), { outcome: 'pending', traceId });
+  r.secondAnswer.open();
+  await r.until(ev => ev.type === 'detach' && ev.state === 'dropped' && ev.traceId === traceId);
+  await settled(r);
+  assert.ok(!r.events.some(ev => ev.type === 'detach' && ev.state === 'detached'));
+  assert.ok(r.events.some(ev => ev.type === 'done' && ev.traceId === traceId));
+  assert.equal(followups, 1);
+  assert.deepEqual(roles(r.store.peek(r.sid)), ['user:second', 'assistant:second done']);
+  assert.deepEqual(r.runner.detach(r.sid, { traceId }), { outcome: 'refused', reason: 'That turn has already finished: only a running turn can be detached.' });
+  assert.deepEqual(r.runner.detach(r.sid), { outcome: 'refused', reason: 'Nothing is running in this session to detach.' });
+});
+
+test('stop leaves parallel turns running; abort does not', { timeout: 10000 }, async () => {
+  const r = rig();
+  await ask(r, 'work');
+  await r.started.wait;
+  r.runner.detach(r.sid);
+  r.release.open();
+  const det = await r.until(ev => ev.type === 'detach' && ev.state === 'detached');
+  r.runner.stop(r.sid);
+  assert.equal(r.runner.status(r.sid).parallel, 1);
+  r.workAnswer.open();
+  await r.until(ev => ev.type === 'merged' && ev.traceId === det.traceId);
+  await settled(r);
+  assert.equal(roles(r.store.peek(r.sid)).at(-1), 'assistant:work done');
+
+  // `abort` stops it, and what it did is placed with a note where the reply would be.
+  const r2 = rig();
+  await ask(r2, 'work');
+  await r2.started.wait;
+  r2.runner.detach(r2.sid);
+  r2.release.open();
+  await r2.until(ev => ev.type === 'detach' && ev.state === 'detached');
+  await r2.until(ev => ev.type === 'usage' && r2.events.filter(e => e.type === 'usage').length === 2);
+  r2.runner.abort(r2.sid);
+  await settled(r2);
+  const tail = roles(r2.store.peek(r2.sid));
+  assert.equal(tail[0], 'user:work');
+  assert.match(tail.at(-1)!, /^assistant:\(No reply — this message's parallel turn was stopped/);
+});
+
+test('refused while the running turn has a prompt open, but not for one open in a parallel turn beside it', { timeout: 10000 }, async () => {
+  const asking: Tool = {
+    name: 'asker', description: 'asks', inputSchema: { type: 'object' },
+    executor: { execute(_input, ctx) { return (async function* () {
+      yield { type: 'result' as const, value: await ctx.prompt('ok?') };
+    })(); } },
+  };
+  const r = rig([asking]);
+  const answered = gate();
+  let questions = 0;
+  const prompt = (async () => { questions++; await answered.wait; return 'yes'; }) as unknown as PromptFn;
+  await ask(r, 'work:asker', { prompt });
+  for (let i = 0; i < 100 && questions === 0; i++) await new Promise(res => setTimeout(res, 5));
+  assert.deepEqual(r.runner.detach(r.sid), { outcome: 'refused', reason: 'Answer the prompt before detaching this operation.' });
+  answered.open();
+  r.workAnswer.open();
+  await settled(r);
+
+  // A prompting parallel turn beside the running one does not block it.
+  const r2 = rig([asking]);
+  r2.qAnswer.open();
+  const held = gate();
+  const parallelPrompt = (async () => { await held.wait; return 'yes'; }) as unknown as PromptFn;
+  const { traceId } = await ask(r2, 'work');
+  await r2.started.wait;
+  await ask(r2, 'work:asker', { mode: 'parallel', prompt: parallelPrompt });
+  for (let i = 0; i < 100 && !r2.runner.status(r2.sid).prompting; i++) await new Promise(res => setTimeout(res, 5));
+  assert.equal(r2.runner.status(r2.sid).prompting, true);
+  assert.deepEqual(r2.runner.detach(r2.sid), { outcome: 'pending', traceId });
+  r2.release.open();
+  held.open();
+  r2.workAnswer.open();
+  await settled(r2);
+});
+
+test('a turn detaches itself from its own tool call without waiting for it, and lands at the next boundary', { timeout: 10000 }, async () => {
+  let result: unknown;
+  let rr: Rig | undefined;
+  const self: Tool = {
+    name: 'self', description: 'detaches its turn', inputSchema: { type: 'object' },
+    executor: { execute(_input, ctx) { return (async function* () {
+      const head = ctx.session.messages.findLast(m => m.role === 'user')!;
+      result = rr!.runner.detach(ctx.session.id, { traceId: head.traceId });
+      yield { type: 'result' as const, value: result };
+    })(); } },
+  };
+  const r = rr = rig([self]);
+  const { traceId } = await ask(r, 'work:self');
+  await r.until(ev => ev.type === 'detach' && ev.state === 'detached');
+  assert.deepEqual(result, { outcome: 'pending', traceId });
+  assert.deepEqual(roles(r.store.peek(r.sid)), []);
+  r.workAnswer.open();
+  await settled(r);
+  assert.equal(roles(r.store.peek(r.sid)).at(-1), 'assistant:work done');
+});
+
+test('an interrupt while a detach is pending waits for it, then runs as an ordinary submission', { timeout: 10000 }, async () => {
+  const r = rig();
+  const { traceId } = await ask(r, 'work');
+  await r.started.wait;
+  r.runner.detach(r.sid);
+  const second = await ask(r, 'second', { mode: 'interrupt' });
+  assert.ok(!r.events.some(ev => ev.type === 'steer'));
+  r.release.open();
+  await r.until(ev => ev.type === 'detach' && ev.state === 'detached' && ev.traceId === traceId);
+  r.secondAnswer.open();
+  await r.until(ev => ev.type === 'done' && ev.traceId === second.traceId);
+  r.workAnswer.open();
+  await settled(r);
+  // Nothing running when the detached turn settled, so it went at the tail.
+  assert.deepEqual(roles(r.store.peek(r.sid)), [
+    'user:second', 'assistant:second done',
+    'user:work', 'assistant:tool-call', 'tool:tool-result', 'marker:marker', 'assistant:work done',
+  ]);
+});
+
+test('a parallel turn cut at a turn that is then detached is placed where that turn\'s history now ends', { timeout: 10000 }, async () => {
+  const r = rig();
+  await ask(r, 'work');
+  await r.started.wait;
+  // Cut at `work`'s head, and settling only after `work` is detached and `second` is running.
+  const q = await ask(r, 'Q?', { mode: 'parallel' });
+  r.runner.detach(r.sid);
+  r.release.open();
+  await r.until(ev => ev.type === 'detach' && ev.state === 'detached');
+  const second = await ask(r, 'second');
+  await r.until(ev => ev.type === 'usage' && ev.traceId === second.traceId);
+  r.qAnswer.open();
+  await r.until(ev => ev.type === 'merged' && ev.traceId === q.traceId);
+  r.secondAnswer.open();
+  await r.until(ev => ev.type === 'done' && ev.traceId === second.traceId);
+  r.workAnswer.open();
+  await settled(r);
+  // Without being moved, it would have waited for `second` to end and gone after it.
+  assert.deepEqual(roles(r.store.peek(r.sid)), [
+    'user:Q?', 'assistant:A',
+    'user:second', 'assistant:second done',
+    'user:work', 'assistant:tool-call', 'tool:tool-result', 'marker:marker', 'assistant:work done',
+  ]);
+});

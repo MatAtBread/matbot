@@ -5,7 +5,7 @@ import type {
   PermissionGate, FailureClass,
 } from './types.js';
 import type { MatbotPlugin } from './plugin.js';
-import type { ToolPresenter, SessionAppender, TurnToolSource } from '@matatbread/matbot-plugin-api';
+import type { ToolPresenter, SessionAppender, TurnToolSource, DeferredScreen } from '@matatbread/matbot-plugin-api';
 import { recordSpan, recordUsage, withUsageSite, scopeIterable, callFrame, callFramesOf } from '@matatbread/matbot-plugin-api/host';
 import { HookRegistry } from './hooks.js';
 import { appendMessage, createMessage } from './session.js';
@@ -192,8 +192,36 @@ export interface RunSessionOpts {
    * announce as `merged`; `undefined` ⇒ nothing arrived. Where they go is the caller's decision.
    */
   interject?:     (session: Session) => { session: Session; merged: string[] } | undefined;
+  /**
+   * Consulted at the top of every round, after the abort and round-limit checks: an id from `requested`
+   * detaches the turn there. The session is written back cut short before that message (the turn's head),
+   * so nothing of the turn is committed, `carry` is handed what lives only in this call and the turn's whole
+   * copy, and the call returns after `detach` (`detached`) with no terminal: the turn is not over, and its
+   * terminal is the continuation's. The round top because it is where every tool call so far has its
+   * result, so the copy is whole wire and the call in flight when the detach was asked for has finished.
+   */
+  detach?:        { requested(): string | undefined; carry(state: TurnCarry, copy: Session): void };
+  /** This call continues a turn detached from another (`detach`, above), on that turn's copy: `screen` is
+   *  not run again, since it ran once for the turn, and what it and the rounds so far left is taken from
+   *  here instead. */
+  resume?:        TurnCarry;
   loadPlugin:     (specifier: string, prompt?: PromptFn, refresh?: boolean) => Promise<MatbotPlugin>;
   unloadPlugin:   (specifier: string) => Promise<boolean>;
+}
+
+/**
+ * A turn's state that exists only inside its `runSession` call, handed from a detached turn to the call that
+ * continues it, so the continuation is the same turn rather than a new one: what `screen` returned (its
+ * hooks run once per turn — a trigger's side effects would happen twice, a durable fold land twice — and
+ * the turn tools it offered must still be offered), the rounds already spent against `maxRounds`, and the
+ * media tools handed the model.
+ */
+export interface TurnCarry {
+  ephemeral:   MessageContent[];
+  deferred:    DeferredScreen[];
+  tools:       TurnToolSource[];
+  rounds:      number;
+  attachments: Map<string, Message>;
 }
 
 // Yields TurnEvent, not PipelineEvent: a single turn never produces the session-level `idle` — that is
@@ -239,7 +267,10 @@ export async function* runSession(opts: RunSessionOpts): AsyncIterable<TurnEvent
 
   // ── 1. screen — once per turn: shape/abort the incoming submission ──────────
 
-  const screen = await hookReg.runScreen({ session, config, signal, prompt: promptFn });
+  // A continuation's turn was screened before it was detached, and what that left is carried here.
+  const screen: Awaited<ReturnType<HookRegistry['runScreen']>> = opts.resume !== undefined
+    ? { session, ephemeral: opts.resume.ephemeral, durable: [], markers: [], deferred: opts.resume.deferred, tools: opts.resume.tools }
+    : await hookReg.runScreen({ session, config, signal, prompt: promptFn });
   session = screen.session;
   if (screen.abort) {
     // Hook-failure (and any other screen-injected) markers carried live, even on abort, so a
@@ -275,7 +306,7 @@ export async function* runSession(opts: RunSessionOpts): AsyncIterable<TurnEvent
   // injectedEphemeral (a pump-supplied retract-redo's context) leads, then screen's own — both share
   // the identical tail-fold path below. Mutable: a raced screen verdict (below) folds its correction
   // in here when it fires, and the loop re-runs with it.
-  let ephemeral = [...(opts.injectedEphemeral ?? []), ...screen.ephemeral];
+  let ephemeral = opts.resume !== undefined ? screen.ephemeral : [...(opts.injectedEphemeral ?? []), ...screen.ephemeral];
 
   // Raced screen verdicts (see DeferredScreen): claimed — synchronously, never awaited — at each of the
   // three loop edges (before generating, mid-stream, and pre-commit). Claiming is one step, so the three
@@ -337,11 +368,11 @@ export async function* runSession(opts: RunSessionOpts): AsyncIterable<TurnEvent
   // Rounds already run against this provider, where a round is one provider call plus the tool batch it
   // asked for. Compared against the provider profile's own `maxRounds` — a spend ceiling denominated in
   // the unit spend varies by. Absent ⇒ unbounded (`?? Infinity`), the historical behaviour.
-  let round = 0;
+  let round = opts.resume?.rounds ?? 0;
 
   // Tool-supplied media, keyed by the tool message it answers — see the `model-content` ToolEvent.
   // Turn-scoped and wire-only: it is spliced into the outgoing copy below and dies with this call.
-  const attachments = new Map<string, Message>();
+  const attachments = new Map<string, Message>(opts.resume?.attachments);
 
   // User-attached media, keyed by the message whose `file-ref` blocks it replaces. The mirror of
   // `attachments` — same splice, different source and different placement: tool media is *pinned after*
@@ -366,6 +397,26 @@ export async function* runSession(opts: RunSessionOpts): AsyncIterable<TurnEvent
       const reason = `round-limit: provider "${config.provider}" allows ${providerConfig.maxRounds} rounds per turn`;
       yield* end({ type: 'aborted', reason, session, traceId });
       return;
+    }
+
+    // Before this round's interject pull, which the cut below makes itself: anything placed into the turn
+    // is ahead of its head, so it is in what is written back as well as in the copy that goes on.
+    const detach = opts.detach;
+    const cutAt  = detach?.requested();
+    if (detach !== undefined && cutAt !== undefined) {
+      const late = opts.interject?.(session);
+      if (late !== undefined) session = late.session;
+      const at = session.messages.findIndex(m => m.id === cutAt);
+      if (at >= 0) {
+        await store.set(session.id, { ...session, messages: session.messages.slice(0, at) });
+        if (late !== undefined) for (const from of late.merged) yield { type: 'merged', traceId: from, into: traceId };
+        detach.carry({ ephemeral, deferred, tools: turnToolSources, rounds: round, attachments }, session);
+        yield { type: 'detach', state: 'detached', traceId };
+        return;
+      }
+      // Its head is not in this copy, so there is nothing to cut at: the turn goes on here, and the late
+      // pull is simply this round's.
+      if (late !== undefined) for (const from of late.merged) yield { type: 'merged', traceId: from, into: traceId };
     }
     round += 1;
 

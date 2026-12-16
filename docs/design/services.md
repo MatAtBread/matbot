@@ -117,7 +117,9 @@ span goes on `merges` as well, so the running turn takes it into its own in-memo
 whole-document write-back carries it instead of erasing it; `end` does a final `interject` pull, being the
 funnel every exit passes through, for the turn that is aborted inside that same tool call and so reaches
 no further boundary. The three placement paths — `placeNow`, `interjectInto`, `drainMerges` — are mutually
-idempotent on its head's message id, and exactly one announces `merged`. The turn's own partial output is
+idempotent on its head's message id, and exactly one announces `merged`. A detached turn is the same parallel turn, placed the
+same way; its anchor, and that of a parallel turn cut at a head since detached, is whichever turn runs when it
+settles (turns.md, *Detach*). The turn's own partial output is
 a different thing and stays unpersisted: it is genuinely incomplete, and a crash must not commit half a
 turn.
 

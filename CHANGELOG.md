@@ -9,6 +9,28 @@ filled**, and **Bug fixes** cover `core` (the contract consumers depend on);
 **Optional** covers new or updated plugins, frontends, and apps — more likely to
 churn and less likely to affect a consumer who doesn't use them.
 
+## Unreleased
+
+### Breaking changes
+
+- **`SessionRunner` gains `stop` and `detach`** (below), which another implementation of it must add.
+
+### API gaps filled
+
+- **`SessionRunner.detach(sessionId, { traceId?, resultDetail? })` moves the running turn out of the way.** It
+  stops at its next round boundary, after the tool call in flight, writes nothing back, and goes on as a
+  parallel turn on a copy holding its work so far; the session is free for the next question at once. It never
+  waits, so a turn's own tool call can ask it, and is refused while the turn has a prompt open. Reported on the
+  session's events as `detach` (`pending`, then `detached` or `dropped`). That is no terminal: the turn goes
+  on under the same traceId and ends on its own `done`, `aborted` or `error`, so a consumer that knows
+  nothing of detaching sees a turn that took longer. Screen hooks are not run again for the continuation,
+  and followup runs once for the turn.
+- **`resultDetail: 'conclusion'`** on `detach` and on a `parallel` submission places only the head and the
+  final reply as messages, with the rest of the span wrapped in one `matbot-trail` marker that no model is
+  sent; markers in the span are placed in their own right. `full` (the default) is unchanged.
+- **`SessionRunner.stop`** ends the running turn and the queue and leaves parallel turns running, where
+  `abort` ends those too.
+
 ## 0.5.5
 
 ### API gaps filled

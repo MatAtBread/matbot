@@ -1,4 +1,5 @@
-import type { Message, MessageContent, Principal, PromptFn, PipelineEvent, TurnEntry } from './types.js';
+import type { Message, MessageContent, Principal, PromptFn, PipelineEvent, ResultDetail } from './types.js';
+import type { TurnCarry } from './runner.js';
 
 // What the session runner keeps per session, and the channel a subscriber reads it through. Plain data and
 // the two ways an event reaches subscribers; the runner (session-runner.ts) and the parallel-reply
@@ -29,8 +30,25 @@ export interface QueuedItem {
   // turn with no new message, a steer introduces a new user message).
   injectEphemeral?: MessageContent[];
   prompt?:     PromptFn;
+  // How many of `prompt`'s questions are open, shared with the wrapper counting them (and carried with the
+  // prompt onto a redo): a detach of this item's turn is refused while one is, because a call in the turn
+  // is awaiting the answer. The session-wide count cannot say which turn asked.
+  asking?:     { n: number };
   // Stamped on the user message this item persists as (`SubmitOpenOpts.metadata`).
   metadata?:   Record<string, unknown>;
+  // Present ⇒ this item CONTINUES a turn detached from another runner, on that turn's copy: like a redo it
+  // adds no user message (`head` is the turn's own), and `carry` stands in for its `screen` and rounds.
+  resume?:     { head: { id: string; request: string }; carry: TurnCarry };
+}
+
+// A turn running beside the session — submitted `parallel`, or detached from it.
+export interface ParallelRun {
+  // Its own replay: it outlives the running turn's, which is cleared at every boundary.
+  replay: PipelineEvent[];
+  stop:   AbortController;
+  // Every turn its nested runner has started: its own traceId, then any resubmission's, whose traceId is
+  // not the one it is keyed by. A tool call made in any of them is this parallel turn's.
+  traces: Set<string>;
 }
 
 // A parallel turn's write-back: its submission and everything the turn produced, ready to place. Built
@@ -68,6 +86,9 @@ export interface SessionState {
   // interrupt name the turn it is yielding, so a frontend correlates the `steer` event's
   // `interruptedTraceId` with the `aborted` (reason 'steer') it is about to see.
   runningTraceId: string | undefined;
+  // The item that turn is running, set and cleared with `runningTraceId`: what a detach is matched against
+  // (its root as well as its own traceId) and whose prompt it asks about.
+  current:     QueuedItem | undefined;
   ac:          AbortController | undefined;
   subscribers: Set<Sink>;
   // Events of the *current* turn, replayed to a subscriber that joins mid-turn. Cleared at each
@@ -76,7 +97,12 @@ export interface SessionState {
   // ── parallel turns (`mode: 'parallel'`) ──
   // Each in flight, by traceId: its own replay (it outlives the running turn's, which is cleared at every
   // boundary) and how to stop it.
-  parallel:    Map<string, { replay: PipelineEvent[]; stop: AbortController }>;
+  parallel:    Map<string, ParallelRun>;
+  // A detach asked of the running turn (`traceId`), landing at its next round boundary. Dies with the turn.
+  detach:      { traceId: string; resultDetail: ResultDetail } | undefined;
+  // Heads of turns detached from this session, which are no longer in it: a parallel reply whose copy was
+  // cut at one belongs where that turn's history now ends, ahead of whatever runs next.
+  detachedHeads: Set<string>;
   // Settled replies awaiting placement. Drained by whichever holder reaches a safe point first: the
   // running turn at its next round boundary (`interject`), else the pump between turns. Never the
   // SessionAppender — that writes at the quiescent edge, which cannot arrive until the pump's whole

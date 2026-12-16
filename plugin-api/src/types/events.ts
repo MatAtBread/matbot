@@ -10,7 +10,9 @@ import type { FailureClass } from '../errors.js';
  * on (see `SessionRunner`), and every arm here carries it. Grouped by what a consumer does with them:
  * streamed model output, tool progress, live delivery of something already persisted, and the terminals.
  *
- * A turn ends with **exactly one** terminal: `done`, `aborted` (interrupted mid-flight), or `error`.
+ * A turn ends with **exactly one** terminal: `done`, `aborted` (interrupted mid-flight) or `error`. A turn
+ * detached from the session (`detach`, `detached`) has not ended: it goes on beside the session under the
+ * same traceId, and its terminal is the one it ends on there.
  */
 export type TurnEvent =
   // ── streamed model output ──
@@ -70,6 +72,14 @@ export type TurnEvent =
   // it landed: the pair went into that turn's history, ahead of its user message (where the copy it ran
   // on ended), at a round boundary. Absent ⇒ nothing was running and it was appended.
   | { type: 'merged';         traceId: string; into?: string }
+  // A detach of the running turn (`SessionRunner.detach`) was asked for (`pending`: it lands at the turn's
+  // next round boundary) or will not happen after all (`dropped`: the turn finished its rounds first, or
+  // was stopped), or has landed (`detached`): nothing of the turn was written back (the session's history
+  // ends before its user message), and it goes on as a `parallel` turn under this same `traceId`, whose
+  // events follow, whose terminal is this turn's, and whose work is placed into the session, as any
+  // parallel turn's, when it settles. Not a terminal, so a consumer that knows nothing of detaching sees
+  // a turn that took longer.
+  | { type: 'detach';         state: 'pending' | 'dropped' | 'detached'; traceId: string }
 
   // ── terminals: exactly one per turn ──
   | { type: 'done';           session: Session;       traceId: string }
