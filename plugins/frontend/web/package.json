@@ -61,6 +61,7 @@
     "@matatbread/matbot-edit-session": "workspace:^",
     "@matatbread/matbot-triggers": "workspace:^",
     "@matatbread/matbot-tool-workspace": "workspace:^",
-    "@matatbread/matbot-storage-profiles": "workspace:^"
+    "@matatbread/matbot-storage-profiles": "workspace:^",
+    "@matatbread/matbot-media-query": "workspace:^"
   }
 }

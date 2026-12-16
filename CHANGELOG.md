@@ -160,6 +160,11 @@ churn and less likely to affect a consumer who doesn't use them.
   (`FileStore.query`, the namespace ANDed in), so "the files this conversation wrote" is
   `{ op: 'eq', field: 'sessionId', value }`: newest first by default, `limit` 50 by default and at most 500, `0`
   to count, and a refusal points into the query as written.
+- **`frontend-web`: the conversation's files, from the header.** A paperclip left of Share lists the workspace
+  files a turn of the open conversation wrote (`workspace_action` `query`) and what was attached to it
+  (`media_action` `query`), each by `sessionId`; a half whose tool is not loaded says "unavailable". A pick
+  opens at the URL `url_for_resource` gives, in a tab opened on the click so no popup blocker stops it.
+  In-process, where that tool is not registered, the transport's own `openFile` / `mediaUrl` open it.
 
 ## 0.5.4
 

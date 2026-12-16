@@ -1,11 +1,6 @@
-import type { MatbotPluginSpec, MatbotMachine, Tool, ToolContext, ToolContract, ToolResultOf, ToolRegistry } from '@matatbread/matbot-plugin-api';
+import type { MatbotPluginSpec, MatbotMachine, Tool, ToolContext, ToolResultOf, ToolRegistry } from '@matatbread/matbot-plugin-api';
 import { PLUGIN_API_VERSION }                from '@matatbread/matbot-plugin-api';
-
-declare module '@matatbread/matbot-plugin-api' {
-  interface ToolContracts {
-    url_for_resource: ToolContract<{ url: string | null }, { name: string }>;  // a server-relative URL PATH for the file, or null if not publicly viewable
-  }
-}
+import type {}                            from './contracts.js';
 import { createWebServer, defaultWebPrincipal, headerPrincipal, urlPrincipal } from './server.js';
 import process                               from 'node:process';
 

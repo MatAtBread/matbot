@@ -322,6 +322,9 @@ importers:
       '@matatbread/matbot-edit-session':
         specifier: workspace:^
         version: link:../../edit-session
+      '@matatbread/matbot-media-query':
+        specifier: workspace:^
+        version: link:../../media-query
       '@matatbread/matbot-plugin-api':
         specifier: workspace:^
         version: link:../../../plugin-api

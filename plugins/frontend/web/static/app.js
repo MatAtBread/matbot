@@ -193,6 +193,7 @@ const chatHeaderEl   = document.getElementById('chat-header');
 const inputAreaEl    = document.getElementById('input-area');
 const chatTitleEl    = document.getElementById('chat-title');
 const shareBtn       = document.getElementById('share-btn');
+const filesBtn       = document.getElementById('files-btn');
 const inputEl        = document.getElementById('input');
 const sendBtn        = document.getElementById('send-btn');
 const stopBtn        = document.getElementById('stop-btn');
@@ -744,7 +745,7 @@ async function hideSession(id) {
     if (id === currentSessionId) {
       currentSessionId = sessions[0]?.id ?? null;
       if (currentSessionId) { await openSession(currentSessionId); return; }
-      updateShareBtn();
+      updateHeaderBtns();
       showEmpty();
       setBusyState(false);
       if (chatHeaderEl) chatTitleEl.textContent = '';
@@ -3834,6 +3835,7 @@ async function submit(content, concat = false, mode = currentSteerMode()) {
   if (!currentSessionId) {
     const { id } = await apiNewSession();
     currentSessionId = id;
+    updateHeaderBtns();
   }
   // Ensure the persistent event stream is bound to this session before we enqueue, so the turn's
   // events have a consumer (covers the just-created session and the "New session" button path).
@@ -5226,7 +5228,7 @@ async function initProfiles() {
   catch { return; }                                   // tool absent ⇒ no profile-aware storage ⇒ feature off
 
   profilesActive = true;                               // storage is profile-aware ⇒ the sharing UI can appear
-  updateShareBtn();
+  updateHeaderBtns();
 
   const btn   = document.getElementById('profile-btn');
   const menu  = document.getElementById('profile-menu');
@@ -5400,7 +5402,7 @@ function withdrawProfiles() {
   const menu = document.getElementById('profile-menu');
   if (btn)  btn.hidden  = true;
   if (menu) menu.hidden = true;
-  updateShareBtn();
+  updateHeaderBtns();
   refreshSessions();
   loadFiles();
 }
@@ -5409,9 +5411,11 @@ function withdrawProfiles() {
 // The share button is capability-gated on the same `profile` tool as the profile selector, and only
 // appears once a session is open (there's nothing to share otherwise). Clicking pops a small menu of
 // target profiles (those that isolate `sessions`, minus the active one) and POSTs `share` per pick.
-function updateShareBtn() {
-  if (!shareBtn) return;
-  shareBtn.hidden = !(profilesActive && currentSessionId);
+function updateHeaderBtns() {
+  if (filesBtn) filesBtn.hidden = !currentSessionId;
+  const filesMenu = document.getElementById('files-menu');
+  if (filesMenu) filesMenu.hidden = true;            // it lists the session it was opened on
+  if (shareBtn) shareBtn.hidden = !(profilesActive && currentSessionId);
 }
 
 // Resolve ownership of the open session and reflect it: a session shared IN from another profile can't be
@@ -5422,7 +5426,7 @@ async function refreshShareState(sessionId, ownerOf = sessionOwner(sessionId)) {
   const badge = document.getElementById('readonly-badge');
   if (badge) badge.hidden = true;
   setComposerReadOnly(false);                          // optimistic: owned/new until the owner call says otherwise
-  updateShareBtn();
+  updateHeaderBtns();
   const owner = await ownerOf;
   if (sessionId !== currentSessionId) return;
   if (owner != null) {                                 // '' = owned by global/base; null = owned by me
@@ -5508,6 +5512,8 @@ function setupShare() {
 
   shareBtn.addEventListener('click', (e) => {
     e.stopPropagation();
+    const filesMenu = document.getElementById('files-menu');
+    if (filesMenu) filesMenu.hidden = true;
     if (menu.hidden) open(); else menu.hidden = true;
   });
   document.addEventListener('click', (e) => {
@@ -5516,5 +5522,110 @@ function setupShare() {
 }
 
 setupShare();
+
+// ── Session files (chat-header) ───────────────────────────────────────────────────
+// What this conversation made and what it was given: workspace files a turn of it last wrote, and the media
+// people attached to it. Each half is a query on `sessionId` through its own tool, so a half whose plugin
+// is not loaded says so and the other still lists. A pick is opened at the address url_for_resource gives,
+// the server's own answer to where it serves a stored file, rather than a path assembled here.
+const SESSION_FILES_LIMIT = 200;
+
+async function openSessionFiles(menu) {
+  const sid = currentSessionId;
+  if (!sid) return;
+  menu.innerHTML = '';
+  const loading = document.createElement('div');
+  loading.className = 'fm-note'; loading.textContent = 'Loading files…';
+  menu.appendChild(loading);
+  const r = filesBtn.getBoundingClientRect();
+  menu.style.left  = 'auto';
+  menu.style.right = (window.innerWidth - r.right) + 'px';
+  menu.style.top   = (r.bottom + 6) + 'px';
+  menu.hidden = false;
+
+  /** @type {import('@matatbread/matbot-plugin-api').Filter} */
+  const where = { op: 'eq', field: 'sessionId', value: sid };
+  const [work, media] = await Promise.allSettled([
+    callTool('workspace_action', { action: 'query', where, sort: [{ field: 'name', dir: 'asc' }], limit: SESSION_FILES_LIMIT }),
+    callTool('media_action',     { action: 'query', where, limit: SESSION_FILES_LIMIT }),
+  ]);
+  if (sid !== currentSessionId || menu.hidden) return;   // closed, or the reader moved on
+  menu.innerHTML = '';
+  addSessionFiles(menu, 'Workspace', work, f => ({
+    label: f.name, name: f.name, size: f.size, title: f.name + ' · ' + f.mimeType,
+  }));
+  // A media file's name in the store is its id; what the person called it is `originalName`.
+  addSessionFiles(menu, 'Attached', media, m => ({
+    label: m.originalName ?? m.id, name: m.id, fileId: m.id, size: m.size,
+    title: (m.originalName ?? m.id) + ' · ' + m.mimeType + ' · ' + new Date(m.createdAt).toLocaleString(),
+  }));
+}
+
+function addSessionFiles(menu, heading, settled, describe) {
+  const head = document.createElement('div');
+  head.className = 'fm-head'; head.textContent = heading;
+  menu.appendChild(head);
+  const note = (text, title) => {
+    const el = document.createElement('div');
+    el.className = 'fm-note'; el.textContent = text;
+    if (title) el.title = title;
+    menu.appendChild(el);
+  };
+  if (settled.status === 'rejected') { note('unavailable', String(settled.reason?.message ?? settled.reason)); return; }
+  const { items, cursor } = settled.value;
+  if (!items.length) { note('none'); return; }
+  for (const raw of items) {
+    const item = describe(raw);
+    const row  = document.createElement('div');
+    row.className = 'pm-item'; row.title = item.title;
+    const nm   = document.createElement('span'); nm.className = 'pm-name'; nm.textContent = item.label;
+    const size = document.createElement('span'); size.className = 'fm-size'; size.textContent = formatSize(item.size);
+    row.appendChild(nm); row.appendChild(size);
+    row.addEventListener('click', (e) => { e.stopPropagation(); void openSessionFile(item, row); });
+    menu.appendChild(row);
+  }
+  if (cursor) note('first ' + items.length + ' shown');
+}
+
+async function openSessionFile(item, row) {
+  if (row.classList.contains('fm-busy')) return;
+  // url_for_resource is the node server's: in-process there is no route to name, so the transport
+  // materialises the bytes itself.
+  if (T.hostRuntime !== 'node') {
+    if (!item.fileId) { T.openFile('workspace', item.name); return; }
+    const url = await T.mediaUrl(item.fileId).catch(() => null);
+    if (url) window.open(url, '_blank', 'noopener'); else alert('"' + item.label + '" is not viewable.');
+    return;
+  }
+  // Opened before the lookup, while this is still a click: some browsers block a window opened after an await.
+  const win = window.open('', '_blank');
+  row.classList.add('fm-busy');
+  try {
+    const { url } = await callTool('url_for_resource', { name: item.name });
+    if (!url) { win?.close(); alert('"' + item.label + '" is not viewable.'); return; }
+    const href = new URL(url, location.href).href;
+    if (win) { win.opener = null; win.location.replace(href); }
+    else window.open(href, '_blank', 'noopener');
+  } catch (e) {
+    win?.close();
+    alert('Could not open "' + item.label + '":\n\n' + (e?.message ?? e));
+  } finally {
+    row.classList.remove('fm-busy');
+  }
+}
+
+function setupSessionFiles() {
+  const menu = document.getElementById('files-menu');
+  if (!filesBtn || !menu) return;
+  // Not stopped: the share menu's outside-click closes it, and this menu's own ignores its button.
+  filesBtn.addEventListener('click', () => {
+    if (menu.hidden) void openSessionFiles(menu); else menu.hidden = true;
+  });
+  document.addEventListener('click', (e) => {
+    if (!menu.hidden && !menu.contains(e.target) && !filesBtn.contains(e.target)) menu.hidden = true;
+  });
+}
+
+setupSessionFiles();
 
 init().catch(console.error);
