@@ -1,4 +1,5 @@
 import type { SteeringDecision } from './steering.js';
+import type { ResultDetail } from './session-runner.js';
 
 // ── Session appends ─────────────────────────────────────────────────────────────
 
@@ -44,6 +45,10 @@ export interface AppendSubmit extends AppendBase {
    *  depends on messages appended before it — which only the author knows. Not the appender, and not a
    *  job, which cannot even tell whether the session is busy. */
   mode:  SteeringDecision;
+  /** With `parallel`, how much of the answering turn's work is placed into the session (see
+   *  {@link ResultDetail}); ignored otherwise, since a turn of the session itself commits as it ran.
+   *  Default `full`. */
+  resultDetail?: ResultDetail;
   /** Who is asking, in words the answering model is shown beside the message
    *  (`background job "disk-check"`). Set by whoever knows — the scheduler that ran the job, never the job.
    *  Absent ⇒ the model is told only that an automated process sent it. */

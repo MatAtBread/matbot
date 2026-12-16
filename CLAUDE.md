@@ -68,7 +68,7 @@ plugins/            — one directory per package, flat but for the frontend/pro
     tool-router/   — ToolPresenter: bounded per-turn tool window + tool_search
     tool-store/    — store_action: named persistent stores with generated CRUD tools
     edit-session/  — session_edit tool (cut/fork/split/compact)
-    sessions/      — session_action: list/get/rename/hide/append; read state (`Session.readAt`, added by
+    sessions/      — session_action: list/get/rename/hide/append/detach; read state (`Session.readAt`, added by
                      augmentation, so core carries none of it) and each session's `state` for a list
     session-data/  — session_data: intermediate results kept in a session as markers, read back by id
     parallel-map-reduce/— parallel_map_reduce: one single_turn per item, each answer appended to the session,
@@ -78,6 +78,7 @@ plugins/            — one directory per package, flat but for the frontend/pro
     json-validation/— validate hook checking inputs against inputSchema (cross-runtime)
     ts-validation/ — validate hook checking inputs against the ToolContract params type (node, via tool-types)
     hook-logger/   — diagnostic: logs every hook channel
+    detach-hook/   — example: detaches a turn at 5 tool calls or 30 s (SessionRunner.detach)
     browser/       — IndexedDB store, OPFS files, WebCrypto vault (browser)
     web-principal-user/— WebPrincipalResolver bound to the host OS user
     background-jobs/— `background_job`/`background_job_action`: jobs that report by appending to a conversation,
@@ -212,7 +213,7 @@ The reasoning behind the rules, moved here from this file unchanged. A reference
 | [permission gates](docs/design/permission-gates.md) | Permission gates | `ctx.gate`, the default policy, `gate_action` |
 | [function bodies](docs/design/function-bodies.md) | Module access from a `tool_function` (secrets a body obtains) | `function-tools`, `function-runner-node`, `gate-fs-node` |
 | [notifications](docs/design/notifications.md) | Notifications | the `Notifier`, `ItemChange`, a new `kind` |
-| [turns and sessions](docs/design/turns.md) | Sub-turns · Parallel map-reduce · Session appends (robo-submit) · Session data · Markers | `single_turn`, the appender, `session_data`, markers |
+| [turns and sessions](docs/design/turns.md) | Sub-turns · Parallel map-reduce · Session appends (robo-submit) · Detach (result detail, `stop`) · Session data · Markers | `single_turn`, the appender, `detach`, `session_data`, markers |
 | [accounting and failures](docs/design/accounting-and-failures.md) | Accounting · Reporting failures | usage entries, `FailureClass`, the pump |
 | [media](docs/design/media.md) | Media | attachments, `MediaStore`, `model-content` |
 

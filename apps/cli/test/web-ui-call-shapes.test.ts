@@ -24,6 +24,7 @@ const CALLS: [string, unknown][] = [
   ['session_action',   { action: 'get', sessionId: 's' }],
   ['session_action',   { action: 'rename', sessionId: 's', title: 't' }],
   ['session_action',   { action: 'hide', sessionId: 's' }],
+  ['session_action',   { action: 'detach', sessionId: 's', resultDetail: 'conclusion', reason: 'Detached by UI request' }],
   ['session_edit',     { action: 'fork', sessionId: 's', msgIndex: 0 }],
   ['session_edit',     { action: 'cut', sessionId: 's', msgIndex: 0 }],
   ['session_edit',     { action: 'split', sessionId: 's', msgIndex: 0 }],

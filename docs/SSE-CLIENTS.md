@@ -59,6 +59,10 @@ The ones that need behaviour beyond rendering:
 - **`prompt-resolved`** — somebody else answered; retire your dialog *without* answering.
 - **`done` / `aborted` / `error` / `cancelled`** — a turn ends with exactly one of these. If you never see
   one, you must not assume the turn is still running. See **Recovery**.
+- **`detach`** — the running turn is being moved out of the way (`pending`), will not be after all
+  (`dropped`), or has been (`detached`): from then on it is a parallel turn under the same `traceId`, its
+  terminal still to come, and its `session` that turn's own copy. An optional `reason` says why, for showing
+  with the turn. Ignoring it costs only drawing the turn as the running one until it ends.
 - **`idle`** — session-level (no `traceId`); the runner's queue is drained.
 
 ### Socket budget
@@ -96,7 +100,8 @@ a question nobody saw. That is merely wrong on a `confirm` (it silently declines
 `plugin store-key`, whose default is `''` and where blank **removes the key**. Leaving the prompt pending
 is always correct: it will be put to the next viewer.
 
-If the user genuinely wants out, that is `POST /sessions/:id/abort` (abandon the turn) or
+If the user genuinely wants out, that is `POST /sessions/:id/stop` (abandon the running turn and the queue,
+leaving parallel turns; `/abort` ends those too) or
 `POST /sessions/:id/prompt` with `{ cancel: true }` (give up on the prompt, keep the queue). Both cancel
 rather than invent, and a tool reports a cancellation as an error.
 

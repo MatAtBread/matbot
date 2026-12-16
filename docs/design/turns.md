@@ -226,6 +226,100 @@ is what triggers and the turn counter ask. `origin` is left to presentation. The
 not the resubmit, so history written before it reads exactly as it did.
 
 
+## Detach (`SessionRunner.detach`)
+
+A turn can be almost all research and almost no answer, and the moment to move it out of the way comes after
+the work has visibly grown, not before. `detach` stops the running turn at its next round boundary and goes on
+with it as a **`parallel` turn** on a copy holding its work so far, under the same traceId. From then on it is
+a parallel turn in every respect: the same prompt routing, the same placement when it settles, its own ■
+(`abortParallel`). There is no new session, so no fork, title, lifetime or owner to decide.
+
+**Nothing of the stopped turn is written back.** A stopped turn normally commits its head and partial span;
+a detached one writes the session back cut short before its head (`RunSessionOpts.detach`), through the same
+write-back funnel, so a parallel pair placed meanwhile ahead of the head is kept exactly as on any commit. Its
+head and span go to the continuation instead, or the trail would be both in the session and in the worker.
+The session then holds no stub: as with any parallel turn, the head is in the store only once it settles, and
+the live stream shows it meanwhile. History ends before the head, so the wire stays valid and the next
+question runs at once.
+
+**At a round boundary, from inside or outside.** It is the one point where every tool call so far has its
+result, so the copy is whole wire and the call in flight when the detach was asked finishes and its result
+goes to the worker. So `detach` never waits: it records the request (a `detach` event, `pending`) and
+returns, which is what lets a turn's own tool call detach it without deadlock. The boundary asks again
+whether the turn is still the one meant and not being stopped. A turn that answers first, or is stopped,
+drops the request (`detach`, `dropped`): **Stop means stop**. An `interrupt` arriving while a detach is
+pending queues instead: the detach lands, and the message runs in the session it leaves free.
+
+**Refused** with no turn running, for one whose rounds are over (it has answered; wrapping a finished turn's
+trail after the fact is a different feature), for one being stopped, and while the turn has a **prompt** open,
+since a call in it is awaiting the answer. Prompts are counted per turn as well as per session for this
+reason, so a parallel turn prompting beside it does not block it. A turn that is already parallel answers
+`parallel`: the parallel turn's nested runner reports each turn it starts (`turnStarted`), so a tool call from
+a resubmission inside it, whose traceId is its own, is still recognised as that parallel turn's.
+
+**The continuation is the same turn, not a new one.** It adds no user message, like a redo, and it does not
+run `screen` again: screen hooks run once per turn, and a second run would fire a trigger's side effects
+twice and fold a `contextual` correction onto the head twice. Skipping screen outright would be just as wrong,
+since the turn tools it offered must still be offered. So what screen returned is handed across (`TurnCarry`),
+together with the rounds already spent against `maxRounds` and the media tools handed the model. A raced
+screen verdict still in flight reaches its `followup` in the worker, which runs under the same traceId. Every
+hook then fires as often as for an undetached turn: `followup` runs once, in the worker, because the run that
+was detached ends on no `done`.
+
+**No terminal at the detach.** The landing is a `detach` event (`detached`), not a terminal: the turn has not
+ended, it has changed lanes, and its one terminal is the one it ends on in the worker, under the same traceId.
+A consumer that knows nothing of detaching therefore sees a turn that took longer, and closes it when it
+really closes. A terminal of its own would have been a breaking change for every consumer that closes a turn
+on `done`, `aborted` or `error`, and passing it off as one of those was worse: an `aborted` drops a turn's
+work from a client's view, and a `done` offers the previous turn's reply as its answer. What such a consumer
+misses is only that the queue is free, and that the terminal's `session` is the worker's copy, as for any
+parallel turn.
+
+**Where it lands.** A parallel pair goes ahead of the head its copy was cut at. A detached turn's copy was cut
+at its own head, which is no longer in the session, and so was any parallel turn's copy cut while it ran. For
+both, the session's history now ends where the copy did, so the pair goes ahead of whichever turn is running
+when it settles, or at the tail with none (`detachedHeads`).
+
+**Accounting.** The continuation keeps the head, so its spend lands where the turn's always would. What the
+turn spent before it was detached is held back from the flush until its pair is placed: `flushUsage` drops an
+entry whose head is not in the session, and until then it is not.
+
+**From a tool (`session_action` `detach`).** Naming a session, anything in the process holding that session's
+runner may detach the turn running there: the HTTP tool door, a background job run in-process, a sub-turn.
+Naming none, the target is the calling turn, found as the traceId of the last user message in `ctx.session`;
+a parallel turn calling it gets `already-detached`, which is the no-op it should be. That default exists only
+for a call that has a session of its own in this runner, so it is refused from the HTTP door (`#http`) and
+from a run on a private copy (a job's, a sub-turn's: `ctx.appender` is set), whose session no runner here
+holds. A job in its own process is refused outright: its parent's runner holds the turns, and the channel to
+it carries appends, not control.
+
+**A reason, for a person.** `reason` on `detach` says why it was asked, in words someone can read beside the
+turn: "Detached by UI request", "Detached after 5 tool calls by matbot-auto-detach". It changes nothing about
+the operation. Without it a turn that moved aside on its own is unexplained, and whatever moved it is the only
+one that knows why. It rides on each `detach` event, so a frontend has it when it draws the turn's parallel
+pane, and with `conclusion` it is kept in the `matbot-trail` marker, which is where the moved work is later
+seen. A detach already pending keeps the reason it was first asked with, as it keeps its `resultDetail`.
+
+### Result detail (`resultDetail`)
+
+A parallel turn places its whole span, which is right where provenance matters and wrong where the trail is
+incidental research that every later turn would re-read. `resultDetail` on `detach` and on a `parallel`
+submission chooses: `full` (the default, unchanged), or `conclusion`, which places the head and the final
+complete assistant message as messages, and **wraps the rest of the span in one `matbot-trail` marker**: kept
+for a person to examine, never sent to a model. Markers inside the span are **lifted out** rather than wrapped,
+because each is a record some reader finds by scanning the session (a `session_data` entry, a session
+function, a trigger's guard) and none costs a model anything. The final reply is kept **whole, its thinking
+included**: a provider's round-trip token is not ours to strip, and no later turn pays for it, since every
+adapter elides a historical thinking block. A turn that ended without a reply places the
+note it always did. The conclusion does not point at the wrapper, since that invites the model to look:
+wanting the trail from a `conclusion` means `full` was the mode to ask for. The API and `session_action`
+default to `full`; a frontend's detach gesture may default otherwise.
+
+**`stop` beside `abort`.** `abort` ends everything the session is doing, parallel turns included. Once a
+parallel turn can be long by design, a person's Stop on the next question must not end it, so `stop` ends
+only the running turn and the queue. It is a separate method rather than a flag on `abort`, for the reason
+given on `abortParallel`.
+
 ## Session data (`session_data`)
 
 `plugins/session-data` keeps a JSON value in a session as a **marker** and reads it back by a short id, so a

@@ -9,6 +9,65 @@ filled**, and **Bug fixes** cover `core` (the contract consumers depend on);
 **Optional** covers new or updated plugins, frontends, and apps — more likely to
 churn and less likely to affect a consumer who doesn't use them.
 
+## Unreleased
+
+### Breaking changes
+
+- **`SessionRunner` gains `stop` and `detach`** (below), which another implementation of it must add.
+
+### API gaps filled
+
+- **`SessionRunner.detach(sessionId, { traceId?, resultDetail?, reason? })` moves the running turn out of the way.** It
+  stops at its next round boundary, after the tool call in flight, writes nothing back, and goes on as a
+  parallel turn on a copy holding its work so far; the session is free for the next question at once. It never
+  waits, so a turn's own tool call can ask it, and is refused while the turn has a prompt open. Reported on the
+  session's events as `detach` (`pending`, then `detached` or `dropped`). That is no terminal: the turn goes
+  on under the same traceId and ends on its own `done`, `aborted` or `error`, so a consumer that knows
+  nothing of detaching sees a turn that took longer. Screen hooks are not run again for the continuation,
+  and followup runs once for the turn. `reason` is for a person and changes nothing: it rides on each
+  `detach` event, and with `conclusion` in the `matbot-trail` marker.
+- **`resultDetail: 'conclusion'`** on `detach` and on a `parallel` submission places only the head and the
+  final reply (whole, its thinking included) as messages, with the rest of the span wrapped in one
+  `matbot-trail` marker that no model is sent; markers in the span are placed in their own right. `full`
+  (the default) is unchanged.
+- **`SessionRunner.stop`** ends the running turn and the queue and leaves parallel turns running, where
+  `abort` ends those too.
+
+### Bug fixes
+
+- A parallel turn whose reply is followed by a marker (one a `followup` hook returned, say) is no longer
+  placed with a "(No reply — …)" note after its answer: the reply is the span's last assistant message, not
+  its last message. The same search keeps a `conclusion` reply out of the trail it would otherwise be
+  wrapped into.
+
+### Optional
+
+- **`sessions`: `session_action` gains `detach`.** `{ action: 'detach' }` with no `sessionId` detaches the
+  turn making the call, so a model that finds its work will be long can free the conversation and carry on;
+  with `sessionId` (and optionally `traceId`) it detaches the turn running there. Answers `detaching`, or
+  `already-detached` for a turn already running beside its session. With no `sessionId` it is refused for a
+  call with no conversation of its own (the HTTP tool door, a background job, a sub-turn), and a job in its
+  own process is refused outright, since its parent's runner holds the turns. An optional `reason` says
+  why, for the person.
+- **`sessions`, `background-jobs-node`: `append` takes `resultDetail`** with `submit: 'parallel'`
+  (`AppendSubmit.resultDetail`), so a robo-submit can ask for only its conclusion to be placed.
+- **`detach-hook` (new, Example): detaches a turn at its 5th tool call or after 30 seconds**, with
+  `resultDetail: 'conclusion'` and a `reason` naming the limit ("Detached after 5 tool calls by
+  matbot-detach-hook"). The limits are async functions returning constants; `detachHooks(services, limits)`
+  takes others. Not asked for a sub-turn; a turn waiting on a prompt is asked again at its next tool call.
+- **`frontend-web`: Stop no longer stops parallel turns, and a long press on it detaches the running turn.**
+  Stop calls `SessionRunner.stop` (`POST /sessions/:id/stop`, transport `stop`), leaving each parallel turn
+  and its prompts to its own ■; `POST /sessions/:id/abort` with no `traceId` still stops everything. Held for
+  500 ms (an amber ring, as Send's), Stop detaches the turn with `resultDetail: 'conclusion'` and the reason
+  "Detached by UI request", shown on the turn's pane and on its "Working" block: the button
+  shows "Detaching…" until it lands, and a click meanwhile stops the turn instead. Not while a prompt is
+  showing. The detached turn moves into a parallel pane with its own ■, and when it settles the
+  conversation is redrawn from the store, its work folded into a collapsed "Working" block.
+- **`frontend-web`: the busy flag (Stop) of the session in view is the server's, read back on every change.**
+  A status from the stream, opening a session and redrawing it each read `GET /sessions/:id`, and only the
+  answer to the latest read is applied, so an earlier answer arriving late cannot put back a busy the
+  session has left. Stop stayed up on an idle session when a detached turn landed with nothing else running.
+
 ## 0.5.5
 
 ### API gaps filled

@@ -234,6 +234,11 @@ test('session_action append with submit posts a request in the mode it names; wi
 
   await assert.rejects(call({ submit: true }), /"submit" is one of "queue", "parallel", "interrupt"/);
   assert.equal(opened.length, 3);
+
+  // How much of a parallel turn's work comes back reaches the runner; absent, it is the runner's default.
+  await call({ submit: 'parallel', resultDetail: 'conclusion' });
+  assert.equal(opened.at(-1)!.resultDetail, 'conclusion');
+  assert.equal(opened.at(-2)!.resultDetail, undefined);
 });
 
 test('a queued robo-submit is answered after the turn it waited for, on a session holding the appends made meanwhile', { timeout: 15000 }, async () => {

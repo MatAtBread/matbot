@@ -59,8 +59,10 @@ declare global {
     sessionEvents(sessionId: string, signal?: AbortSignal): AsyncIterable<any>;
     answerPrompt(sessionId: string, body: unknown): Promise<void>;
     answerEnv(sessionId: string, body: unknown): Promise<void>;
-    /** With a traceId, stops that ONE parallel turn; without, the running turn and the whole queue. */
+    /** With a traceId, stops that ONE parallel turn; without, everything: the running turn, the queue and every parallel turn. */
     abort(sessionId: string, traceId?: string): Promise<void>;
+    /** A person's Stop: the running turn and the queue, leaving every parallel turn running. */
+    stop(sessionId: string): Promise<void>;
     /** `prompting`: busy, and parked on a question for the user. */
     statusEvents(signal?: AbortSignal): AsyncIterable<{ sessionId: string; busy: boolean; prompting: boolean }>;
     notifications(signal?: AbortSignal): AsyncIterable<any>;

@@ -4,6 +4,7 @@ import { recordUsage } from '@matatbread/matbot-plugin-api/host';
 import { drainEphemeralTurn } from './ephemeral-turn.js';
 import { TRUNCATION_CREATOR, withFailureNote } from './runner.js';
 import { RETRACTION_CREATOR } from './session-runner.js';
+import { TRAIL_CREATOR } from './session-merges.js';
 import { usageEntries } from './usage.js';
 
 /** A conversation's own turn is depth 0, so this allows a sub-turn and a sub-turn that one starts, and no
@@ -66,7 +67,7 @@ function chargeToCaller(messages: readonly Message[]): void {
 // describes a transcript that is thrown away, so it stays with it. Raising the session's depth would be the
 // worst of them.
 const RUN_BOOKKEEPING: ReadonlySet<string> = new Set<keyof MarkerData | 'matbot-retraction'>([
-  SUB_TURN_CREATOR, TRUNCATION_CREATOR, RETRACTION_CREATOR, 'matbot-hooks',
+  SUB_TURN_CREATOR, TRUNCATION_CREATOR, RETRACTION_CREATOR, TRAIL_CREATOR, 'matbot-hooks',
 ]);
 
 /** Every other marker a sub-turn's run produced: what its tools recorded about the session (data it kept, a

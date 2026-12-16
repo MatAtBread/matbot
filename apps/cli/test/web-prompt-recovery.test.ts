@@ -470,3 +470,75 @@ test('cancelling a parallel turn\'s prompt stops that turn, not the one it runs 
     tab.ac.abort();
   } finally { await web.close(); }
 });
+
+// A person's Stop ends the running turn and the queue, and leaves the turns beside the session running —
+// a detached one is long by design — so it leaves their questions standing too.
+test('Stop cancels the running turn\'s prompt and leaves a parallel turn and its prompt', { timeout: 20000 }, async () => {
+  prompted.length = 0;
+  const { session, base, web, run } = await serve(confirmTool);
+  try {
+    const tab = attach(base, session.id);
+    await tab.ready;
+    const { traceId: main } = await (await submit(base, session.id)).json() as { traceId: string };
+    await settle();
+    const { traceId: side } = await (await fetch(`${base}/sessions/${session.id}/submit`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ content: 'side', provider: 'fake', mode: 'parallel' }),
+    })).json() as { traceId: string };
+    await settle();
+    assert.equal(run.status(session.id).parallel, 1);
+
+    assert.equal((await fetch(`${base}/sessions/${session.id}/stop`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).status, 200);
+    await settle();
+    const ended = tab.frames.filter(f => f.startsWith('event: aborted\n'))
+      .map(f => (JSON.parse(/^data: (.*)$/m.exec(f)![1]!) as { traceId?: string }).traceId);
+    assert.ok(ended.includes(main), 'the running turn was stopped');
+    assert.ok(!ended.includes(side), 'the parallel turn was not');
+    assert.equal(run.status(session.id).parallel, 1);
+
+    // Its question is still the one shown, and still answerable.
+    const asked = (promptsIn(tab.frames) as Array<{ promptId: string; traceId?: string }>).findLast(p => p.traceId === side);
+    assert.ok(asked, 'the parallel turn is still asking');
+    assert.equal((await answer(base, session.id, { promptId: asked.promptId, answer: 'yes' })).status, 200);
+    await settle();
+    assert.deepEqual(prompted, ['yes'], 'only the parallel turn\'s question was answered; the running turn\'s was cancelled');
+    assert.equal(run.status(session.id).busy, false);
+    tab.ac.abort();
+  } finally { await web.close(); }
+});
+
+// The page reads busy back from the server on each status, so the status stream must end on the runner's
+// own answer: a detached turn's work is placed after its terminal, and only then is the session idle.
+test('a detached turn that settles leaves the session idle on the status stream', { timeout: 20000 }, async () => {
+  const { session, base, web, run } = await serve(slowTool);
+  try {
+    const ac = new AbortController();
+    const busy: boolean[] = [];
+    const res = await fetch(`${base}/events`, { signal: ac.signal });
+    const reader = res.body!.getReader();
+    const dec = new TextDecoder();
+    void (async () => {
+      let buf = '';
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) return;
+          buf += dec.decode(value, { stream: true });
+          let i: number;
+          while ((i = buf.indexOf('\n\n')) !== -1) {
+            const frame = buf.slice(0, i); buf = buf.slice(i + 2);
+            if (/^event: session-busy$/m.test(frame)) busy.push(JSON.parse(/^data: (.*)$/m.exec(frame)![1]!).busy);
+          }
+        }
+      } catch { /* aborted */ }
+    })();
+    await submit(base, session.id);
+    await settle(100);
+    run.detach(session.id, { resultDetail: 'conclusion' });
+    releaseTool();
+    await settle();
+    assert.equal(run.status(session.id).busy, false);
+    assert.equal(busy.at(-1), false, `status frames: ${busy.join(', ')}`);
+    ac.abort();
+  } finally { await web.close(); }
+});

@@ -310,6 +310,10 @@ export function createWebServer(deps: WebServerDeps) {
   const parkedIn = (sessionId: string, traceId?: string): ParkedPrompt[] =>
     [...pendingPrompts.get(sessionId)?.values() ?? []].filter(p => traceId === undefined || p.traceId === traceId).reverse();
   const shownIn = (sessionId: string): ParkedPrompt | undefined => pendingPrompts.get(sessionId)?.values().next().value;
+  // The turns running beside each session — submitted `parallel`, or detached since — by the traceId their
+  // prompts carry, as the busy tracker sees them announced. A Stop ends the running turn and the queue and
+  // leaves these running, so it leaves their questions standing too.
+  const lanes = new Map<string, Set<string>>();
 
   // Neither end of an SSE stream can tell quiet from dead without traffic on it. A socket killed by
   // sleep, a network change, a proxy's idle timeout or a frozen background tab stays `writable` here
@@ -526,6 +530,11 @@ export function createWebServer(deps: WebServerDeps) {
           // head of the queue, holding every later turn's prompts behind it for good.
           if (ev.type === 'done' || ev.type === 'aborted' || ev.type === 'error' || ev.type === 'cancelled') {
             for (const parked of parkedIn(targetId, ev.traceId)) parked.cancel();
+            lanes.get(targetId)?.delete(ev.traceId);
+          }
+          if (ev.type === 'parallel' || (ev.type === 'detach' && ev.state === 'detached')) {
+            const lane = lanes.get(targetId) ?? new Set<string>();
+            lanes.set(targetId, lane.add(ev.traceId));
           }
           updateBusy(targetId);
           // Tear down only on a *genuine* idle. `idle` fires after `running` flips false, so
@@ -539,7 +548,8 @@ export function createWebServer(deps: WebServerDeps) {
           }
         }
       } catch { /* stream torn down */ }
-      finally { busyTrackers.delete(targetId); trackAc.abort(); }
+      // The next tracker's view replays every turn still beside the session, so it rebuilds the set.
+      finally { busyTrackers.delete(targetId); lanes.delete(targetId); trackAc.abort(); }
     })();
   }
 
@@ -969,6 +979,22 @@ export function createWebServer(deps: WebServerDeps) {
       for (const parked of parkedIn(sId, traceId)) parked.cancel();
       if (traceId !== undefined) deps.run.abortParallel(sId, traceId);
       else                       deps.run.abort(sId);
+      updateBusy(sId);
+      json(res, 200, { ok: true });
+      return;
+    }
+
+    // --- POST /sessions/:id/stop ---
+    // A person's Stop: the running turn and the queue, leaving every turn beside the session running —
+    // one that is long by design (detached) must not end on a Stop meant for the next question. Its
+    // prompts are released first as `abort`'s are, so a turn parked on ctx.prompt() observes the stop
+    // rather than hangs; the parallel turns' are left standing with them.
+    const stopMatch = /^\/sessions\/([^/]+)\/stop$/.exec(url);
+    if (method === 'POST' && stopMatch) {
+      const sId  = stopMatch[1]!;
+      const lane = lanes.get(sId);
+      for (const parked of parkedIn(sId)) if (!lane?.has(parked.traceId)) parked.cancel();
+      deps.run.stop(sId);
       updateBusy(sId);
       json(res, 200, { ok: true });
       return;
