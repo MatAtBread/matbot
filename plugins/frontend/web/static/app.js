@@ -3601,11 +3601,10 @@ function attachArm(mimeType) {
 }
 
 // A file the OS could not type arrives with an empty `file.type` — ".yaml" and ".toml" on most installs,
-// and whatever the user's mime database happens to be missing. The extension is right here and the
-// server is not told it, so typing it is this boundary's job: untyped, it goes as octet-stream, which
-// every adapter degrades to a bare "[Document: x]" note — the model told a file is attached and shown
-// nothing. Text types only; guessing a binary's type buys nothing, since the bytes go as base64 either
-// way and a wrong guess 400s an image.
+// and whatever the user's mime database happens to be missing. The model does not depend on this table:
+// text is recognised by content on its way there. The type is what the file is stored and served under, so
+// a common text file opened from its chip displays rather than downloads. Text types only; a wrong guess at
+// a binary's 400s an image.
 const TEXT_EXT = {
   '.csv': 'text/csv', '.tsv': 'text/tab-separated-values', '.txt': 'text/plain',
   '.md': 'text/markdown', '.markdown': 'text/markdown', '.log': 'text/plain',

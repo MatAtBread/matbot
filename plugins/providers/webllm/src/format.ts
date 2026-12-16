@@ -1,5 +1,5 @@
 import type { Message, Tool } from '@matatbread/matbot-plugin-api';
-import { textDocument } from '@matatbread/matbot-core/providers-base';
+import { textDocument, undeliveredDocument } from '@matatbread/matbot-core/providers-base';
 import type { ChatMessage, ResponseFormat } from './webllm.js';
 
 // Tool calling is done here rather than through WebLLM's `tools`. That path is hard-wired to two 2024
@@ -105,7 +105,7 @@ export function toChatMessages(messages: Message[], tools: readonly Tool[]): Cha
           switch (c.type) {
             case 'text':      if (c.text) parts.push(c.text); break;
             case 'tool-call': parts.push(renderCall(c.name, c.input)); break;
-            case 'document':  parts.push(textDocument(c) ?? `[Attached file: ${c.name ?? c.mimeType} — not readable by this model]`); break;
+            case 'document':  parts.push(textDocument(c) ?? undeliveredDocument(c)); break;
             case 'file-ref':  parts.push(`[Attached file: ${c.name}]`); break;
             case 'image':
             case 'image-url': parts.push('[Image omitted: this model does not accept images]'); break;

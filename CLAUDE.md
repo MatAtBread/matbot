@@ -1956,8 +1956,29 @@ default rather than turning media off.
 **A model names an attachment by the id it is shown beside it** (`<message id>#<index>`,
 `withAttachmentsShown`), on the outgoing copy only. A model never sees a `file-ref`: it gets bytes, which carry
 no id or name, or a note. The id is an address within the session, so it can only find that session's
-attachments, and it is how `single_turn`'s `attach` takes one, with tools or without. It adds a stable
-line to the wire of a session with media, which costs a few tokens and no cache.
+attachments, and it is how `single_turn`'s `attach` takes one, with tools or without, and how
+`workspace_action` opens one (`read`, `show`, `copy`). It adds a stable line to the wire of a session with
+media, which costs a few tokens and no cache. A tool resolves it with `findAttachment(ctx.session.messages,
+id)` and reads `services.MediaStore`. Until a tool did, an attachment no adapter could send was out of reach
+altogether: given seven STEP files as `[Document: x]`, a model took 27 calls to find its way to one, through
+the UI's public URL.
+
+**Whether a file is text is read from its bytes, not its type** (`textOf`, plugin-api). A type is whatever
+the sender's OS had for the extension, so CAD, config and source files arrive as `application/octet-stream`
+(or `video/mp2t`, for `.ts`), and a list of extensions is never finished. Every byte must decode as UTF-8 and
+none be a control character, which no real binary format passes; PDF is excluded by name, being one an
+endpoint reads itself. It was refused before as "deciding that binary is text because it happens to decode",
+which weighed a mistake that does not happen against one that did.
+
+**Text is inlined whole up to `TEXT_INLINE_BYTES` (32KB), and excerpted above it.** Text is the arm charged
+by length, and an attachment is re-sent every round: those seven files were 973KB, some 400,000 tokens a
+round, well inside a residency budget sized for photographs. The excerpt says the file is cut and that its id
+reads the rest. The cap is in `resolveSessionMedia`, not the adapters' `textDocument`: a `single_turn` without
+tools sends what it is given in full, having no way to open a file, and is how a machine with no file tool
+still gets a long document in front of a model. `show` refuses text for the same reason the cap exists.
+
+**A note about missing contents says they are missing** (`undeliveredDocument`, and `withAttachmentsShown`
+for an unresolved ref). A bare name reads as a file that was handed over and got lost.
 
 **Residency is a byte budget** (`MEDIA_RESIDENCY_BYTES`, 8MB), walked newest-first, computed **once per
 turn**. Beyond it a `file-ref` is left alone and the converters degrade it to `[Attached file: x]` —

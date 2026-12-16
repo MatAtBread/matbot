@@ -13,6 +13,7 @@ export { CONFIRM_YES, CONFIRM_NO, optionValue, optionLabel, isTruncatedToolResul
 
 export * from './base64.js';
 export * from './bytes.js';
+export * from './text.js';
 export * from './store-query.js';
 export * from './errors.js';
 export * from './vault.js';
@@ -20,6 +21,7 @@ export * from './provider-patch.js';
 export * from './provider-models.js';
 export * from './provider-alias.js';
 export * from './session.js';
+export * from './attachment.js';
 export * from './invoke-tool.js';
 export * from './fetch-origin.js';
 export * from './contract-arms.js';

@@ -1,12 +1,12 @@
 import type {
   Tool, ToolEvent, ToolExecutor, ToolContract, ToolResultOf, ToolContext, MatbotMachine, Message, MessageContent, MimeType, UserContent, FileStore, FileHandle,
 } from '@matatbread/matbot-plugin-api';
-import { collectBytes, describeProviders, encodeBase64, failureOf, subTurnDepth, tryCurrentPrincipal } from '@matatbread/matbot-plugin-api';
+import { collectBytes, describeProviders, encodeBase64, failureOf, findAttachment, subTurnDepth, tryCurrentPrincipal } from '@matatbread/matbot-plugin-api';
 import { withCallFrames } from '@matatbread/matbot-plugin-api/host';
 import { withFailureNote } from './runner.js';
 // The arm mapping is the runner's, not a copy of it: it decides which types may be sent at all, and a
 // rule with two copies is one that gets fixed in one of them.
-import { armFor, findAttachment } from './media.js';
+import { armFor } from './media.js';
 import { MAX_SUB_TURN_DEPTH, runSubTurn, subTurnFrame, subTurnSeed } from './sub-turn.js';
 
 export { MAX_SUB_TURN_DEPTH } from './sub-turn.js';

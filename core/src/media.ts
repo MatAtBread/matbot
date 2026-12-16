@@ -1,5 +1,8 @@
 import type { MediaStore, Message, MessageContent, MimeType, UserContent } from './types.js';
-import { collectBytes, decodeBase64, encodeBase64, mediaRejectedError } from '@matatbread/matbot-plugin-api';
+import { attachmentId, collectBytes, decodeBase64, encodeBase64, mediaRejectedError, textOf } from '@matatbread/matbot-plugin-api';
+import { humanBytes } from './providers-base/text-document.js';
+
+export { attachmentId, findAttachment, listAttachments } from '@matatbread/matbot-plugin-api';
 
 /**
  * User-supplied session media: the two ends of the one path. Bytes arrive by value at the submission
@@ -40,6 +43,17 @@ export const MAX_MEDIA_BYTES_PER_FILE = MEDIA_RESIDENCY_BYTES;
 /** Per-session total, derived by summing what the store already holds for the session rather than kept
  *  as a counter: a counter is wrong after a restart, a swap, or anything deleting a file behind it. */
 export const MAX_MEDIA_BYTES_PER_SESSION = 50 * 1024 * 1024;
+
+/**
+ * The most text an attachment puts in the prompt whole. A longer one is sent as an excerpt, because an
+ * attachment is re-sent on every round of every turn and text is the arm that is charged by length: seven
+ * CAD files of 1MB between them are some 400,000 tokens each time, where a photograph of that size is a
+ * couple of thousand. The residency budget cannot do this, being one number for media that costs nothing
+ * like the same per byte. What is left out is not lost: the model is told, and has the attachment's id.
+ */
+export const TEXT_INLINE_BYTES = 32 * 1024;
+
+const TEXT_EXCERPT_CHARS = 2000;
 
 const INLINE_ARMS = new Set(['image', 'document', 'audio']);
 
@@ -113,12 +127,6 @@ function contentMatchesType(bytes: Uint8Array, mimeType: string): boolean {
 
 function describe(name: string | undefined, mimeType: string): string {
   return name ?? `attachment.${mimeType.split('/')[1] ?? 'bin'}`;
-}
-
-function humanBytes(n: number): string {
-  if (n < 1024)        return `${n} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 /**
@@ -218,20 +226,20 @@ export async function ingestMedia(
 }
 
 /**
- * How a model names an attachment: the message holding it and its place among that message's attachments.
- * A model never sees a `file-ref`, which reaches it as bytes or as a note, so without this it has no way to
- * point at what a person attached. Being an address within a session, it can only ever find that session's
- * attachments, which is the question `ingestMedia` has to ask of a store id.
+ * The opening of a text attachment too long to send whole, cut at a line break, and what the model can do
+ * about the rest. `single_turn` is named because core registers it, so the route exists on any machine.
  */
-export const attachmentId = (messageId: string, index: number): string => `${messageId}#${index}`;
-
-export function findAttachment(messages: readonly Message[], id: string): Extract<MessageContent, { type: 'file-ref' }> | undefined {
-  const at = id.lastIndexOf('#');
-  if (at < 0) return undefined;
-  const index = Number(id.slice(at + 1));
-  const refs  = messages.find(m => m.id === id.slice(0, at))?.content.filter(c => c.type === 'file-ref') ?? [];
-  return Number.isInteger(index) ? refs[index] as Extract<MessageContent, { type: 'file-ref' }> | undefined : undefined;
+function excerpt(name: string, text: string, bytes: number): string {
+  const head = text.slice(0, TEXT_EXCERPT_CHARS);
+  const line = head.lastIndexOf('\n');
+  // Never half of a surrogate pair: an unpaired one is not valid in a request body.
+  const shown = (line > 0 ? head.slice(0, line) : head).replace(/[\ud800-\udbff]$/, '');
+  return `--- ${name}: the first ${shown.length} characters of a ${humanBytes(bytes)} text file ---\n${shown}\n` +
+    `--- ${name} is cut here, being too long to show. Its id reads the whole file, in any tool that takes an ` +
+    `attachment id; \`single_turn\` without tools puts it in front of a model in full. ---`;
 }
+
+const NOT_SHOWN = '[Its contents are not in this request. A tool that takes an attachment id can read it.]';
 
 /**
  * A message as the model is sent it: each `file-ref` preceded by the id naming it, and replaced by its inline
@@ -241,10 +249,12 @@ export function findAttachment(messages: readonly Message[], id: string): Extrac
 export function withAttachmentsShown(message: Message, refs: ReadonlyMap<string, MessageContent> | undefined): Message {
   if (!message.content.some(c => c.type === 'file-ref')) return message;
   let index = 0;
-  return { ...message, content: message.content.flatMap((c): MessageContent[] => c.type !== 'file-ref' ? [c] : [
-    { type: 'text', text: `[Attachment "${c.name}", id ${attachmentId(message.id, index++)}]` },
-    refs?.get(c.fileId) ?? c,
-  ]) };
+  return { ...message, content: message.content.flatMap((c): MessageContent[] => {
+    if (c.type !== 'file-ref') return [c];
+    const arm = refs?.get(c.fileId);
+    const tag = `[Attachment "${c.name}", id ${attachmentId(message.id, index++)}]`;
+    return [{ type: 'text', text: arm === undefined ? `${tag} ${NOT_SHOWN}` : tag }, arm ?? c];
+  }) };
 }
 
 /** How much of a provider's refusal a note quotes. Enough for any real error body; a cap because it is
@@ -335,8 +345,16 @@ export async function resolveSessionMedia(
       if (byFileId.has(c.fileId)) continue;
       const handle = spent < budget ? await store.get(c.fileId).catch(() => null) : null;
       if (handle === null || spent + handle.size > budget) continue;
+      const bytes = await collectBytes(handle.stream(signal));
+      const text  = arm === 'document' && bytes.byteLength > TEXT_INLINE_BYTES ? textOf(bytes, c.mimeType) : null;
+      if (text !== null) {
+        const cut = excerpt(c.name, text, bytes.byteLength);
+        spent += cut.length;
+        byFileId.set(c.fileId, { type: 'text', text: cut });
+        continue;
+      }
       spent += handle.size;
-      const data = encodeBase64(await collectBytes(handle.stream(signal)));
+      const data = encodeBase64(bytes);
       byFileId.set(c.fileId, arm === 'document'
         ? { type: 'document', data, mimeType: c.mimeType as MimeType, name: c.name }
         : { type: arm,        data, mimeType: c.mimeType as MimeType });

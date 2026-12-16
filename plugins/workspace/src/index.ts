@@ -1,11 +1,14 @@
-import type { Tool, ToolExecutor, ToolContext, ToolContract, ToolResultOf, MatbotPluginSpec, MatbotMachine, MimeType } from '@matatbread/matbot-plugin-api';
-import { PLUGIN_API_VERSION, tryCurrentPrincipal, ItemChangeKind, collectBytes, decodeBase64, encodeBase64 } from '@matatbread/matbot-plugin-api';
+import type { FileHandle, MediaStore, Tool, ToolExecutor, ToolContext, ToolContract, ToolResultOf, MatbotPluginSpec, MatbotMachine, MimeType } from '@matatbread/matbot-plugin-api';
+import { PLUGIN_API_VERSION, tryCurrentPrincipal, ItemChangeKind, collectBytes, decodeBase64, encodeBase64, findAttachment, listAttachments, textOf } from '@matatbread/matbot-plugin-api';
 
 // Set in setup(); announces this tool's own writes and deletes. A file store's `watch` may also see a
 // write (the filesystem one does) — a duplicate notification is harmless, since a consumer re-queries
 // rather than applying a delta — but a DELETE is announced here or nowhere: the filesystem watch cannot
 // express one, and a backend need not implement watch at all. No-op before setup.
 let announceFile: (id: string, operation: 'saved' | 'deleted', name: string) => void = () => {};
+
+// Where what a person attached is kept, which is not this tool's own store. Read per call, as it is swapped.
+let mediaStore: () => MediaStore | undefined = () => undefined;
 
 declare module '@matatbread/matbot-plugin-api' {
   interface ToolContracts {
@@ -15,6 +18,7 @@ declare module '@matatbread/matbot-plugin-api' {
       | ToolContract<string,                                { action: 'read';   name: string; encoding?: 'utf8' | 'base64' }>              // file contents (utf8 or base64)
       | ToolContract<{ name: string; mimeType: string; bytes: number }, { action: 'show'; name: string }>                                  // what was put in front of the model — metadata only; the bytes went to its eyes, not here
       | ToolContract<{ name: string; bytes: number; fileId: string }, { action: 'write'; name: string; content: string; encoding?: 'utf8' | 'base64' }>  // stored name, byte count and the store id it was minted under
+      | ToolContract<{ name: string; bytes: number; fileId: string }, { action: 'copy'; from: string; name: string }>                      // as write: the stored name, byte count and store id
       | ToolContract<Array<{ name: string; size: number }>, { action: 'list';   prefix?: string }>                                         // matching files
       | ToolContract<{ name: string },                      { action: 'delete'; name: string }>;                                          // the removed name
   }
@@ -61,6 +65,8 @@ function showArm(mimeType: string): 'image' | 'audio' | 'document' | null {
   return 'document';
 }
 
+const OCTET_STREAM = 'application/octet-stream';
+
 const MIME_MAP: Record<string, string> = {
   '.txt':  'text/plain; charset=utf-8',
   '.md':   'text/markdown; charset=utf-8',
@@ -106,7 +112,30 @@ function safeName(input: string): string | null {
 function mimeFromName(name: string): string {
   const dot = name.lastIndexOf('.');
   const ext = dot !== -1 ? name.slice(dot).toLowerCase() : '';
-  return MIME_MAP[ext] ?? 'application/octet-stream';
+  return MIME_MAP[ext] ?? OCTET_STREAM;
+}
+
+/**
+ * The file `input` names: an attachment of this conversation, by the id the model is shown beside it, or a
+ * workspace file. Only this session's attachments can be found, the id being an address within its messages.
+ *
+ * A name that is an attachment's and no file's is answered with the id, because the name is what a person
+ * calls it and "not found" sends a model looking everywhere else for a file it has.
+ */
+async function openFile(input: string, ctx: ToolContext): Promise<{ name: string; handle: FileHandle } | { error: string }> {
+  const attached = findAttachment(ctx.session.messages, input);
+  if (attached !== undefined) {
+    const handle = await mediaStore()?.get(attached.fileId) ?? null;
+    return handle !== null ? { name: attached.name, handle }
+      : { error: `The attachment "${attached.name}" is no longer stored.` };
+  }
+  const name = safeName(input);
+  if (!name) return { error: `Invalid name "${input}": it must name a file inside the workspace.` };
+  const handle = await ctx.files!.getByName(name, WORKSPACE_NS);
+  if (handle !== null) return { name, handle };
+  const ids = listAttachments(ctx.session.messages).filter(a => a.ref.name === input || a.ref.fileId === input).map(a => `"${a.id}"`);
+  return { error: `File not found: "${name}"` + (ids.length > 0
+    ? `. It is attached to this conversation, not in the workspace: use its attachment id, ${ids.join(' or ')}.` : '') };
 }
 
 // The precise per-action contract. JSON Schema can't express "content is required only for write"
@@ -117,6 +146,7 @@ type WorkspaceInput =
   | { action: 'read';   name: string; encoding?: 'utf8' | 'base64' }
   | { action: 'show';   name: string }
   | { action: 'write';  name: string; content: string; encoding?: 'utf8' | 'base64' }
+  | { action: 'copy';   from: string; name: string }
   | { action: 'list';   prefix?: string }
   | { action: 'delete'; name: string };
 
@@ -129,11 +159,9 @@ const workspaceExecutor: ToolExecutor<ToolResultOf<'workspace_action'>> = {
       case 'read': {
         const { name: inputName, encoding = 'utf8' } = args as Extract<WorkspaceInput, { action: 'read' }>;
         if (!inputName) { yield { type: 'error', message: 'action "read" requires "name".' }; return; }
-        const safe = safeName(inputName);
-        if (!safe) { yield { type: 'error', message: `Invalid name "${inputName}": it must name a file inside the workspace.` }; return; }
-
-        const handle = await ctx.files.getByName(safe, WORKSPACE_NS);
-        if (!handle) { yield { type: 'error', message: `File not found: "${safe}"` }; return; }
+        const opened = await openFile(inputName, ctx);
+        if ('error' in opened) { yield { type: 'error', message: opened.error }; return; }
+        const { handle } = opened;
 
         let bytes: Uint8Array;
         try {
@@ -157,11 +185,9 @@ const workspaceExecutor: ToolExecutor<ToolResultOf<'workspace_action'>> = {
       case 'show': {
         const { name: inputName } = args as Extract<WorkspaceInput, { action: 'show' }>;
         if (!inputName) { yield { type: 'error', message: 'action "show" requires "name".' }; return; }
-        const safe = safeName(inputName);
-        if (!safe) { yield { type: 'error', message: `Invalid name "${inputName}": it must name a file inside the workspace.` }; return; }
-
-        const handle = await ctx.files.getByName(safe, WORKSPACE_NS);
-        if (!handle) { yield { type: 'error', message: `File not found: "${safe}"` }; return; }
+        const opened = await openFile(inputName, ctx);
+        if ('error' in opened) { yield { type: 'error', message: opened.error }; return; }
+        const { handle, name: safe } = opened;
 
         const arm = showArm(handle.mimeType);
         if (arm === null) {
@@ -186,6 +212,13 @@ const workspaceExecutor: ToolExecutor<ToolResultOf<'workspace_action'>> = {
           bytes = await collectBytes(handle.stream(ctx.signal));
         } catch (e) {
           yield { type: 'error', message: String(e) };
+          return;
+        }
+
+        // Text by content, whatever its type says: shown, it would be re-sent in full on every round left in
+        // the turn, and `read` gives the model the same characters once.
+        if (arm === 'document' && textOf(bytes, handle.mimeType) !== null) {
+          yield { type: 'error', message: `"${safe}" is text, so there is nothing to look at. Use action "read" instead.` };
           return;
         }
 
@@ -231,6 +264,34 @@ const workspaceExecutor: ToolExecutor<ToolResultOf<'workspace_action'>> = {
         return;
       }
 
+      // Server-side, so the bytes never pass through the model: keeping an attachment by `read` then `write`
+      // would put the whole file in the transcript twice.
+      case 'copy': {
+        const { from, name: inputName } = args as Extract<WorkspaceInput, { action: 'copy' }>;
+        if (!from)      { yield { type: 'error', message: 'action "copy" requires "from".' }; return; }
+        if (!inputName) { yield { type: 'error', message: 'action "copy" requires "name".' }; return; }
+        const safe = safeName(inputName);
+        if (!safe) { yield { type: 'error', message: `Invalid name "${inputName}": it must name a file inside the workspace.` }; return; }
+        const opened = await openFile(from, ctx);
+        if ('error' in opened) { yield { type: 'error', message: opened.error }; return; }
+
+        let handle;
+        try {
+          // Collected first: `from` and `name` may be one file, which a stream would truncate as it read.
+          const bytes = await collectBytes(opened.handle.stream(ctx.signal));
+          const typed = mimeFromName(safe);
+          handle = await ctx.files.put(safe, typed === OCTET_STREAM ? opened.handle.mimeType : typed,
+            (async function* () { yield bytes; })(), { namespace: WORKSPACE_NS, allowed: true });
+        } catch (e) {
+          yield { type: 'error', message: String(e) };
+          return;
+        }
+
+        announceFile(handle.id, 'saved', safe);
+        yield { type: 'result', value: { name: safe, bytes: handle.size, fileId: handle.id } };
+        return;
+      }
+
       case 'list': {
         const { prefix: inputPrefix = '' } = args as Extract<WorkspaceInput, { action: 'list' }>;
         // A plain string prefix: names are flat strings and the medium is anything, so "/" means nothing
@@ -270,7 +331,7 @@ const workspaceExecutor: ToolExecutor<ToolResultOf<'workspace_action'>> = {
       }
 
       default:
-        yield { type: 'error', message: `Unknown action "${String(args.action)}". Expected one of: read, write, list, delete.` };
+        yield { type: 'error', message: `Unknown action "${String(args.action)}". Expected one of: read, show, write, copy, list, delete.` };
     }
   },
 };
@@ -278,7 +339,7 @@ const workspaceExecutor: ToolExecutor<ToolResultOf<'workspace_action'>> = {
 const workspaceTool: Tool<ToolResultOf<'workspace_action'>> = {
   name: 'workspace_action',
   description:
-    'Read, show, write, list, and delete files in **matbot\'s cloud file storage** — the user\'s own files, kept ' +
+    'Read, show, write, copy, list, and delete files in **matbot\'s cloud file storage** — the user\'s own files, kept ' +
     'in matbot\'s managed store (think a cloud drive, NOT the local disk), that the user has priority access ' +
     'to and direct visibility over (it backs the Workspace panel in the UI). PREFER this tool over shell/bash ' +
     'or any raw filesystem access whenever the user speaks of "a file", "the workspace", saving or reading ' +
@@ -295,7 +356,11 @@ const workspaceTool: Tool<ToolResultOf<'workspace_action'>> = {
     'matches "charts/data.csv" and "charges.md", and omitting it lists the whole workspace. A complete ' +
     'name as the prefix selects that file (and any longer name beginning with it), so `list` can confirm ' +
     'a file exists. Listed names are complete names, ready to pass straight back as `name`.\n\n' +
-    'TO LOOK AT AN IMAGE OR PDF STORED HERE, USE `show` — it puts the file in front of your own eyes, so ' +
+    'A FILE THE USER ATTACHED to this conversation is not in the workspace, but `read`, `show` and `copy` open ' +
+    'it directly: pass the id shown beside it ([Attachment "part.step", id <id>]) where a name goes. To keep ' +
+    'one here, use `copy` with `from` set to that id; the contents never pass through you, so it suits any ' +
+    'size and any type.\n\n' +
+    'TO LOOK AT AN IMAGE OR PDF, USE `show` — it puts the file in front of your own eyes, so ' +
     'you can see a photo, a screenshot, a chart or a scanned page and answer questions about what is in ' +
     'it. That is the ONLY way to see one: `read` returns text, so reading an image gives you base64 you ' +
     'cannot look at, and there is no need to fetch, convert or copy the file anywhere first. `show` takes ' +
@@ -308,8 +373,9 @@ const workspaceTool: Tool<ToolResultOf<'workspace_action'>> = {
     type:       'object',
     required:   ['action'],
     properties: {
-      action:    { type: 'string', enum: ['read', 'show', 'write', 'list', 'delete'], description: 'The operation to perform. "show" displays a stored image, PDF, audio or other binary file to you so you can see/hear it; "read" returns file contents as text.' },
-      name:      { type: 'string', description: 'read/show/write/delete only: the whole name of one file (e.g. "report.md", "charts/data.csv").' },
+      action:    { type: 'string', enum: ['read', 'show', 'write', 'copy', 'list', 'delete'], description: 'The operation to perform. "show" displays a stored image, PDF, audio or other binary file to you so you can see/hear it; "read" returns file contents as text.' },
+      name:      { type: 'string', description: 'The whole name of one file (e.g. "report.md", "charts/data.csv"). For read/show, an attachment id also works. For copy, the name to store the copy under.' },
+      from:      { type: 'string', description: 'copy only: the attachment id or file name to copy.' },
       prefix:    { type: 'string', description: 'list only: restrict the listing to names beginning with this text (e.g. "charts/" or "Pin Coupler"). Omit it to list the whole workspace.' },
       content:   { type: 'string', description: 'File contents — required for action "write".' },
       encoding:  { type: 'string', enum: ['utf8', 'base64'], default: 'utf8', description: "Used by read/write only. 'base64' moves binary bytes in or out; it does NOT let you see an image — use action \"show\" for that. 'utf8' (default) for text." },
@@ -322,6 +388,7 @@ export const plugin: MatbotPluginSpec = {
   apiVersion: PLUGIN_API_VERSION,
   tools: [workspaceTool],
   async setup(services: MatbotMachine) {
+    mediaStore = () => services.MediaStore;
     announceFile = (id, operation, name) => {
       const principal = tryCurrentPrincipal();
       services.Notifier.notify({

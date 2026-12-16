@@ -1479,7 +1479,7 @@ Each plugin is **Functional** (intended for real use as shipped) or an **Example
 | `@matatbread/matbot-tool-bash` | `bash` | Run bash scripts; stream stdout/stderr |
 | `@matatbread/matbot-tool-docker-bash` | `bash` (sandboxed), `bash_config` | Drop-in for bash, runs inside Docker; `bash_config` tunes the container at runtime |
 | `@matatbread/matbot-tool-http` | `http` | Make HTTP requests |
-| `@matatbread/matbot-tool-workspace` | `workspace_action` | Read/show/write/list/delete workspace files; `show` hands an image, PDF or audio clip to the model to look at |
+| `@matatbread/matbot-tool-workspace` | `workspace_action` | Read/show/write/copy/list/delete workspace files; `show` hands an image, PDF or audio clip to the model to look at; `read`, `show` and `copy` also take an attachment's id |
 | `@matatbread/matbot-tool-ask-user` | `ask_user` | Ask the user a question mid-turn (one-shot prompt) |
 | `@matatbread/matbot-background-jobs` | `background_job`, `background_job_action` | Jobs that report by appending to a conversation — now, at a stated time, or on a recurring schedule. Each job runs in-process on an ephemeral run (Node + browser) |
 | `@matatbread/matbot-background-jobs-node` | `background_job`, `background_job_action` | Node specialization of `background-jobs`: each job gets its own process, which can be killed and shares no heap with the server. Load this **or** `background-jobs`, not both |

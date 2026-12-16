@@ -192,6 +192,11 @@ What remains open, and why:
 - **A process matbot starts.** `curl` run by `bash`, or an MCP server spawned over stdio, opens its own
   connection, and node cannot tell whose child a connection belongs to. Linux can, through `/proc`; macOS
   and Windows need platform tools. An installation that grants `bash` has granted this route too.
+- **The UI's own public address, when a reverse proxy is in front of it.** A request the model makes to the
+  proxy arrives here on the proxy's connection, not one matbot opened, so the refusal above does not see it.
+  What stands in the way is the proxy's authentication and the question the `http` tool and a function's
+  `fetch` ask before the first request to an origin: refuse it for matbot's own address, and deny it for good
+  with `gate_action deny` (`http.request`, and `tool_function.connect`) if the proxy asks for no credentials.
 - **`docker-bash` over Docker's default bridge network** can reach the host, and so the UI's port.
   A `docker-bash` that cannot reach the host, whether another implementation or an option on this one, is
   an implementation choice.
