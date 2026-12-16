@@ -1,24 +1,23 @@
 import { PLUGIN_API_VERSION, subTurnDepth } from '@matatbread/matbot-plugin-api';
 import type { MatbotPluginSpec, MatbotMachine } from '@matatbread/matbot-plugin-api';
+import { createDetachConfigTool, settingsLimits } from './config.js';
+
+export { DEFAULT_MAX_TOOL_CALLS, DEFAULT_MAX_ELAPSED_SECONDS, settingsLimits } from './config.js';
 
 const NAME = 'matbot-detach-hook';
 
-// Async so a later version can read them from settings without changing what calls them.
+// Read once per turn, when it starts: a change reaches the next turn, not one already running.
 export interface DetachLimits {
   maxToolCalls(): Promise<number>;
   maxElapsedMs(): Promise<number>;
 }
-
-export const defaultLimits: DetachLimits = {
-  maxToolCalls: async () => 5,
-  maxElapsedMs: async () => 30_000,
-};
 
 interface Turn {
   sessionId: string;
   traceId:   string;
   started:   number;
   calls:     number;
+  maxCalls:  number;
   timer:     ReturnType<typeof setTimeout> | undefined;
 }
 
@@ -26,7 +25,7 @@ interface Turn {
 // given: `screen` starts one (once per turn, and not again for a detached turn's continuation), `toolcall`
 // counts its calls, and `followup` ends it. The time limit has a timer of its own, since a turn parked in one
 // long tool call makes no further calls to be counted at.
-export function detachHooks(services: MatbotMachine, limits: DetachLimits = defaultLimits): { stop(): void } {
+export function detachHooks(services: MatbotMachine, limits: DetachLimits = settingsLimits(services)): { stop(): void } {
   const turns = new Map<string, Turn>();
 
   const forget = (traceId: string): void => {
@@ -55,10 +54,9 @@ export function detachHooks(services: MatbotMachine, limits: DetachLimits = defa
       if (traceId === undefined || services.run === undefined || subTurnDepth(ctx.session.messages) > 0) return;
       const started = Date.now();
       forget(traceId);
-      const turn: Turn = { sessionId: ctx.session.id, traceId, started, calls: 0, timer: undefined };
+      const [maxCalls, maxMs] = await Promise.all([limits.maxToolCalls(), limits.maxElapsedMs()]);
+      const turn: Turn = { sessionId: ctx.session.id, traceId, started, calls: 0, maxCalls, timer: undefined };
       turns.set(traceId, turn);
-      const maxMs = await limits.maxElapsedMs();
-      if (turns.get(traceId) !== turn) return;
       turn.timer = setTimeout(() => {
         turn.timer = undefined;
         if (turns.get(traceId) === turn) detach(turn, afterSeconds(Date.now() - turn.started));
@@ -68,15 +66,14 @@ export function detachHooks(services: MatbotMachine, limits: DetachLimits = defa
 
   services.hooks.register({
     on: 'toolcall',
-    async handler(ctx) {
+    handler(ctx) {
       const turn = turns.get(ctx.config.traceId ?? '');
       if (turn === undefined) return;
       const calls = ++turn.calls;
-      const [maxCalls, maxMs] = await Promise.all([limits.maxToolCalls(), limits.maxElapsedMs()]);
-      if (turns.get(turn.traceId) !== turn) return;
       const elapsed = Date.now() - turn.started;
-      if (calls >= maxCalls) detach(turn, `Detached after ${calls} tool call${calls === 1 ? '' : 's'} by ${NAME}`);
-      else if (elapsed >= maxMs) detach(turn, afterSeconds(elapsed));
+      if (calls >= turn.maxCalls) detach(turn, `Detached after ${calls} tool call${calls === 1 ? '' : 's'} by ${NAME}`);
+      // The time limit's timer fired while a prompt was open, and was refused: ask again now.
+      else if (turn.timer === undefined) detach(turn, afterSeconds(elapsed));
     },
   });
 
@@ -92,6 +89,9 @@ let hooks: { stop(): void } | undefined;
 
 export const plugin: MatbotPluginSpec = {
   apiVersion: PLUGIN_API_VERSION,
-  async setup(services) { hooks = detachHooks(services); },
+  async setup(services) {
+    hooks = detachHooks(services);
+    services.tools.register(createDetachConfigTool(services));
+  },
   async teardown() { hooks?.stop(); hooks = undefined; },
 };

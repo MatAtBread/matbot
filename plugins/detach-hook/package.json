@@ -11,7 +11,7 @@
   "files": [
     "src"
   ],
-  "description": "Example: detaches a turn that has made 5 tool calls or run 30 seconds, so the conversation is free while it carries on beside it.",
+  "description": "Detaches a turn that has made 5 tool calls or run 30 seconds (both configurable with detach_config), so the conversation is free while it carries on beside it.",
   "keywords": [
     "matbot",
     "matbot-plugin",

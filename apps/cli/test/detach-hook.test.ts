@@ -6,7 +6,7 @@ import type {
   Principal, MessageContent, MatbotMachine,
 } from '@matatbread/matbot-core';
 import { createAlsPrincipalCarrier, createAlsUsageCarrier } from '@matatbread/matbot-host-node';
-import { detachHooks, type DetachLimits } from '@matatbread/matbot-detach-hook';
+import { detachHooks, plugin as detachPlugin, type DetachLimits } from '@matatbread/matbot-detach-hook';
 
 installPrincipalCarrier(createAlsPrincipalCarrier());
 installUsageCarrier(createAlsUsageCarrier());
@@ -52,15 +52,16 @@ const textOf = (m: Pick<Message, 'content'>): string =>
   m.content.filter((c): c is Extract<MessageContent, { type: 'text' }> => c.type === 'text').map(c => c.text).join(' ');
 
 // `calls:N` makes N calls to `quick`, one a round, then answers; `slow` makes one call to `slow`, which waits
-// until released.
-function rig(limits: DetachLimits) {
+// until released. With no `limits`, the plugin itself is set up, over in-memory settings, and its
+// `detach_config` tool is what `configure` calls.
+function rig(limits?: DetachLimits, onQuick: () => Promise<void> = async () => {}) {
   const session = createSession();
   const store   = memStore(session);
   let release = (): void => {};
   const released = new Promise<void>(r => { release = r; });
   const quick: Tool = {
     name: 'quick', description: 'returns at once', inputSchema: { type: 'object' },
-    executor: { execute() { return (async function* () { yield { type: 'result' as const, value: 'ok' }; })(); } },
+    executor: { execute() { return (async function* () { await onQuick(); yield { type: 'result' as const, value: 'ok' }; })(); } },
   };
   const slow: Tool = {
     name: 'slow', description: 'returns when released', inputSchema: { type: 'object' },
@@ -91,7 +92,18 @@ function rig(limits: DetachLimits) {
     loadPlugin: async () => { throw new Error('loadPlugin unused'); },
     unloadPlugin: async () => false,
   });
-  const plugin = detachHooks({ hooks, run: runner } as unknown as MatbotMachine, limits);
+  const stored = new Map<string, unknown>();
+  let configTool: Tool | undefined;
+  const services = {
+    hooks, run: runner,
+    settings: () => ({
+      get: async (k: string) => stored.get(k), set: async (k: string, v: unknown) => { stored.set(k, v); },
+      delete: async (k: string) => { stored.delete(k); },
+    }),
+    tools: { register: (t: Tool) => { configTool = t; } },
+  } as unknown as MatbotMachine;
+  const plugin = limits !== undefined ? detachHooks(services, limits) : { stop: () => { void detachPlugin.teardown?.(); } };
+  const ready  = limits !== undefined ? Promise.resolve() : detachPlugin.setup!(services);
 
   const events: PipelineEvent[] = [];
   void (async () => {
@@ -106,7 +118,15 @@ function rig(limits: DetachLimits) {
     assert.equal(runner.status(session.id).busy, false, 'the session settles');
   };
   const detaches = () => events.filter((ev): ev is Extract<PipelineEvent, { type: 'detach' }> => ev.type === 'detach');
-  return { sid: session.id, store, ask, settled, detaches, release, plugin };
+  const configure = async (input: unknown): Promise<{ type: string; value?: unknown; failure?: string }> => {
+    await ready;
+    let out: { type: string; value?: unknown; failure?: string } | undefined;
+    for await (const ev of configTool!.executor.execute(input, {} as never) as AsyncIterable<{ type: string }>) {
+      if (ev.type === 'result' || ev.type === 'error') out = ev;
+    }
+    return out!;
+  };
+  return { sid: session.id, store, ask, settled, detaches, release, plugin, configure, ready };
 }
 
 const limits = (calls: number, ms: number): DetachLimits => ({ maxToolCalls: async () => calls, maxElapsedMs: async () => ms });
@@ -148,5 +168,36 @@ test('a turn inside both limits is not detached', { timeout: 10000 }, async () =
   await new Promise(res => setTimeout(res, 300));
   assert.deepEqual(r.detaches(), []);
   assert.deepEqual(r.store.peek(r.sid)!.messages.map(m => m.role), ['user', 'assistant', 'tool', 'assistant', 'tool', 'assistant']);
+  r.plugin.stop();
+});
+
+test('detach_config reports, sets and clears the limits, and refuses a bad one', { timeout: 10000 }, async () => {
+  const r = rig();
+  const defaults = { maxToolCalls: 5, maxElapsedSeconds: 30 };
+  assert.deepEqual(await r.configure({ action: 'get' }), { type: 'result', value: { current: defaults, defaults } });
+  assert.deepEqual(await r.configure({ action: 'set', maxElapsedSeconds: 90 }),
+    { type: 'result', value: { current: { maxToolCalls: 5, maxElapsedSeconds: 90 } } });
+  for (const bad of [{ maxToolCalls: 0 }, { maxToolCalls: 2.5 }, { maxElapsedSeconds: -1 }, { maxElapsedSeconds: '9' }, {}]) {
+    assert.equal((await r.configure({ action: 'set', ...bad })).failure, 'invalid', JSON.stringify(bad));
+  }
+  assert.deepEqual(await r.configure({ action: 'clear' }), { type: 'result', value: { current: defaults } });
+  r.plugin.stop();
+});
+
+test('a limit set while a turn runs applies from the next turn', { timeout: 10000 }, async () => {
+  let midTurn = async (): Promise<void> => {};
+  const r = rig(undefined, () => midTurn());
+  await r.ready;
+  let once = true;
+  midTurn = async () => { if (once) { once = false; await r.configure({ action: 'set', maxToolCalls: 1 }); } };
+  await r.ask('calls:3');
+  await r.settled();
+  assert.deepEqual(r.detaches(), [], 'the running turn keeps the limit it started with');
+  const { traceId } = await r.ask('calls:2');
+  await r.settled();
+  assert.deepEqual(r.detaches().map(ev => [ev.state, ev.traceId, ev.reason]), [
+    ['pending',  traceId, 'Detached after 1 tool call by matbot-detach-hook'],
+    ['detached', traceId, 'Detached after 1 tool call by matbot-detach-hook'],
+  ]);
   r.plugin.stop();
 });

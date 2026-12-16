@@ -8,9 +8,21 @@ conclusion (`resultDetail: 'conclusion'`): the request, the final reply, and its
 The detach's `reason` says which limit it was, for example "Detached after 5 tool calls by
 matbot-detach-hook".
 
-An **Example**: the limits are fixed. Each is an async function returning a constant (`defaultLimits`), the
-shape a setting read would take, and `detachHooks(services, limits)` takes others.
+## `detach_config`
+
+```json
+{ "action": "set", "maxToolCalls": 8, "maxElapsedSeconds": 120 }
+```
+
+`get` reports the limits in force and the defaults, `set` changes either or both, and `clear` restores the
+defaults. They are kept in the plugin's settings and read as each turn starts, so a change applies from the
+next turn: a turn already running keeps the limits it started with.
+
+## Behaviour
 
 A detach lands after the tool call in flight, at the turn's next round boundary. It is not asked for a
 sub-turn, and a turn waiting on a person's answer is not detached: the limit is checked again at its next
 tool call. Without a session runner (`services.run`) the plugin does nothing.
+
+`detachHooks(services, limits)` installs the hooks with limits of your own (`DetachLimits`, two async
+functions), in place of the settings.
