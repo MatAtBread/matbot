@@ -51,6 +51,10 @@ churn and less likely to affect a consumer who doesn't use them.
   why, for the person.
 - **`sessions`, `background-jobs-node`: `append` takes `resultDetail`** with `submit: 'parallel'`
   (`AppendSubmit.resultDetail`), so a robo-submit can ask for only its conclusion to be placed.
+- **`detach-hook` (new, Example): detaches a turn at its 5th tool call or after 30 seconds**, with
+  `resultDetail: 'conclusion'` and a `reason` naming the limit ("Detached after 5 tool calls by
+  matbot-detach-hook"). The limits are async functions returning constants; `detachHooks(services, limits)`
+  takes others. Not asked for a sub-turn; a turn waiting on a prompt is asked again at its next tool call.
 - **`frontend-web`: Stop no longer stops parallel turns, and a long press on it detaches the running turn.**
   Stop calls `SessionRunner.stop` (`POST /sessions/:id/stop`, transport `stop`), leaving each parallel turn
   and its prompts to its own ■; `POST /sessions/:id/abort` with no `traceId` still stops everything. Held for

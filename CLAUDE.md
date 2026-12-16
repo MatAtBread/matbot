@@ -78,6 +78,7 @@ plugins/            — one directory per package, flat but for the frontend/pro
     json-validation/— validate hook checking inputs against inputSchema (cross-runtime)
     ts-validation/ — validate hook checking inputs against the ToolContract params type (node, via tool-types)
     hook-logger/   — diagnostic: logs every hook channel
+    detach-hook/   — example: detaches a turn at 5 tool calls or 30 s (SessionRunner.detach)
     browser/       — IndexedDB store, OPFS files, WebCrypto vault (browser)
     web-principal-user/— WebPrincipalResolver bound to the host OS user
     background-jobs/— `background_job`/`background_job_action`: jobs that report by appending to a conversation,
