@@ -23,6 +23,12 @@ export type Filter =
   | { op: 'in' | 'nin';                field: FieldPath; value: Comparable[] }
   | { op: 'exists';                    field: FieldPath; value: boolean }
   | { op: 'stringContains';            field: FieldPath; value: string }
+  | { op: 'stringStartsWith';          field: FieldPath; value: string }
+  // An ECMAScript pattern under the `u` flag and no other, unanchored (`RegExp.prototype.test`), so
+  // `^`/`$` are how it anchors. One dialect, stated, so every backend means the same thing by it: one that
+  // cannot run it exactly refuses rather than approximating. A pattern that does not compile is refused at
+  // validation, like any malformed node.
+  | { op: 'stringMatches';             field: FieldPath; value: string }
   | { op: 'arrayContains';             field: FieldPath; value: Comparable }
   | { op: 'and' | 'or';                clauses: Filter[] }
   | { op: 'not';                       clause: Filter };

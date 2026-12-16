@@ -68,8 +68,10 @@ function synthRoles(s: Session): { user: string; assistant: string } {
 }
 
 // Case-insensitive match over the synthesized fields: they are stored lowercased, so lowercase the
-// operand of any `stringContains` that targets one (recursing through and/or/not). Real stored fields
-// (status/title/…) keep exact semantics — we only touch `user`/`assistant`.
+// operand of any `stringContains` or `stringStartsWith` that targets one (recursing through and/or/not).
+// Not a `stringMatches` pattern: lowercasing one changes what it means (`\D` is not `\d`), so the
+// description says the text is lowercase instead. Real stored fields (status/title/…) keep exact
+// semantics — we only touch `user`/`assistant`.
 const SYNTH_FIELDS = new Set(['user', 'assistant']);
 function oneKey(field: FieldPath): string | undefined {
   const segs = Array.isArray(field) ? field : [field];
@@ -81,6 +83,7 @@ function lowerSynthOperands(f: Filter): Filter {
     case 'or':  return { op: f.op, clauses: f.clauses.map(lowerSynthOperands) };
     case 'not': return { op: 'not', clause: lowerSynthOperands(f.clause) };
     case 'stringContains':
+    case 'stringStartsWith':
       return SYNTH_FIELDS.has(oneKey(f.field) ?? '') ? { ...f, value: f.value.toLowerCase() } : f;
     default:    return f;
   }
@@ -230,7 +233,8 @@ function makeSessionActionTool(store: Store<Session>, env: SessionToolEnv): Tool
       '"query" searches with the store query grammar. Two synthesized string fields hold the conversation ' +
       'text and are matched case-insensitively: "user" (everything the user said) and "assistant" ' +
       '(everything the assistant said) — e.g. sessions where the user mentioned invoices: ' +
-      '{ where: { op: "stringContains", field: "user", value: "invoice" } }. Search both sides by OR-ing ' +
+      '{ where: { op: "stringContains", field: "user", value: "invoice" } }. Both hold lowercase text, so a ' +
+      '"stringMatches" pattern on them is written in lowercase. Search both sides by OR-ing ' +
       'a clause on each field. The stored fields "status", "title", "createdAt" and "updatedAt" are also ' +
       'queryable (eq/neq/in/lt/lte/gt/gte/exists), combinable with and/or/not. Optional "sort" (stored ' +
       'fields only, e.g. [{ field: "updatedAt", dir: "desc" }]), "limit" (the search early-exits once this ' +

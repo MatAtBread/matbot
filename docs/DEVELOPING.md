@@ -1081,7 +1081,7 @@ computed after a turn](#persisting-work-computed-after-a-turn)).
 `StoreQuery` is a deliberately minimal grammar designed to translate to a real backend (SQL
 `WHERE`, Elasticsearch `bool`, Mongo `find`, IndexedDB cursor) rather than be interpreted by an
 embedded engine: a closed `Filter` AST (a union discriminated by `op` — `eq/neq/lt/lte/gt/gte`,
-`in/nin`, `exists`, `stringContains`, `arrayContains`, composed with `and/or/not`), `sort`,
+`in/nin`, `exists`, `stringContains`, `stringStartsWith`, `stringMatches`, `arrayContains`, composed with `and/or/not`), `sort`,
 `limit`, and an opaque `cursor`. The cursor is **self-contained** — it carries the query, sort,
 page size, and position, so a caller pages by sending only a previous result's `cursor` back; this
 is what makes consecutive pages a disjoint cover (each page re-applies the same sort, so the total

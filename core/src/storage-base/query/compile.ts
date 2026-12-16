@@ -37,6 +37,9 @@ export function compileFilter(f: Filter): Predicate {
     case 'nin': { const seg = pathSegments(f.field), vs = f.value as unknown[]; return r => { const x = resolve(r, seg); return x !== undefined && !vs.includes(x); }; }
     case 'exists':         { const seg = pathSegments(f.field), want = f.value; return r => (resolve(r, seg) !== undefined) === want; }
     case 'stringContains': { const seg = pathSegments(f.field), v = f.value; return r => { const x = resolve(r, seg); return typeof x === 'string' && x.includes(v); }; }
+    case 'stringStartsWith': { const seg = pathSegments(f.field), v = f.value; return r => { const x = resolve(r, seg); return typeof x === 'string' && x.startsWith(v); }; }
+    // No `g` or `y` flag, so `test` keeps no `lastIndex` between rows.
+    case 'stringMatches':  { const seg = pathSegments(f.field), re = new RegExp(f.value, 'u'); return r => { const x = resolve(r, seg); return typeof x === 'string' && re.test(x); }; }
     case 'arrayContains':  { const seg = pathSegments(f.field), v = f.value; return r => { const x = getField(r, seg); return Array.isArray(x) && (x as unknown[]).includes(v); }; }
   }
 }

@@ -80,10 +80,20 @@ function validateFilter(f: Filter, ptr: string): void {
         throw new StoreQueryError(`'exists' requires a boolean value`, `${ptr}/value`, 'OPERAND_TYPE');
       return;
     case 'stringContains':
+    case 'stringStartsWith':
+    case 'stringMatches':
+    {
+      const op = f.op;
       validateField(f.field, `${ptr}/field`);
       if (typeof f.value !== 'string')
-        throw new StoreQueryError(`'stringContains' requires a string value`, `${ptr}/value`, 'OPERAND_TYPE');
+        throw new StoreQueryError(`'${op}' requires a string value`, `${ptr}/value`, 'OPERAND_TYPE');
+      if (op === 'stringMatches') {
+        try { new RegExp(f.value, 'u'); } catch (e) {
+          throw new StoreQueryError(`'stringMatches' requires an ECMAScript pattern valid under the u flag: ${(e as Error).message}`, `${ptr}/value`, 'MALFORMED');
+        }
+      }
       return;
+    }
     case 'arrayContains':
       validateField(f.field, `${ptr}/field`);
       requireComparable(f.value, `${ptr}/value`, f.op);

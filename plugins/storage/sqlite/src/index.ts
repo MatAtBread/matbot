@@ -6,7 +6,7 @@ import { SQLiteStorageBackend } from './backend.js';
 export { SQLiteStorageBackend, openDatabase } from './backend.js';
 export { SQLiteStore, queryDocs, quoteIdent, TABLE_SUFFIX, PARTITION_SUFFIX } from './store.js';
 export { SQLiteFileStore } from './file-store.js';
-export { compileFilter, compileOrderBy, type Sql, type SqlParam } from './query-sql.js';
+export { compileFilter, compileOrderBy, withPatterns, type Sql, type SqlParam } from './query-sql.js';
 export { classified } from './failure.js';
 
 export const plugin: MatbotPluginSpec = {

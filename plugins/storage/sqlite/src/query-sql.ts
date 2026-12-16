@@ -1,3 +1,4 @@
+import type { DatabaseSync } from 'node:sqlite';
 import type { Filter, FieldPath, SortSpec, Comparable } from '@matatbread/matbot-plugin-api';
 
 // The StoreQuery grammar compiled to real SQL, rather than loaded into memory and evaluated by the
@@ -18,6 +19,31 @@ import type { Filter, FieldPath, SortSpec, Comparable } from '@matatbread/matbot
 //     store has already reduced to [A-Za-z0-9_]).
 
 export type SqlParam = string | number;
+
+// Named for matbot rather than `regexp`, so it neither takes over nor is taken over by a `REGEXP` an
+// application defines on the same connection.
+export const PATTERN_FUNCTION = 'matbot_matches';
+
+const patternsOn = new WeakSet<DatabaseSync>();
+const compiled = new Map<string, RegExp>();
+
+/** Make `stringMatches` runnable on `db`: the function its SQL calls, defined once per connection. */
+export function withPatterns(db: DatabaseSync): DatabaseSync {
+  if (patternsOn.has(db)) return db;
+  db.function(PATTERN_FUNCTION, { deterministic: true }, (pattern, value) => {
+    if (typeof pattern !== 'string' || typeof value !== 'string') return 0;
+    let re = compiled.get(pattern);
+    if (re === undefined) {
+      // Bounded, as patterns come from callers; dropping the lot is enough for a cache of compiled ones.
+      if (compiled.size >= 256) compiled.clear();
+      re = new RegExp(pattern, 'u');
+      compiled.set(pattern, re);
+    }
+    return re.test(value) ? 1 : 0;
+  });
+  patternsOn.add(db);
+  return db;
+}
 
 export interface Sql {
   text:   string;
@@ -118,6 +144,20 @@ export function compileFilter(f: Filter, doc: string): Sql {
       // `instr` is case-sensitive and returns 1 for an empty needle, matching String.prototype.includes
       // on both counts. The text guard is what keeps it from matching inside a stringified number.
       return leaf(`json_type(${doc}, ?) IS 'text' AND instr(json_extract(${doc}, ?), ?) > 0`, path, path, f.value);
+    }
+
+    case 'stringStartsWith': {
+      const path = jsonPath(f.field);
+      // The first occurrence is at 1 exactly when the field starts with the needle, and an empty needle is
+      // at 1, as with String.prototype.startsWith.
+      return leaf(`json_type(${doc}, ?) IS 'text' AND instr(json_extract(${doc}, ?), ?) = 1`, path, path, f.value);
+    }
+
+    case 'stringMatches': {
+      const path = jsonPath(f.field);
+      // SQLite has no regular expressions of its own, so the pattern is run by the reference's own engine,
+      // registered on the connection (see `withPatterns`): the dialect is the grammar's exactly.
+      return leaf(`json_type(${doc}, ?) IS 'text' AND ${PATTERN_FUNCTION}(?, json_extract(${doc}, ?))`, path, f.value, path);
     }
 
     case 'arrayContains': {

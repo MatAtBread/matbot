@@ -14,6 +14,8 @@ churn and less likely to affect a consumer who doesn't use them.
 ### Breaking changes
 
 - **`SessionRunner` gains `stop` and `detach`** (below), which another implementation of it must add.
+- **The `Filter` grammar gains two operators** (below): a backend that compiles a query by an exhaustive
+  `switch` over `op` must add them, or refuse them.
 
 ### API gaps filled
 
@@ -51,6 +53,10 @@ churn and less likely to affect a consumer who doesn't use them.
   *this session* and *always*: the answer holds for the rest of that turn, a detached one included, and is
   only ever kept in memory, whatever `#session-store` says. Reported as source `turn`. A body walking a tree
   answers "anything in it, for this turn" once. `gate_action` does not list these answers.
+- **`stringStartsWith` and `stringMatches` in the store query grammar.** A prefix of a string field, and an
+  ECMAScript pattern under the `u` flag, unanchored (`^`/`$` anchor it). Both case-sensitive, and neither
+  matches a non-string, as `stringContains`. A pattern that does not compile is refused at validation
+  (`MALFORMED`, pointing at it).
 
 ### Bug fixes
 
@@ -108,6 +114,13 @@ churn and less likely to affect a consumer who doesn't use them.
   and the attachment's bytes stayed in the `MediaStore` with nothing naming them: an attachment id is an
   address within the messages, so neither the model nor the conversation view could reach the file again.
   Every ref of a message is kept, so attachment ids are unchanged by a compaction.
+- **`storage-sqlite`: compiles the new string operators.** `stringStartsWith` to `instr`; `stringMatches`
+  runs the grammar's own pattern engine as a function on the connection (`withPatterns`, applied by
+  `queryDocs`), so the dialect is the reference's exactly.
+- **`sessions`, `tool-store`: the new string operators.** `store_action` lists them in the grammar it gives a
+  model. `session_action` lowercases a `stringStartsWith` operand on its `user`/`assistant` text as it does a
+  `stringContains` one; a `stringMatches` pattern is left as written, and the description says that text is
+  lowercase.
 
 ## 0.5.4
 
