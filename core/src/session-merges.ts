@@ -66,9 +66,20 @@ export const closedSpan = (msgs: Message[]): Message[] => {
 // Creator of the marker a `conclusion` reply wraps its trail in (see `ResultDetail`).
 export const TRAIL_CREATOR = 'matbot-trail';
 
+// Where a settled span's reply is, or -1 if it has none: its last assistant message, searched for rather than
+// taken from the end, since markers (a followup hook's, say) are written after it. One that calls a tool is
+// work in progress, not a reply: a turn aborted after "let me check that" has said nothing.
+export const replyAt = (span: Message[]): number => {
+  const at = span.findLastIndex(m => m.role === 'assistant');
+  const m  = span[at];
+  return m !== undefined && !m.content.some(c => c.type === 'tool-call')
+    && m.content.some(c => c.type === 'text' && c.text.trim() !== '') ? at : -1;
+};
+
 /**
  * A settled turn's reply cut down to its conclusion: the head, the span's markers, one marker wrapping the
- * rest of the span, and the final reply — or, with none, `note`, which stands where it would be.
+ * rest of the span, and the final reply — or, with none, `note`, which stands where it would be. A marker
+ * written after the reply stays after it.
  *
  * The markers are lifted out rather than wrapped because each is a record some reader finds by scanning the
  * session (a `session_data` entry, a session function, a trigger's convergence guard), and none of them
@@ -76,17 +87,19 @@ export const TRAIL_CREATOR = 'matbot-trail';
  * all: a provider's round-trip token is not ours to strip.
  */
 export function concluded(head: Message, span: Message[], note: Message | undefined): [Message, ...Message[]] {
-  const final  = note === undefined ? span[span.length - 1] : undefined;
-  const trail  = final !== undefined ? span.slice(0, -1) : span;
-  const worked = trail.filter(m => m.role !== 'marker');
+  const at     = note === undefined ? replyAt(span) : -1;
+  const final  = span[at] ?? note;
+  const cut    = at < 0 ? span.length : at;
+  const worked = span.filter((m, i) => i !== at && m.role !== 'marker');
   return [
     head,
-    ...trail.filter(m => m.role === 'marker'),
+    ...span.slice(0, cut).filter(m => m.role === 'marker'),
     ...(worked.length > 0 ? [createMessage({
       role: 'marker', traceId: head.traceId,
       content: [{ type: 'marker', creator: TRAIL_CREATOR, data: { traceId: head.traceId, messages: worked } }],
     })] : []),
-    ...(final !== undefined ? [final] : note !== undefined ? [note] : []),
+    ...(final !== undefined ? [final] : []),
+    ...span.slice(cut + 1).filter(m => m.role === 'marker'),
   ];
 }
 

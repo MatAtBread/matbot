@@ -229,6 +229,43 @@ test('resultDetail conclusion places the head, its markers, the trail wrapped, a
   assert.deepEqual(data.messages.map(m => m.role), ['assistant', 'tool']);
 });
 
+// A followup hook's markers are written after the reply, so the reply is the last assistant message, not the
+// span's last message. Taking the latter filed the reply into the trail and noted the turn as unanswered.
+const lateMarker = (r: Rig): void => {
+  r.hooks.register({ on: 'followup', pluginName: 'late', handler: async () =>
+    ({ markers: [{ type: 'marker' as const, creator: 'late', data: {} }] }) });
+};
+
+test('resultDetail conclusion keeps the reply when a followup marker comes after it', { timeout: 10000 }, async () => {
+  const r = rig();
+  lateMarker(r);
+  await ask(r, 'work');
+  await r.started.wait;
+  r.runner.detach(r.sid, { resultDetail: 'conclusion' });
+  r.release.open();
+  r.workAnswer.open();
+  await settled(r);
+  assert.deepEqual(roles(r.store.peek(r.sid)), ['user:work', 'marker:marker', 'marker:marker', 'assistant:work done', 'marker:marker']);
+  const msgs = r.store.peek(r.sid)!.messages;
+  const late = msgs[4]!.content[0]!;
+  assert.equal(late.type === 'marker' && late.creator, 'late');
+});
+
+test('a parallel reply followed by a followup marker is answered: no note is added', { timeout: 10000 }, async () => {
+  const r = rig();
+  lateMarker(r);
+  r.release.open();
+  r.workAnswer.open();
+  const second = await ask(r, 'second');
+  await r.until(ev => ev.type === 'usage' && ev.traceId === second.traceId);
+  const w = await ask(r, 'work', { mode: 'parallel' });
+  await r.until(ev => ev.type === 'merged' && ev.traceId === w.traceId);
+  r.secondAnswer.open();
+  await settled(r);
+  const texts = r.store.peek(r.sid)!.messages.filter(m => m.role === 'assistant').map(textOf).filter(t => t !== '');
+  assert.deepEqual(texts, ['work done', 'second done']);
+});
+
 test('a parallel submission with resultDetail conclusion is wrapped the same way', { timeout: 10000 }, async () => {
   const r = rig();
   r.release.open();

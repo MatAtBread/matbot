@@ -31,6 +31,13 @@ churn and less likely to affect a consumer who doesn't use them.
 - **`SessionRunner.stop`** ends the running turn and the queue and leaves parallel turns running, where
   `abort` ends those too.
 
+### Bug fixes
+
+- A parallel turn whose reply is followed by a marker (one a `followup` hook returned, say) is no longer
+  placed with a "(No reply — …)" note after its answer: the reply is the span's last assistant message, not
+  its last message. The same search keeps a `conclusion` reply out of the trail it would otherwise be
+  wrapped into.
+
 ### Optional
 
 - **`sessions`: `session_action` gains `detach`.** `{ action: 'detach' }` with no `sessionId` detaches the
@@ -48,6 +55,9 @@ churn and less likely to affect a consumer who doesn't use them.
   shows "Detaching…" until it lands, and a click meanwhile stops the turn instead. Not while a prompt is
   showing. The detached turn moves into a parallel pane with its own ■, and when it settles the
   conversation is redrawn from the store, its work folded into a collapsed "Working" block.
+- **`frontend-web`: Stop no longer stays up on an idle session when a busy read is answered after the
+  status stream's idle.** A read of the busy flag that a status broadcast overtakes is discarded. Seen when
+  a detached turn landed with nothing else running; opening a session as its turn ended could do the same.
 
 ## 0.5.5
 

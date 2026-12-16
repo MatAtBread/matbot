@@ -16,7 +16,7 @@ import { ingestMedia } from './media.js';
 import { MemoryStore } from './storage-base/memory-store.js';
 import { createSink, emit, notify, aheadOf, type ParallelReply, type ParallelRun, type QueuedItem, type SessionState } from './session-state.js';
 import {
-  WRITE_ATTEMPTS, LATE_USAGE_FLUSH_MS, forwardingEntries, parallelFraming, closedSpan, concluded, flushUsage, drainMerges, drainWrites, interjectInto, rewrite, placeNow,
+  WRITE_ATTEMPTS, LATE_USAGE_FLUSH_MS, forwardingEntries, parallelFraming, closedSpan, concluded, replyAt, flushUsage, drainMerges, drainWrites, interjectInto, rewrite, placeNow,
 } from './session-merges.js';
 
 export interface SessionRunnerDeps {
@@ -781,12 +781,6 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
       // carry — so nothing here depends on which provider ran the turn. Asked for `conclusion`, the span
       // is kept all the same, wrapped in a marker.
       const span   = hIdx >= 0 ? closedSpan(msgs.slice(hIdx + 1)) : [];
-      // Answered iff the span ENDS with assistant text. Not "contains some": a turn aborted after
-      // "let me check that" has said nothing, and a span ending on a tool result needs the note after it
-      // to close the turn on an assistant message.
-      const tail   = span[span.length - 1];
-      const answer = tail?.role === 'assistant'
-        ? tail.content.filter(c => c.type === 'text' && c.text.trim() !== '') : [];
       const ended  = rec.replay.findLast(e => e.type === 'done' || e.type === 'aborted' || e.type === 'error' || e.type === 'cancelled');
       const reason = ended?.type === 'aborted' ? `was stopped (${ended.reason})`
                    : ended?.type === 'cancelled' ? 'was stopped before it started'
@@ -801,7 +795,7 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
         ? { ...qHead, content: qHead.content.filter(c => !(framing !== undefined && c.type === 'text'
             && c.origin === framing.origin && c.text === framing.text)) }
         : createMessage({ role: 'user', content: start.kind === 'submit' ? start.content : [], traceId: p.traceId, providerName: p.provider });
-      const note = answer.length > 0 ? undefined : createMessage({
+      const note = replyAt(span) >= 0 ? undefined : createMessage({
         role: 'assistant', content: [{ type: 'text', text: `(No reply — this message's parallel turn ${reason}.)` }],
         traceId: p.traceId, providerName: p.provider });
       reply = {
