@@ -1,5 +1,5 @@
 import type { Message, MessageContent, Tool, JSONSchema } from '@matatbread/matbot-plugin-api';
-import { textDocument } from '@matatbread/matbot-core/providers-base';
+import { textDocument, undeliveredDocument } from '@matatbread/matbot-core/providers-base';
 
 // Gemini 3 thought signatures ride on a tool-call's `ProviderMeta`, namespaced under `google`. Homed in
 // THIS package (not the native @matatbread/matbot-provider-google adapter) because both surfaces round-
@@ -165,7 +165,7 @@ export function toOAIMessages(messages: Message[], cache = false, geminiMode = f
         case 'file-ref':  return [{ type: 'text', text: `[Attached file: ${c.name}]` }];
         // This protocol has no document block at all, so a text file was being announced and then
         // withheld. Inlined as text it is lossless; a PDF still degrades to the note.
-        case 'document':  return [{ type: 'text', text: textDocument(c) ?? `[Document: ${c.name ?? c.mimeType}]` }];
+        case 'document':  return [{ type: 'text', text: textDocument(c) ?? undeliveredDocument(c) }];
         case 'audio':     return [{ type: 'text', text: `[Audio: ${c.mimeType}]` }];
         case 'thinking':
         case 'redacted-thinking':

@@ -66,6 +66,11 @@ export async function originGatedFetch(
  */
 export function originGatedWebSocket(admit: (url: URL) => Promise<void>): typeof WebSocket {
   const Real = globalThis.WebSocket;
+  // Read off the global rather than named: Node's types declare `CloseEvent` only inside `node:http`, so a
+  // node-only consumer type-checking this source would not find it. It is a global at run time in browsers
+  // and Node 23+.
+  const Closed = (globalThis as unknown as { CloseEvent: new (type: 'close', init: { code: number; reason: string; wasClean: boolean }) => Event }).CloseEvent;
+  type BinaryType = WebSocket['binaryType'];
   type Handler = ((ev: Event) => unknown) | null;
 
   class GatedWebSocket extends EventTarget {
@@ -100,12 +105,12 @@ export function originGatedWebSocket(admit: (url: URL) => Promise<void>): typeof
         real.addEventListener('open',    () => this.#emit(new Event('open')));
         real.addEventListener('message', ev => this.#emit(new MessageEvent('message', { data: ev.data, origin: ev.origin })));
         real.addEventListener('error',   () => this.#emit(new Event('error')));
-        real.addEventListener('close',   ev => this.#emit(new CloseEvent('close', { code: ev.code, reason: ev.reason, wasClean: ev.wasClean })));
+        real.addEventListener('close',   ev => this.#emit(new Closed('close', { code: ev.code, reason: ev.reason, wasClean: ev.wasClean })));
       }, (e: unknown) => {
         if (this.#state !== 0) return;
         this.#state = 3;
         this.#emit(new Event('error'));
-        this.#emit(new CloseEvent('close', { code: 1006, reason: e instanceof Error ? e.message : String(e), wasClean: false }));
+        this.#emit(new Closed('close', { code: 1006, reason: e instanceof Error ? e.message : String(e), wasClean: false }));
       });
     }
 
@@ -125,7 +130,7 @@ export function originGatedWebSocket(admit: (url: URL) => Promise<void>): typeof
       if (this.#real !== undefined) { this.#real.close(code, reason); return; }
       if (this.#state !== 0) return;
       this.#state = 3;
-      this.#emit(new CloseEvent('close', { code: 1006, reason: '', wasClean: false }));
+      this.#emit(new Closed('close', { code: 1006, reason: '', wasClean: false }));
     }
 
     #emit(ev: Event): void {

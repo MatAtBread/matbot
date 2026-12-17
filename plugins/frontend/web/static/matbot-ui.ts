@@ -26,6 +26,8 @@ import '@matatbread/matbot-skills';                   // skill_action
 import '@matatbread/matbot-triggers';                 // trigger_action
 import '@matatbread/matbot-tool-workspace';           // workspace_action
 import '@matatbread/matbot-storage-profiles';         // profile_action, share
+import '@matatbread/matbot-media-query';              // media_action
+import type {} from '../src/contracts.js';            // url_for_resource (this package's own; plugin.ts is Node)
 
 import type { ToolContracts, ToolProxy, ToolResultFor } from '@matatbread/matbot-plugin-api';
 
@@ -49,20 +51,24 @@ declare global {
    * those would put this gate inside the renderer's event switch — a different job from grading tool
    * calls, and a far larger one.
    */
+  type SessionBusyStatus = { sessionId: string; busy: boolean; prompting: boolean };
   interface MatbotTransport {
     hostRuntime: 'node' | 'browser';
     /** Run a tool and resolve its result, narrowed by the params passed. Throws on a tool error. */
     callTool<K extends ToolName, P extends ToolArgs<K>>(name: K, input?: P): Promise<ToolResult<K, P>>;
     createSession(opts?: { status?: 'active' | 'archived' | 'pinned' }): Promise<{ id: string }>;
-    sessionBusy(id: string): Promise<boolean>;
     submit(sessionId: string, body: { content: unknown; provider?: string; concatQueue?: boolean; mode?: string }): Promise<{ queued: boolean; traceId?: string }>;
     sessionEvents(sessionId: string, signal?: AbortSignal): AsyncIterable<any>;
     answerPrompt(sessionId: string, body: unknown): Promise<void>;
     answerEnv(sessionId: string, body: unknown): Promise<void>;
-    /** With a traceId, stops that ONE parallel turn; without, the running turn and the whole queue. */
+    /** With a traceId, stops that ONE parallel turn; without, everything: the running turn, the queue and every parallel turn. */
     abort(sessionId: string, traceId?: string): Promise<void>;
-    /** `prompting`: busy, and parked on a question for the user. */
-    statusEvents(signal?: AbortSignal): AsyncIterable<{ sessionId: string; busy: boolean; prompting: boolean }>;
+    /** A person's Stop: the running turn and the queue, leaving every parallel turn running. */
+    stop(sessionId: string): Promise<void>;
+    /** Each change of a session's busy state as the runner announces it, in order, after a snapshot of every busy
+     *  session on each (re)connect, which replaces what the page held. `prompting`: busy, and parked on a
+     *  question for the user. */
+    statusEvents(signal?: AbortSignal): AsyncIterable<SessionBusyStatus | { snapshot: SessionBusyStatus[] }>;
     notifications(signal?: AbortSignal): AsyncIterable<any>;
     openFile(namespace: string, name: string): void;
     /** A URL the page can point an <img>/<audio> at for one stored media file, or null when the store

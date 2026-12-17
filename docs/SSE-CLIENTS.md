@@ -59,6 +59,10 @@ The ones that need behaviour beyond rendering:
 - **`prompt-resolved`** — somebody else answered; retire your dialog *without* answering.
 - **`done` / `aborted` / `error` / `cancelled`** — a turn ends with exactly one of these. If you never see
   one, you must not assume the turn is still running. See **Recovery**.
+- **`detach`** — the running turn is being moved out of the way (`pending`), will not be after all
+  (`dropped`), or has been (`detached`): from then on it is a parallel turn under the same `traceId`, its
+  terminal still to come, and its `session` that turn's own copy. An optional `reason` says why, for showing
+  with the turn. Ignoring it costs only drawing the turn as the running one until it ends.
 - **`idle`** — session-level (no `traceId`); the runner's queue is drained.
 
 ### Socket budget
@@ -96,7 +100,8 @@ a question nobody saw. That is merely wrong on a `confirm` (it silently declines
 `plugin store-key`, whose default is `''` and where blank **removes the key**. Leaving the prompt pending
 is always correct: it will be put to the next viewer.
 
-If the user genuinely wants out, that is `POST /sessions/:id/abort` (abandon the turn) or
+If the user genuinely wants out, that is `POST /sessions/:id/stop` (abandon the running turn and the queue,
+leaving parallel turns; `/abort` ends those too) or
 `POST /sessions/:id/prompt` with `{ cancel: true }` (give up on the prompt, keep the queue). Both cancel
 rather than invent, and a tool reports a cancellation as an error.
 
@@ -178,7 +183,11 @@ There is no cursor — the server does not yet emit `id:` lines or honour `Last-
 must reconcile:
 
 1. Render from committed history **before** subscribing. `session_action { action: 'get' }` for the
-   messages, `GET /sessions/:id` for the authoritative busy flag.
+   messages. The busy flag comes from the global stream: `session-busy` opens with a snapshot of every busy
+   session (`{ snapshot: [...] }`), which replaces what you held, then pushes each change as the runner
+   announces it, in order. Apply each as it comes and never ask: a read races the pushes, and its answer can
+   describe a moment already past with nothing after it to correct it. (`GET /sessions/:id` still answers
+   `{ busy }`, for a client with no stream.)
 2. Tag rendered turns with their `traceId`, and make the replayed `queued` **adopt** an existing element
    rather than drawing a second one. History and the stream both carry the running turn's user message;
    whichever arrives first should win, and the other should be a no-op.
@@ -355,8 +364,10 @@ five are the load-bearing ones:
    hung turn, because it is indistinguishable from a decision.
 4. **Replay the running turn on subscribe** — the in-flight delta, in order, after committed history ends.
    Without it a client that reconnects mid-turn has a gap it cannot even see.
-5. **Expose committed history and an authoritative busy flag.** Reconciliation is a re-read; if there is
-   nothing to re-read, the client's only recovery is a full page reload.
+5. **Expose committed history, and push busy as it changes.** Reconciliation of history is a re-read; if
+   there is nothing to re-read, the client's only recovery is a full page reload. Busy is the opposite: it is
+   pushed at every edge the runner announces (`SessionBusy`), with a snapshot on connect, so the client never
+   reads it back.
 
 matbot's own answers are in `plugins/frontend/web/src/server.ts`, and the reasoning for each is in the
 comments beside them.

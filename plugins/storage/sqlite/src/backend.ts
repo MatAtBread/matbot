@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Store, FileStore } from '@matatbread/matbot-plugin-api';
+import type { Store, ImplementationOf } from '@matatbread/matbot-plugin-api';
 import type { StorageBackend } from '@matatbread/matbot-plugin-api';
 import { SQLiteStore, quoteIdent, TABLE_SUFFIX } from './store.js';
 import { SQLiteFileStore } from './file-store.js';
@@ -30,7 +30,7 @@ export function openDatabase(dotData: string): DatabaseSync {
 
 export class SQLiteStorageBackend implements StorageBackend {
   private readonly db: DatabaseSync;
-  readonly fileStore:  FileStore;
+  readonly fileStore:  ImplementationOf<'MediaStore'>;
 
   private constructor(db: DatabaseSync) {
     this.db        = db;

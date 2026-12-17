@@ -100,7 +100,43 @@ export interface SubmitOpenOpts extends OpenOpts {
    *  does not pass a client's metadata through. Merged into one turn by `concatQueue`, only the first
    *  submission's is kept. */
   metadata?:    Record<string, unknown>;
+  /** How much of a `parallel` turn is placed into the session when it settles (see {@link ResultDetail}).
+   *  Default `full`. Meaningless for any other disposition: a turn that runs in the session writes its
+   *  whole span as it goes. */
+  resultDetail?: ResultDetail;
 }
+
+/**
+ * What a turn run beside the session (a `parallel` submission, a detached turn) places into it when it
+ * settles. `full`: the submission and its whole span — thinking, tool calls, their results, its markers
+ * and its reply — which is what `determine_provenance` and a follow-up turning on a detail need.
+ * `conclusion`: the submission and its final reply as messages, its markers placed in their own right,
+ * and everything else wrapped in one `matbot-trail` marker: kept for a person to examine, and never sent
+ * to a model, so the trail costs later turns nothing.
+ */
+export type ResultDetail = 'full' | 'conclusion';
+
+/** Which turn {@link SessionRunner.detach} moves, and what it places back. */
+export interface DetachOpts {
+  /** The turn to detach: the running turn's traceId, or the root of its resubmission chain. Absent ⇒
+   *  whichever turn is running. */
+  traceId?:      string;
+  /** Default `full`. */
+  resultDetail?: ResultDetail;
+  /** Why the turn was detached, for a person: "Detached by UI request", "Detached after 5 tool calls by
+   *  matbot-auto-detach". It changes nothing about the detach. It rides on each `detach` event and, with
+   *  `conclusion`, in the `matbot-trail` marker. A detach already pending keeps the reason it was asked with. */
+  reason?:       string;
+}
+
+/** The answer to {@link SessionRunner.detach}, given at once: what the detach itself did is reported on
+ *  the session's events (`detach`: `pending`, then `detached` or `dropped`), because it lands later. */
+export type DetachRequest =
+  /** It lands while the turn's tool calls run, or else at its next round. */
+  | { outcome: 'pending';  traceId: string }
+  /** That turn already runs beside the session: nothing to do. `traceId` is the parallel turn's own. */
+  | { outcome: 'parallel'; traceId: string }
+  | { outcome: 'refused';  reason: string };
 
 /**
  * Where a turn nobody submitted from a frontend asks its questions — a robo-submit's
@@ -123,7 +159,8 @@ export interface SessionPrompter {
 export interface SessionStatusReport {
   /** Any of the three below, or a parallel reply still to be placed. */
   busy:      boolean;
-  /** A turn is running, or the pump is still settling the one that ran. */
+  /** A turn is running, or the pump is still settling the one that ran. A write from outside the turns
+   *  ({@link SessionRunner.write}) is neither: the session is not busy while one is applied. */
   running:   boolean;
   /** Submissions waiting behind the running turn. */
   queued:    number;
@@ -145,8 +182,27 @@ export interface SessionRunner {
   open(opts: SubmitOpenOpts): Promise<SubmittedView>;
   open(opts: OpenOpts): Promise<SessionView>;
   /** Abort the running turn (if any), any `parallel` turns beside it, and drop all queued submissions,
-   *  emitting `cancelled` for each. */
+   *  emitting `cancelled` for each. Stops everything the session is doing; a person's Stop is `stop`. */
   abort(sessionId: string): void;
+  /** Abort the running turn (if any) and drop all queued submissions, emitting `cancelled` for each,
+   *  leaving every `parallel` turn running. A turn run beside the session may be long by design (a
+   *  detached one is), and a Stop meant for the next question must not end it: each has a stop of its own
+   *  (`abortParallel`). A separate method, not a flag on `abort`, for the reason given there. Cancels a
+   *  pending detach of the running turn. */
+  stop(sessionId: string): void;
+  /**
+   * Move the running turn out of the way: it continues as a `parallel` turn on a copy holding its work so
+   * far, under the same traceId. It lands at once if the turn is running tool calls, which go on in the
+   * continuation and are answered there before it calls the model again, and otherwise at its next round:
+   * a model call in progress is not handed over. Its head and partial span are not written back to the session; they come
+   * back, per `resultDetail`, when it settles, like any parallel turn's. The session is free for the next
+   * submission meanwhile.
+   *
+   * Never waits: the caller may be that turn's own tool call. Refused when no turn is running, when the
+   * one named has finished its rounds, when it is being stopped, and when it has a prompt open — a call in
+   * the turn is awaiting that answer. `stop`, `abort` and `cancelTurn` cancel a pending detach.
+   */
+  detach(sessionId: string, opts?: DetachOpts): DetachRequest;
   /** Stop ONE `parallel` turn, leaving the running turn, the queue and any other parallel turns alone.
    *  A parallel turn is the only kind that can be stopped individually: it runs on a nested runner with
    *  a stop of its own, where a queued submission has not started and the running turn is what `abort`
@@ -164,7 +220,8 @@ export interface SessionRunner {
    *  queued submission, or idles. The "give up on this turn" path (a prompt cancel); contrast
    *  `abort`, which also clears the queue. A no-op if nothing is running. */
   cancelTurn(sessionId: string): void;
-  /** Snapshot of a session's live state. See {@link SessionStatusReport}. */
+  /** Snapshot of a session's live state. See {@link SessionStatusReport}. Each change of its `busy` is
+   *  announced as a `SessionBusy` notification, so a consumer re-reads this then, rather than asking in hope. */
   status(sessionId: string): SessionStatusReport;
   /**
    * Write session `sessionId` from outside its turns — an append, a rename, an edit of its history.

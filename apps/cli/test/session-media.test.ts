@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   createSessionRunner, createSession, installPrincipalCarrier, installUsageCarrier, HookRegistry,
   isMediaRejectedError, MEDIA_NAMESPACE, MAX_MEDIA_BYTES_PER_FILE, MEDIA_RESIDENCY_BYTES,
-  MAX_MEDIA_BYTES_PER_SESSION, withFailure,
+  MAX_MEDIA_BYTES_PER_SESSION, TEXT_INLINE_BYTES, withFailure,
 } from '@matatbread/matbot-core';
 import type {
   Session, Store, MediaStore, FileHandle, FileFilter, ProviderAdapter, ProviderConfig,
@@ -157,6 +157,7 @@ test('an attached image reaches the model and never reaches the store', { timeou
   assert.ok(stored, 'the bytes went to the media store');
   assert.equal(stored.meta.sessionId, session.id, 'scoped to the session — this is what makes it sweepable');
   assert.equal(stored.meta.namespace, MEDIA_NAMESPACE, 'and distinguishable from workspace files sharing a store');
+  assert.equal(stored.meta.originalName, 'cat.png', 'and what the person called it, which the store can report');
 });
 
 test('an already-uploaded file-ref is passed through untouched', { timeout: 15000 }, async () => {
@@ -514,4 +515,55 @@ test('a refused request with no media is an error at once', { timeout: 15000 }, 
     [{ type: 'text', text: 'hello' }]);
   assert.equal(seen.length, 1);
   assert.ok(events.some(e => e.type === 'error'));
+});
+
+const file = (body: string | Uint8Array, name: string, mimeType = 'application/octet-stream'): UserContent =>
+  ({ type: 'document', data: Buffer.from(body).toString('base64'), mimeType: mimeType as MimeType, name });
+
+test('a long text attachment is excerpted on the wire, with the id that reads the rest', { timeout: 15000 }, async () => {
+  const session = createSession();
+  const store   = memStore(session);
+  const seen: Message[][] = [];
+  const line = '#10=CARTESIAN_POINT(\'\',(0.,0.,0.));\r\n';
+  const body = line.repeat(Math.ceil((TEXT_INLINE_BYTES + 1) / line.length));
+
+  await submit(store, capturingProvider(seen), memMediaStore(), session.id, [file(body, 'Base.step')]);
+
+  const user = seen[0]!.find(m => m.role === 'user')!;
+  const texts = user.content.flatMap(c => c.type === 'text' ? [c.text] : []);
+  assert.equal(user.content.length, texts.length, 'nothing but text went out');
+  assert.ok(texts.includes(`[Attachment "Base.step", id ${user.id}#0]`), 'named by its id');
+  const cut = texts.find(t => t.startsWith('--- Base.step: the first '))!;
+  assert.ok(cut.length < 3000, `an excerpt, not the file: ${cut.length}`);
+  assert.ok(cut.includes(`\n${line.trimEnd()}\r\n`) && cut.includes('too long to show'));
+});
+
+test('text within the limit goes whole, and a long binary is left to the adapter', { timeout: 15000 }, async () => {
+  const session = createSession();
+  const seen: Message[][] = [];
+  await submit(memStore(session), capturingProvider(seen), memMediaStore(), session.id,
+    [file('x'.repeat(TEXT_INLINE_BYTES), 'small.step'), file(new Uint8Array(TEXT_INLINE_BYTES + 1), 'big.bin')]);
+  const docs = seen[0]!.find(m => m.role === 'user')!.content.filter(c => c.type === 'document');
+  assert.deepEqual(docs.map(d => d.name), ['small.step', 'big.bin']);
+});
+
+test('an excerpt spends what it sends, leaving the budget to what is sent whole', { timeout: 20000 }, async () => {
+  const session = createSession();
+  const seen: Message[][] = [];
+  const half = MEDIA_RESIDENCY_BYTES / 2 + 1;
+  await submit(memStore(session), capturingProvider(seen), memMediaStore(), session.id,
+    [file('x\n'.repeat(half / 2), 'a.log'), image(b64png(half), 'photo.png')]);
+  assert.ok(seen[0]!.find(m => m.role === 'user')!.content.some(c => c.type === 'image'));
+});
+
+test('an attachment with nothing on the wire is said to be missing, not merely named', { timeout: 20000 }, async () => {
+  const session = createSession();
+  const media = memMediaStore();
+  const store = memStore(session);
+  await submit(store, capturingProvider([]), media, session.id, [image(PNG, 'cat.png')]);
+  media.held.clear();
+  const seen: Message[][] = [];
+  await submit(store, capturingProvider(seen), media, session.id, [{ type: 'text', text: 'and now?' }]);
+  const text = JSON.stringify(seen[0]);
+  assert.match(text, /\[Attachment \\"cat\.png\\", id [^\]]+#0\] \[Its contents are not in this request/);
 });

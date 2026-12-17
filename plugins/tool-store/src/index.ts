@@ -351,6 +351,8 @@ function makeStoreTool(pluginName: string | undefined, def: StoreDef, store: Sto
       "  | { op: 'in' | 'nin';                field: FieldPath; value: (string | number | boolean)[] }\n" +
       "  | { op: 'exists';                    field: FieldPath; value: boolean }                    // true = present & non-null; false = absent or null\n" +
       "  | { op: 'stringContains';            field: FieldPath; value: string }                     // substring of a string field\n" +
+      "  | { op: 'stringStartsWith';          field: FieldPath; value: string }                     // prefix of a string field\n" +
+      "  | { op: 'stringMatches';             field: FieldPath; value: string }                     // JS RegExp source, u flag, unanchored: use ^ and $\n" +
       "  | { op: 'arrayContains';             field: FieldPath; value: string | number | boolean }  // element of an array field\n" +
       "  | { op: 'and' | 'or';                clauses: Filter[] }\n" +
       "  | { op: 'not';                       clause: Filter };\n" +

@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import type { Store, StoreQuery, QueryResult, CASResult } from '@matatbread/matbot-plugin-api';
 import { validateQuery, encodeCursor, decodeCursor, type PageState } from '@matatbread/matbot-core/storage-base';
-import { compileFilter, compileOrderBy, type Sql, type SqlParam } from './query-sql.js';
+import { compileFilter, compileOrderBy, withPatterns, type Sql, type SqlParam } from './query-sql.js';
 
 // A namespace's table is its name verbatim, quoted. Every statement here already wraps the table in
 // double quotes, so the old derivation — replace every character outside [A-Za-z0-9] with `_` — bought
@@ -53,6 +53,7 @@ export function queryDocs<T>(db: DatabaseSync, source: Sql, q: StoreQuery): Quer
     ...(page.limit !== undefined ? { limit: page.limit } : {}),
   });
 
+  withPatterns(db);
   const where = page.where !== undefined ? compileFilter(page.where, 'v.doc') : { text: '1', params: [] as SqlParam[] };
   const order = compileOrderBy(page.sort, 'v.doc', 'v.id');
   const from  = `${source.text} AS v`;

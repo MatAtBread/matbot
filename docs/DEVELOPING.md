@@ -1081,7 +1081,7 @@ computed after a turn](#persisting-work-computed-after-a-turn)).
 `StoreQuery` is a deliberately minimal grammar designed to translate to a real backend (SQL
 `WHERE`, Elasticsearch `bool`, Mongo `find`, IndexedDB cursor) rather than be interpreted by an
 embedded engine: a closed `Filter` AST (a union discriminated by `op` — `eq/neq/lt/lte/gt/gte`,
-`in/nin`, `exists`, `stringContains`, `arrayContains`, composed with `and/or/not`), `sort`,
+`in/nin`, `exists`, `stringContains`, `stringStartsWith`, `stringMatches`, `arrayContains`, composed with `and/or/not`), `sort`,
 `limit`, and an opaque `cursor`. The cursor is **self-contained** — it carries the query, sort,
 page size, and position, so a caller pages by sending only a previous result's `cursor` back; this
 is what makes consecutive pages a disjoint cover (each page re-applies the same sort, so the total
@@ -1471,7 +1471,7 @@ Store-backed index with optional Cloudflare BGE reranker.
 
 ## First-party plugins reference
 
-Each plugin is **Functional** (intended for real use as shipped) or an **Example** (a demonstration of how a feature *might* be implemented, typically with an obvious security hole or incomplete functionality — a template, not a drop-in). The Examples are `storage-profiles` (partitions a `Store` by `Principal` but has no login or auth, so any user can impersonate any other), `web-principal-user` (a template `WebPrincipalResolver`), `provider-chatjimmy` (non-streaming, text-only), `provider-customer-services` (a mock LLM), `provider-webllm` (a browser-only prototype), `provider-store-test` (a test/reference plugin, in the repo only and not published) and `hook-logger` (diagnostic). The README's plugin table carries the same classification.
+Each plugin is **Functional** (intended for real use as shipped) or an **Example** (a demonstration of how a feature *might* be implemented, typically with an obvious security hole or incomplete functionality — a template, not a drop-in). The Examples are `storage-profiles` (partitions a `Store` by `Principal` but has no login or auth, so any user can impersonate any other), `web-principal-user` (a template `WebPrincipalResolver`) or `hook-logger` (diagnostic). The README's plugin table carries the same classification.
 
 | Package | Tools / Kind | Description |
 |---|---|---|
@@ -1479,7 +1479,7 @@ Each plugin is **Functional** (intended for real use as shipped) or an **Example
 | `@matatbread/matbot-tool-bash` | `bash` | Run bash scripts; stream stdout/stderr |
 | `@matatbread/matbot-tool-docker-bash` | `bash` (sandboxed), `bash_config` | Drop-in for bash, runs inside Docker; `bash_config` tunes the container at runtime |
 | `@matatbread/matbot-tool-http` | `http` | Make HTTP requests |
-| `@matatbread/matbot-tool-workspace` | `workspace_action` | Read/show/write/list/delete workspace files; `show` hands an image, PDF or audio clip to the model to look at |
+| `@matatbread/matbot-tool-workspace` | `workspace_action` | Read/show/write/copy/list/delete workspace files; `show` hands an image, PDF or audio clip to the model to look at; `read`, `show` and `copy` also take an attachment's id |
 | `@matatbread/matbot-tool-ask-user` | `ask_user` | Ask the user a question mid-turn (one-shot prompt) |
 | `@matatbread/matbot-background-jobs` | `background_job`, `background_job_action` | Jobs that report by appending to a conversation — now, at a stated time, or on a recurring schedule. Each job runs in-process on an ephemeral run (Node + browser) |
 | `@matatbread/matbot-background-jobs-node` | `background_job`, `background_job_action` | Node specialization of `background-jobs`: each job gets its own process, which can be killed and shares no heap with the server. Load this **or** `background-jobs`, not both |
@@ -1505,6 +1505,7 @@ Each plugin is **Functional** (intended for real use as shipped) or an **Example
 | `@matatbread/matbot-caching-tool-types` | `ToolTypeIndex` service · Node only | `tool-types` with its build kept in plugin settings across restarts; load it instead of `tool-types` |
 | `@matatbread/matbot-tool-ts-validation` | `validate` hook · Node only | Validates a tool call against its `ToolContract` params type (via `tool-types`). Sits beside `json-validation` with no reference to it: a call either refuses is refused, in any load order |
 | `@matatbread/matbot-hook-logger` | diagnostic hooks | Logs each hook channel firing |
+| `@matatbread/matbot-detach-hook` | `detach_config` + `screen`/`toolcall`/`followup` hooks | Detaches a turn at its Nth tool call or after N seconds (default 5 and 30; `SessionRunner.detach`, `resultDetail: 'conclusion'`), with a `reason` naming the limit |
 | `@matatbread/matbot-provider-store-test` | provider contribution · Example | Test/reference: contributes provider profiles from its own store and reverts them on unload. In the repo only; not published |
 | `@matatbread/matbot-frontend-web` | frontend | Web UI with session management (HTTP+SSE on Node, in-process in the browser) |
 | `@matatbread/matbot-frontend-telegram` | frontend + tools | Telegram bot (`telegram_send`, `telegram_provider`, `telegram_open_door`) |

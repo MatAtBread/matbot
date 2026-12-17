@@ -104,6 +104,16 @@ export interface SessionAppend extends NotificationBase {
 }
 
 /**
+ * A session went from idle to busy, or back (`SessionRunner.status(sessionId).busy` changed). Raised by the
+ * runner at the edge itself, so every change is announced, whatever caused it: a submission, a turn
+ * detached or queued by a tool, a robo-submit, a parallel reply placed. A consumer re-reads `status()`;
+ * announcements arrive in order, so the last one read is the state now.
+ */
+export interface SessionBusy extends NotificationBase {
+  readonly sessionId: string;
+}
+
+/**
  * The wire tags for the kinds defined here. A `kind` is a globally-scoped token — unlike a type
  * name, which an importer can rename out of a clash — so these exist to give one back: import the const
  * under whatever local name suits (`import { ItemChangeKind as Changed }`) and use it as a `case` label
@@ -113,6 +123,7 @@ export interface SessionAppend extends NotificationBase {
 export const ItemChangeKind     = '@matatbread/matbot-plugin-api#ItemChange'     satisfies keyof Notifications;
 export const RegistryChangeKind = '@matatbread/matbot-plugin-api#RegistryChange' satisfies keyof Notifications;
 export const SessionAppendKind  = '@matatbread/matbot-plugin-api#SessionAppend'  satisfies keyof Notifications;
+export const SessionBusyKind    = '@matatbread/matbot-plugin-api#SessionBusy'    satisfies keyof Notifications;
 
 /**
  * The registry of notification shapes, keyed by `kind` — augment it exactly like `MatbotServices` /
@@ -145,6 +156,7 @@ export interface Notifications {
   '@matatbread/matbot-plugin-api#ItemChange':    ItemChange;
   '@matatbread/matbot-plugin-api#RegistryChange': RegistryChange;
   '@matatbread/matbot-plugin-api#SessionAppend':  SessionAppend;
+  '@matatbread/matbot-plugin-api#SessionBusy':    SessionBusy;
 }
 
 /** A notification as a consumer sees it: the arm, plus the `kind` its registry key supplies. Grafting

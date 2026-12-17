@@ -13,6 +13,7 @@ export { CONFIRM_YES, CONFIRM_NO, optionValue, optionLabel, isTruncatedToolResul
 
 export * from './base64.js';
 export * from './bytes.js';
+export * from './text.js';
 export * from './store-query.js';
 export * from './errors.js';
 export * from './vault.js';
@@ -20,6 +21,7 @@ export * from './provider-patch.js';
 export * from './provider-models.js';
 export * from './provider-alias.js';
 export * from './session.js';
+export * from './attachment.js';
 export * from './invoke-tool.js';
 export * from './fetch-origin.js';
 export * from './contract-arms.js';
@@ -33,10 +35,10 @@ export { PLUGIN_API_VERSION } from './plugin.js';
 // the host's job (`/host`).
 export { currentPrincipal, tryCurrentPrincipal, runAs } from './principal-context.js';
 
-// Notifications: publish, consume, and the three kinds plugin-api itself defines. Minting the process
+// Notifications: publish, consume, and the kinds plugin-api itself defines. Minting the process
 // notifier is the host's job (`/host`).
 export type * from './notify.js';
-export { ItemChangeKind, RegistryChangeKind, SessionAppendKind, notifyingStore } from './notify.js';
+export { ItemChangeKind, RegistryChangeKind, SessionAppendKind, SessionBusyKind, notifyingStore } from './notify.js';
 
 // The quiescent edge: defer work to the next moment it is safe to touch machine state. A plugin that has
 // something to do after the current operation — a store edit the running turn would otherwise write over —

@@ -124,8 +124,9 @@ nothing to unwind — and a frontend should put the attachment back in the compo
 rejection (PNG, JPEG, GIF, WebP, PDF). It is not a validity check — a well-formed header on a
 structurally broken file still passes, because only the provider can know that. It exists because the
 failure it prevents is not recoverable in-band: the `file-ref` is by then in history, where it resolves
-into *every* subsequent outgoing copy and fails the session for good. Nothing else is sniffed; for
-`text/*`, audio or an octet-stream we genuinely do not know, and guessing would refuse valid files.
+into *every* subsequent outgoing copy and fails the session for good. Nothing else is checked here; for
+`text/*`, audio or an octet-stream we genuinely do not know, and guessing would refuse valid files. (Whether
+a file is *text* is decided on delivery, below, where a wrong guess refuses nothing.)
 
 `unsupported-type` is the same failure caught one step earlier, and it is why `armFor` returns `null`
 rather than always naming an arm. **`image/*` is the one prefix that cannot be admitted by prefix
@@ -223,7 +224,17 @@ Resolution walks **newest-first** inside a byte budget (`MEDIA_RESIDENCY_BYTES`,
 `file-ref` is left exactly as it is and the provider adapters degrade it to `[Attached file: x]` — honest,
 already written, and the file is still fetchable.
 
-Two design points that are load-bearing:
+**Text is recognised by content** (`textOf()`, `plugin-api/src/text.ts`), whatever type the file arrived
+with: the whole of it decodes as UTF-8 and holds no control character. The declared type is whatever the
+sender's OS had for the extension, so a STEP file comes as `application/octet-stream` and a `.ts` source as
+`video/mp2t`. PDF is excluded by name.
+
+**Text over `TEXT_INLINE_BYTES` (32KB) goes as an excerpt**: the first 2000 characters or so, and a line
+saying the file is cut and that its attachment id reads the rest. Text is charged by length and an attachment
+is re-sent every round, so a megabyte of it is hundreds of thousands of tokens each time, where a photograph
+that size is a couple of thousand. An excerpt spends only what it sends from the budget above.
+
+Three design points that are load-bearing:
 
 - **A byte budget, not a turn count.** The cost is denominated in bytes: three turns is a fine window for
   a thumbnail and a ruinous one for a 40MB PDF, and a count cannot tell them apart.
@@ -241,9 +252,9 @@ holds perfectly well may still reach one model as a note saying it exists:
 
 | | `image` | `document` | `audio` |
 |---|---|---|---|
-| `anthropic` | inline | PDF and `text/*` inline; anything else a note | `[Audio: …]` |
+| `anthropic` | inline | PDF and text inline; anything else a note | `[Audio: …]` |
 | `google` | inline | inline | inline |
-| `openai-compat` | inline (data URL) | `[Document: …]` | `[Audio: …]` |
+| `openai-compat` | inline (data URL) | text inline; anything else a note | `[Audio: …]` |
 
 An adapter that cannot carry something **says so in the transcript** rather than dropping it silently —
 the same note an unresolved `file-ref` degrades to. Writing an adapter, do the same: a model told "there
@@ -254,6 +265,20 @@ Known-benign: a semantic back-reference ("that image I uploaded") cannot survive
 that leaves the media on the far side. "I can't see any uploaded image" is the *correct* answer there and
 is visible to the user. Structural integrity — bytes travelling with their message — is separate and is
 preserved.
+
+### Reading an attachment from a tool
+
+The model is shown an id beside each attachment (`[Attachment "part.step", id <message>#0]`). A tool that
+takes one resolves it against the conversation it was called from, which is also the access check, since the
+id can only find that session's attachments:
+
+```ts
+const ref    = findAttachment(ctx.session.messages, id);          // plugin-api; undefined ⇒ not an attachment here
+const handle = ref && await services.MediaStore?.get(ref.fileId);
+```
+
+`workspace_action` is the reference: `read` and `show` take the id in place of a name, and `copy` keeps the
+attachment in the workspace without its bytes passing through the model.
 
 ---
 
@@ -324,7 +349,7 @@ size *before* the read.
 
 ## Limits
 
-All in `core/src/media.ts`; the fifth is the tool-side ceiling in the workspace plugin. Every one is a
+All in `core/src/media.ts`; the last is the tool-side ceiling in the workspace plugin. Every one is a
 first guess — one knob each, and measure before adding a second.
 
 The per-file cap is not independent: it **is** the residency budget. A file larger than the outgoing-copy
@@ -338,6 +363,7 @@ said a word. Raise the window and the cap follows.
 | `MEDIA_RESIDENCY_BYTES` | 8MB | how much resolved media may ride one turn's outgoing copy |
 | `MAX_MEDIA_BYTES_PER_FILE` | = residency | one attachment, at the submission boundary |
 | `MAX_MEDIA_BYTES_PER_SESSION` | 50MB | everything the store holds for a session |
+| `TEXT_INLINE_BYTES` | 32KB | one text attachment sent whole; a longer one is excerpted |
 | `MEDIA_NAMESPACE` | `session-media` | where ingested media is written |
 | `SHOW_MAX_BYTES` (workspace) | 8MB | one file handed over by `workspace_action show` |
 

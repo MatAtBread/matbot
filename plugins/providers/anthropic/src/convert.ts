@@ -1,5 +1,5 @@
 import type { Message, Tool, JSONSchema } from '@matatbread/matbot-plugin-api';
-import { textDocument } from '@matatbread/matbot-core/providers-base';
+import { textDocument, undeliveredDocument } from '@matatbread/matbot-core/providers-base';
 
 // ── Internal Anthropic API types ──────────────────────────────────────────────
 
@@ -95,7 +95,7 @@ export function toAnthropicMessages(messages: Message[], cc: CacheControl): Anth
           // into the framing instead, and the model reads the same characters either way.
           const text = textDocument(c);
           if (text !== null) return [{ type: 'text', text }];
-          return [{ type: 'text', text: `[Document: ${c.name ?? c.mimeType}]` }];
+          return [{ type: 'text', text: undeliveredDocument(c) }];
         }
         case 'audio':
           return [{ type: 'text', text: `[Audio: ${c.mimeType}]` }];

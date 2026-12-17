@@ -89,12 +89,14 @@ function boot(tool: Tool | Tool[], pick?: (text: string) => string) {
     },
   };
   const config: ProviderConfig = { name: 'fake', module: 'fake', model: 'fake' };
+  // One notifier, as a machine has: the runner announces each busy edge on it, and the server pushes them.
+  const notifier = createNotifier();
   const run = createSessionRunner({
-    store, resolveProvider: async () => ({ adapter, config }), tools: registry,
+    store, resolveProvider: async () => ({ adapter, config }), tools: registry, notifier: () => notifier,
     loadPlugin: async () => { throw new Error('unused'); }, unloadPlugin: async () => false,
   });
   const web = createWebServer({
-    store, run, notifier: createNotifier(), tools: registry, heartbeatMs: 60,
+    store, run, notifier, tools: registry, heartbeatMs: 60,
     vault: { resolve: async (v: string) => v } as unknown as Vault,
     loadPlugin: async () => { throw new Error('unused'); }, unloadPlugin: async () => false,
   });
@@ -258,10 +260,12 @@ test('the per-session stream heartbeats, so a dead socket is detectable', { time
   } finally { await web.close(); }
 });
 
-/** The global stream's `session-busy` payloads, in arrival order. */
+type Status = { sessionId: string; busy: boolean; prompting: boolean };
+/** The global stream's `session-busy` changes in arrival order, and apart from them the snapshot it opens with. */
 function attachStatus(base: string) {
   const ac = new AbortController();
-  const statuses: { sessionId: string; busy: boolean; prompting: boolean }[] = [];
+  const statuses: Status[] = [];
+  const snapshots: Status[][] = [];
   const ready = (async () => {
     const res = await fetch(`${base}/events`, { signal: ac.signal });
     const reader = res.body!.getReader();
@@ -277,13 +281,14 @@ function attachStatus(base: string) {
           while ((i = buf.indexOf('\n\n')) !== -1) {
             const frame = buf.slice(0, i); buf = buf.slice(i + 2);
             if (!frame.startsWith('event: session-busy')) continue;
-            statuses.push(JSON.parse(/^data: (.*)$/m.exec(frame)![1]!));
+            const data = JSON.parse(/^data: (.*)$/m.exec(frame)![1]!) as Status | { snapshot: Status[] };
+            if ('snapshot' in data) snapshots.push(data.snapshot); else statuses.push(data);
           }
         }
       } catch { /* aborted */ }
     })();
   })();
-  return { ac, statuses, ready };
+  return { ac, statuses, snapshots, ready };
 }
 
 test('the sidebar status says a session is waiting on the user, and stops saying so once answered', { timeout: 20000 }, async () => {
@@ -297,11 +302,12 @@ test('the sidebar status says a session is waiting on the user, and stops saying
     await settle();
     assert.deepEqual(sidebar.statuses.at(-1), { sessionId: session.id, busy: true, prompting: true });
 
-    // A sidebar opened after the question was asked is told too.
+    // A sidebar opened after the question was asked is told too, in the snapshot it opens with.
     const late = attachStatus(base);
     await late.ready;
     await settle(100);
-    assert.deepEqual(late.statuses, [{ sessionId: session.id, busy: true, prompting: true }]);
+    assert.deepEqual(late.snapshots, [[{ sessionId: session.id, busy: true, prompting: true }]]);
+    assert.deepEqual(late.statuses, []);
 
     await fetch(`${base}/sessions/${session.id}/prompt`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ answer: 'yes' }) });
     await settle();
@@ -468,5 +474,103 @@ test('cancelling a parallel turn\'s prompt stops that turn, not the one it runs 
     assert.ok(texts.some(t => t.startsWith('(No reply') && t.includes('was stopped')), 'the parallel turn was');
     assert.ok(texts.includes('the answer'), 'and the running turn still answers');
     tab.ac.abort();
+  } finally { await web.close(); }
+});
+
+// A person's Stop ends the running turn and the queue, and leaves the turns beside the session running —
+// a detached one is long by design — so it leaves their questions standing too.
+test('Stop cancels the running turn\'s prompt and leaves a parallel turn and its prompt', { timeout: 20000 }, async () => {
+  prompted.length = 0;
+  const { session, base, web, run } = await serve(confirmTool);
+  try {
+    const tab = attach(base, session.id);
+    await tab.ready;
+    const { traceId: main } = await (await submit(base, session.id)).json() as { traceId: string };
+    await settle();
+    const { traceId: side } = await (await fetch(`${base}/sessions/${session.id}/submit`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ content: 'side', provider: 'fake', mode: 'parallel' }),
+    })).json() as { traceId: string };
+    await settle();
+    assert.equal(run.status(session.id).parallel, 1);
+
+    assert.equal((await fetch(`${base}/sessions/${session.id}/stop`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).status, 200);
+    await settle();
+    const ended = tab.frames.filter(f => f.startsWith('event: aborted\n'))
+      .map(f => (JSON.parse(/^data: (.*)$/m.exec(f)![1]!) as { traceId?: string }).traceId);
+    assert.ok(ended.includes(main), 'the running turn was stopped');
+    assert.ok(!ended.includes(side), 'the parallel turn was not');
+    assert.equal(run.status(session.id).parallel, 1);
+
+    // Its question is still the one shown, and still answerable.
+    const asked = (promptsIn(tab.frames) as Array<{ promptId: string; traceId?: string }>).findLast(p => p.traceId === side);
+    assert.ok(asked, 'the parallel turn is still asking');
+    assert.equal((await answer(base, session.id, { promptId: asked.promptId, answer: 'yes' })).status, 200);
+    await settle();
+    assert.deepEqual(prompted, ['yes'], 'only the parallel turn\'s question was answered; the running turn\'s was cancelled');
+    assert.equal(run.status(session.id).busy, false);
+    tab.ac.abort();
+  } finally { await web.close(); }
+});
+
+// A detached turn's work is placed after its terminal, and only then is the session idle: the status stream
+// ends on that, the runner's own edge.
+test('a detached turn that settles leaves the session idle on the status stream', { timeout: 20000 }, async () => {
+  const { session, base, web, run } = await serve(slowTool);
+  try {
+    const status = attachStatus(base);
+    await status.ready;
+    await submit(base, session.id);
+    await settle(100);
+    run.detach(session.id, { resultDetail: 'conclusion' });
+    releaseTool();
+    await settle();
+    assert.equal(run.status(session.id).busy, false);
+    assert.deepEqual(status.statuses.map(s => s.busy), [true, false]);
+    status.ac.abort();
+  } finally { await web.close(); }
+});
+
+// A page marks the session it shows as read, which is a write of the session. It is no turn: the page was
+// told busy by its own write, mid-write, and nothing followed to say otherwise.
+test('a write of the session is no busy period', { timeout: 20000 }, async () => {
+  const { session, base, web, run, store } = await serve(slowTool);
+  try {
+    const status = attachStatus(base);
+    await status.ready;
+    let writing = (): void => {};
+    const write = run.write(session.id, async () => {
+      await new Promise<void>(r => { writing = r; });
+      const cur = (await store.get(session.id))!;
+      await store.set(session.id, { ...cur, title: 'read' });
+      return true;
+    }, 'lost');
+    await settle(100);
+    assert.equal(run.status(session.id).busy, false);
+    writing();
+    await write.done;
+    await settle(100);
+    assert.deepEqual(status.statuses, []);
+    status.ac.abort();
+  } finally { await web.close(); }
+});
+
+// The server once told of a busy period only when it had started it, by watching the submission's events. A
+// turn started any other way (a tool's robo-submit, a job's append) made the session busy and idle unseen.
+test('a turn this frontend did not start is pushed busy, then idle', { timeout: 20000 }, async () => {
+  const { session, base, web, run } = await serve(slowTool);
+  try {
+    const status = attachStatus(base);
+    await status.ready;
+    await run.open({
+      sessionId: session.id, signal: new AbortController().signal, content: [{ type: 'text', text: 'go' }],
+      provider: 'fake', principal: { id: 'job', type: 'user' },
+    });
+    await settle(100);
+    assert.deepEqual(status.statuses, [{ sessionId: session.id, busy: true, prompting: false }]);
+    releaseTool();
+    await settle();
+    assert.deepEqual(status.statuses.map(s => s.busy), [true, false]);
+    status.ac.abort();
   } finally { await web.close(); }
 });

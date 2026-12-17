@@ -8,7 +8,7 @@ import {
   createSession, promptCancelledError, runAs, tryCurrentPrincipal, ItemChangeKind, RegistryChangeKind,
   isMediaRejectedError, failureOf, FAILURE_STATUS,
 } from '@matatbread/matbot-core';
-import { bindGate, HTTP_TOOL_SESSION } from '@matatbread/matbot-plugin-api';
+import { bindGate, HTTP_TOOL_SESSION, SessionBusyKind } from '@matatbread/matbot-plugin-api';
 import { sseComment, sseEvent } from './sse-writer.js';
 import { makeWebEnvTool } from './web-env.js';
 import { trackOwnConnections } from './own-connections.js';
@@ -283,8 +283,8 @@ export function createWebServer(deps: WebServerDeps) {
   // Last-broadcast status per session; absent = idle. `prompting` is a busy session parked on a question
   // for the user, so a sidebar can say "waiting on you" for a conversation nobody is looking at.
   const busyState    = new Map<string, 'busy' | 'prompting'>();
-  // Sessions with a live server-owned busy tracker (see the submit handler). One transient tracker
-  // per busy period drives the idle broadcast independently of any client events stream.
+  // Sessions with a live server-owned tracker (see the submit handler): one per busy period, releasing the
+  // prompts its turns leave behind and keeping its parallel lanes.
   const busyTrackers = new Set<string>();
   // session ID → its parked prompts, by prompt id, oldest first. `resolve` delivers an answer (applying
   // the default fallback); `cancel` rejects it with PromptCancelledError — the "give up" path.
@@ -310,6 +310,10 @@ export function createWebServer(deps: WebServerDeps) {
   const parkedIn = (sessionId: string, traceId?: string): ParkedPrompt[] =>
     [...pendingPrompts.get(sessionId)?.values() ?? []].filter(p => traceId === undefined || p.traceId === traceId).reverse();
   const shownIn = (sessionId: string): ParkedPrompt | undefined => pendingPrompts.get(sessionId)?.values().next().value;
+  // The turns running beside each session — submitted `parallel`, or detached since — by the traceId their
+  // prompts carry, as the busy tracker sees them announced. A Stop ends the running turn and the queue and
+  // leaves these running, so it leaves their questions standing too.
+  const lanes = new Map<string, Set<string>>();
 
   // Neither end of an SSE stream can tell quiet from dead without traffic on it. A socket killed by
   // sleep, a network change, a proxy's idle timeout or a frozen background tab stays `writable` here
@@ -509,13 +513,12 @@ export function createWebServer(deps: WebServerDeps) {
       })) as PromptFn;
   }
 
-  // Server-owned busy tracker. The busy:false broadcast requires *someone* draining this
-  // session's stream when the turn ends — but a client's GET /events/sessions/:id consumer may
-  // not be attached (user switched away). So whoever turns busy ON owns turning it OFF: drain
-  // this submission's own view until the runner's deterministic `idle` event, driving updateBusy.
-  // The view was subscribed (the `events` getter) before pump can run, so it can't miss even a
-  // fast/erroring turn; one tracker per busy period, so cost is bounded by concurrent running
-  // turns, nothing on idle sessions.
+  // Server-owned tracker. Busy itself is the runner's to announce (`SessionBusy`, below); this drains the
+  // submission's own view for what only the frontend holds: the prompts a turn leaves behind, and which
+  // turns run beside the session (a Stop leaves their prompts). A client's GET /events/sessions/:id
+  // consumer may not be attached (user switched away), so it cannot be left to that. The view was
+  // subscribed (the `events` getter) before pump can run, so it can't miss even a fast/erroring turn;
+  // one tracker per busy period, so cost is bounded by concurrent running turns, nothing on idle sessions.
   function track(targetId: string, events: AsyncIterable<PipelineEvent>, trackAc: AbortController): void {
     void (async () => {
       try {
@@ -526,8 +529,12 @@ export function createWebServer(deps: WebServerDeps) {
           // head of the queue, holding every later turn's prompts behind it for good.
           if (ev.type === 'done' || ev.type === 'aborted' || ev.type === 'error' || ev.type === 'cancelled') {
             for (const parked of parkedIn(targetId, ev.traceId)) parked.cancel();
+            lanes.get(targetId)?.delete(ev.traceId);
           }
-          updateBusy(targetId);
+          if (ev.type === 'parallel' || (ev.type === 'detach' && ev.state === 'detached')) {
+            const lane = lanes.get(targetId) ?? new Set<string>();
+            lanes.set(targetId, lane.add(ev.traceId));
+          }
           // Tear down only on a *genuine* idle. `idle` fires after `running` flips false, so
           // status() is authoritative here: if a back-to-back submit has already re-armed the
           // session (running again, or freshly queued), keep tracking — this same view stays
@@ -539,13 +546,14 @@ export function createWebServer(deps: WebServerDeps) {
           }
         }
       } catch { /* stream torn down */ }
-      finally { busyTrackers.delete(targetId); trackAc.abort(); }
+      // The next tracker's view replays every turn still beside the session, so it rebuilds the set.
+      finally { busyTrackers.delete(targetId); lanes.delete(targetId); trackAc.abort(); }
     })();
   }
 
   // A turn nobody submitted from here — a robo-submit — asks through this, so its questions are put to
-  // whoever views the session, as a submitter's would be. Busy is tracked as for a submission, since no
-  // submit handler is here to do it: a tracker is armed if none is, and lets go at the next real idle.
+  // whoever views the session, as a submitter's would be. A tracker is armed as for a submission, since no
+  // submit handler is here to do it, and lets go at the next real idle.
   function promptFor(sessionId: string, traceId: string): PromptFn {
     const prompt = makePrompt(sessionId, traceId);
     if (!busyTrackers.has(sessionId)) {
@@ -557,8 +565,10 @@ export function createWebServer(deps: WebServerDeps) {
     return prompt;
   }
 
-  // Broadcast a session's busy/idle/prompting transition to the global status listeners (sidebar),
-  // deduped against the last value. Authoritative busy comes from the runner (running || queued > 0).
+  // Broadcast a session's busy/idle/prompting transition to the global status listeners, deduped against
+  // the last value. Busy is read from the runner, called at each edge it announces; prompting is this
+  // frontend's own, called as a prompt is parked or settled. Pushed in order over one stream, the last a
+  // page applies is the state now, so it never asks.
   function updateBusy(sessionId: string): void {
     const busy = deps.run.status(sessionId).busy;
     const state = !busy ? undefined : pendingPrompts.has(sessionId) ? 'prompting' : 'busy';
@@ -566,6 +576,7 @@ export function createWebServer(deps: WebServerDeps) {
     if (state !== undefined) busyState.set(sessionId, state); else busyState.delete(sessionId);
     broadcast(sseEvent('session-busy', { sessionId, busy, prompting: state === 'prompting' }));
   }
+  deps.notifier.consume(n => { if (n.kind === SessionBusyKind) updateBusy(n.sessionId); }, watchAc.signal);
 
   const server = createServer(async (req, res) => {
     const method = req.method ?? 'GET';
@@ -757,14 +768,11 @@ export function createWebServer(deps: WebServerDeps) {
         'connection':    'keep-alive',
       });
       res.write(sseComment('event stream open'));
-      // Send current busy state so the client is up-to-date immediately. Reconcile against the
-      // authoritative runner status first: a stale true (busyState that never got its idle
-      // transition — e.g. a turn that ended with no events consumer attached) self-heals here,
-      // broadcasting false to existing listeners instead of replaying a phantom busy.
-      for (const [sessionId, state] of [...busyState]) {
-        if (!deps.run.status(sessionId).busy) { updateBusy(sessionId); continue; }
-        res.write(sseEvent('session-busy', { sessionId, busy: true, prompting: state === 'prompting' }));
-      }
+      // Every busy session, as one frame a page puts in place of what it holds: the frames after it carry
+      // only changes, so a session that went idle while the page was away is told so by its absence here.
+      res.write(sseEvent('session-busy', {
+        snapshot: [...busyState].map(([sessionId, state]) => ({ sessionId, busy: true, prompting: state === 'prompting' })),
+      }));
       // Started on first connect, not at construction: a partitioning backend may register
       // WatchVisibility after frontend-web's setup, and the firehose must resolve it live.
       startFirehose();
@@ -841,7 +849,7 @@ export function createWebServer(deps: WebServerDeps) {
 
       const promptFn = makePrompt(targetId, traceId);
 
-      // The first submit of a busy period anchors the server-owned busy tracker on its OWN view
+      // The first submit of a busy period anchors the server-owned tracker on its OWN view
       // (claimed synchronously here, before any await, so two near-simultaneous submits can't both
       // become trackers). Concat/queued submits arriving mid-turn reuse it and don't tap their events.
       const isTracker = !busyTrackers.has(targetId);
@@ -859,7 +867,6 @@ export function createWebServer(deps: WebServerDeps) {
           concatQueue: body.concatQueue ?? false, // per-submission; conservative default (own turn) when unspecified
           mode:        body.mode ?? 'auto',        // the web frontend opts into steering; 'auto' defers to the SteeringPolicy (else host default)
         });
-        updateBusy(targetId);
         json(res, 200, { queued: view.queued, traceId: view.traceId });
 
         if (isTracker) track(targetId, view.events, trackAc);
@@ -939,13 +946,9 @@ export function createWebServer(deps: WebServerDeps) {
         try {
           for await (const ev of view.events) {
             if (!res.writable) break;
-            // `idle` is the runner's busy→idle lifecycle signal (session-runner pump): it arrives
-            // *after* `running` flips false, so updateBusy reads an authoritative idle with no
-            // microtask race. It's status bookkeeping, not turn content — don't forward it to the
-            // client (app.js has no case for it).
-            if (ev.type === 'idle') { updateBusy(sId); continue; }
+            // Pump bookkeeping, not turn content (app.js has no case for it).
+            if (ev.type === 'idle') continue;
             res.write(sseEvent(ev.type, ev));
-            updateBusy(sId);
           }
         } catch { /* stream torn down */ }
       })();
@@ -969,7 +972,21 @@ export function createWebServer(deps: WebServerDeps) {
       for (const parked of parkedIn(sId, traceId)) parked.cancel();
       if (traceId !== undefined) deps.run.abortParallel(sId, traceId);
       else                       deps.run.abort(sId);
-      updateBusy(sId);
+      json(res, 200, { ok: true });
+      return;
+    }
+
+    // --- POST /sessions/:id/stop ---
+    // A person's Stop: the running turn and the queue, leaving every turn beside the session running —
+    // one that is long by design (detached) must not end on a Stop meant for the next question. Its
+    // prompts are released first as `abort`'s are, so a turn parked on ctx.prompt() observes the stop
+    // rather than hangs; the parallel turns' are left standing with them.
+    const stopMatch = /^\/sessions\/([^/]+)\/stop$/.exec(url);
+    if (method === 'POST' && stopMatch) {
+      const sId  = stopMatch[1]!;
+      const lane = lanes.get(sId);
+      for (const parked of parkedIn(sId)) if (!lane?.has(parked.traceId)) parked.cancel();
+      deps.run.stop(sId);
       json(res, 200, { ok: true });
       return;
     }

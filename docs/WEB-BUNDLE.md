@@ -33,7 +33,7 @@ satisfy one contract:
 | **`browser.js`** | baked into the bundle (`frontend/web` browser entry) | drives `services.run` / `services.tools` **in-process**, no wire |
 
 The contract (read it in [http-transport.js](../plugins/frontend/web/static/http-transport.js)):
-`hostRuntime`, `callTool`, `createSession`, `sessionBusy`, `submit`, `sessionEvents`,
+`hostRuntime`, `callTool`, `createSession`, `submit`, `sessionEvents`,
 `answerPrompt`, `answerEnv`, `abort`, `statusEvents`, `notifications`, `openFile`.
 `statusEvents` and `notifications` are read-only `AsyncIterable` observation streams (session
 busy/idle; every "something changed" fact — files, skills, sessions, tool-registry CRUD, plugin
@@ -43,7 +43,7 @@ principal may see; in-process `notifications` is `services.Notifier` itself. The
 tool/plugin presence (skills, plugins) refresh live when something loads out of band. (`sessionEvents`
 is the per-session turn demux — one persistent stream per session, not a global observer.) The in-process side
 ([browser.js](../plugins/frontend/web/static/browser.js)) is essentially `server.ts`'s
-coordination — the busy tracker, prompt parking, per-session subscribe, the buffered tool-call
+coordination — the busy push, prompt parking, per-session subscribe, the buffered tool-call
 context — re-expressed without HTTP. Streaming is the same `AsyncIterable<PipelineEvent>` the runner
 emits natively; in-process is simply that iterable, HTTP demuxes it back out of one SSE stream.
 

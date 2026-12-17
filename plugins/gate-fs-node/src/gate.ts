@@ -37,6 +37,9 @@ export function fsRequest(caller: Pick<ImportCaller, 'fn' | 'who'>, access: Acce
   // "this path", `/` itself — would be an answer for every path: path gating switched off, from a prompt
   // about one file. That is removing this plugin, and is said so rather than offered.
   const atRoot = dir === path.parse(real).root;
+  // A directory's own subject reaches nothing in it, so it says so: "read /home/me" reads as the files in it,
+  // and an answer given for the walk of a tree would otherwise allow only the listing of its top.
+  const itself = dir === real + path.sep ? `the directory ${real} itself, not anything in it` : real;
   return {
     gate:     `fs-${access}`,
     subject:  `${fn} ${real}`,
@@ -44,8 +47,8 @@ export function fsRequest(caller: Pick<ImportCaller, 'fn' | 'who'>, access: Acce
               (access === 'write' ? ' Writing includes creating, changing and deleting.' : ''),
     fallback: false,
     standing: [
-      { subject: `${fn} ${real}`, label: `${who} to ${verb} ${real}` },
-      { subject: `* ${real}`,     label: `ANY function to ${verb} ${real}` },
+      { subject: `${fn} ${real}`, label: `${who} to ${verb} ${itself}` },
+      { subject: `* ${real}`,     label: `ANY function to ${verb} ${itself}` },
       ...(atRoot ? [] : [
         { subject: `${fn} ${dir}`,  label: `${who} to ${verb} anything in ${dir}` },
         { subject: `* ${dir}`,      label: `ANY function to ${verb} anything in ${dir}` },

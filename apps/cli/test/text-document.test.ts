@@ -39,11 +39,20 @@ test('textual means more than text/*: json, yaml and a +json suffix all qualify'
   assert.notEqual(textDocument({ mimeType: 'text/csv; charset=utf-8', data: b64('a,b') }), null);
 });
 
-test('a non-textual type is left to the adapter, and binary is never guessed to be text', () => {
+test('text is recognised by content, whatever type the sender had for the extension', () => {
+  // A STEP file is ASCII, and no OS has a type for it; a `.ts` source is `video/mp2t` to most of them.
+  const step = 'ISO-10303-21;\r\nHEADER;\r\n';
+  assert.equal(textDocument({ mimeType: 'application/octet-stream', data: b64(step), name: 'Base.step' }),
+    `--- Base.step ---\n${step}\n--- end of Base.step ---`);
+  assert.notEqual(textDocument({ mimeType: 'video/mp2t', data: b64('export const a = "é";') }), null);
+});
+
+test('binary is never taken for text', () => {
+  // ASCII throughout, and an endpoint reads it itself.
   assert.equal(textDocument({ mimeType: 'application/pdf', data: b64('%PDF-1.4') }), null);
-  // The browser hands over octet-stream for any extension the OS could not place. Sniffing it would
-  // mean calling binary "text" on the strength of it happening to decode.
-  assert.equal(textDocument({ mimeType: 'application/octet-stream', data: b64('a,b') }), null);
+  // Valid UTF-8, but text holds no NUL.
+  assert.equal(textDocument({ mimeType: 'application/octet-stream', data: b64('PK\u0003\u0004\u0000\u0000') }), null);
+  assert.equal(textDocument({ mimeType: 'application/octet-stream', data: Buffer.from([0x80, 0x41]).toString('base64') }), null);
   // A mislabelled binary must not reach a prompt as mojibake: the decode is fatal.
   assert.equal(textDocument({ mimeType: 'text/csv', data: Buffer.from([0xff, 0xfe, 0x00]).toString('base64') }), null);
 });
@@ -71,9 +80,9 @@ test('openai-compat inlines a text file instead of announcing one it then withho
   assert.equal(msg?.content, '--- d.json ---\n{"a":1}\n--- end of d.json ---');
 });
 
-test('openai-compat still degrades a PDF to a note, having nowhere to put it', () => {
+test('openai-compat still degrades a PDF to a note that says its contents are missing', () => {
   const [msg] = toOAIMessages(userDoc('application/pdf', '%PDF-1.4', 'r.pdf'));
-  assert.equal(msg?.content, '[Document: r.pdf]');
+  assert.match(String(msg?.content), /^\[Document: r\.pdf \(application\/pdf, \d+ B\)\. Its contents are not shown/);
 });
 
 test('google sends a text part, which survives its openai-compat fallback; inlineData for the rest', () => {

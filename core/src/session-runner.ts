@@ -3,19 +3,20 @@ import type {
   Store, ToolRegistry, SystemContextRegistry, Vault, FileStore, MediaStore, UserContent, Tool,
   ProviderAdapter, ProviderConfig, SessionRunner, SessionView, SubmittedView, OpenOpts, SubmitOpenOpts,
   SteeringPolicy, SteeringDecision, PermissionGate, FormField, SessionStatusReport, TurnEntry,
+  ResultDetail, DetachOpts, DetachRequest, Notifier,
 } from './types.js';
 import type { MatbotPlugin } from './plugin.js';
 import type { HookRegistry } from './hooks.js';
 import type { ToolTypeIndex, ToolPresenter, SessionAppender, SessionWrite } from '@matatbread/matbot-plugin-api';
 import { appendMessage, createMessage } from './session.js';
-import { failureOf, withFailure, foldOntoUserTurn, lastUserIndex, runAs, tryCurrentPrincipal, isRequest, isRoboSubmit } from '@matatbread/matbot-plugin-api';
+import { failureOf, withFailure, foldOntoUserTurn, lastUserIndex, runAs, tryCurrentPrincipal, isRequest, isRoboSubmit, SessionBusyKind } from '@matatbread/matbot-plugin-api';
 import { machineBusy, withUsageScope, askPermissionGate } from '@matatbread/matbot-plugin-api/host';
-import { runSession, errorText } from './runner.js';
+import { runSession, errorText, type TurnCarry } from './runner.js';
 import { ingestMedia } from './media.js';
 import { MemoryStore } from './storage-base/memory-store.js';
-import { createSink, emit, notify, aheadOf, type ParallelReply, type QueuedItem, type SessionState } from './session-state.js';
+import { createSink, emit, notify, aheadOf, isBusy, type ParallelReply, type ParallelRun, type QueuedItem, type SessionState } from './session-state.js';
 import {
-  WRITE_ATTEMPTS, LATE_USAGE_FLUSH_MS, forwardingEntries, parallelFraming, closedSpan, flushUsage, drainMerges, drainWrites, interjectInto, rewrite, placeNow,
+  WRITE_ATTEMPTS, LATE_USAGE_FLUSH_MS, forwardingEntries, parallelFraming, closedSpan, concluded, replyAt, flushUsage, drainMerges, drainWrites, interjectInto, rewrite, placeNow,
 } from './session-merges.js';
 
 export interface SessionRunnerDeps {
@@ -45,6 +46,9 @@ export interface SessionRunnerDeps {
   // is what the host boots with anyway.
   permissionGate?: () => PermissionGate | undefined;
   hooks?:          HookRegistry;
+  // Resolved live (the Notifier is swappable): told of each session's busy↔idle edge (`SessionBusy`).
+  // Absent ⇒ nothing is announced; a runner whose sessions nobody shows (a parallel turn's) passes none.
+  notifier?:       () => Notifier | undefined;
   systemContext?:  SystemContextRegistry;
   vault?:          Vault;
   files?:          FileStore;
@@ -56,6 +60,10 @@ export interface SessionRunnerDeps {
   // hold is up. And it would cost the full admit timeout whenever anything is staged, because the
   // barrier would be waiting for a drain that its own parent prevents.
   heldByCreator?:  true;
+  // Set only for a parallel turn's runner: told the traceId of every turn it starts, before the turn runs,
+  // so the runner that created it can tell a tool call from any of them (a resubmission's traceId is its
+  // own) as that parallel turn's.
+  turnStarted?:    (traceId: string) => void;
   workdir?:        string;
   loadPlugin:      (specifier: string, prompt?: PromptFn, refresh?: boolean) => Promise<MatbotPlugin>;
   unloadPlugin:    (specifier: string) => Promise<boolean>;
@@ -119,17 +127,40 @@ const textOf = (m: Message): string =>
 const asSubmitted = (content: readonly MessageContent[]): UserContent[] =>
   content.flatMap((c): UserContent[] => c.type === 'text' || c.type === 'file-ref' || c.type === 'form-response' ? [c] : []);
 
+// How a runner continues a turn detached from another: the item goes on its queue like any, which no
+// public method can put there. Keyed by the runner, so it reaches only one this module made.
+const continuations = new WeakMap<SessionRunner, (id: string, item: QueuedItem) => void>();
+
+// How a turn run beside the session is started: a submission, on a copy cut where the running turn began,
+// or a detached turn going on from where it stopped, on its own copy.
+type ParallelStart =
+  | { kind: 'submit'; content: MessageContent[]; metadata?: Record<string, unknown>;
+      head: { id: string; request: string } | undefined; interjected: Message[] }
+  | { kind: 'continue'; copy: Session; head: { id: string; request: string }; carry: TurnCarry;
+      rootTraceId: string; resubmitDepth: number; reason?: string };
+
 export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
   const states = new Map<string, SessionState>();
 
   const stateFor = (id: string): SessionState => {
     let s = states.get(id);
     if (s === undefined) {
-      s = { queue: [], running: false, runningTraceId: undefined, ac: undefined, subscribers: new Set(), replay: [],
-            parallel: new Map(), merges: [], turnHead: undefined, interjected: [], wake: undefined, writes: [] };
+      s = { queue: [], running: false, runningTraceId: undefined, current: undefined, ac: undefined, subscribers: new Set(), replay: [],
+            parallel: new Map(), detach: undefined, detachWake: undefined, detachedHeads: new Set(), merges: [], turnHead: undefined, interjected: [],
+            wake: undefined, writes: [], announced: false };
       states.set(id, s);
     }
     return s;
+  };
+
+  // Called wherever busy can change, and silent unless it did. It can only start where an item is queued and
+  // only end where the queue is dropped or the pump finishes: between those, something else keeps it on.
+  const announce = (id: string, s: SessionState): void => {
+    const busy = isBusy(s);
+    if (busy === s.announced) return;
+    s.announced = busy;
+    const principal = tryCurrentPrincipal();
+    deps.notifier?.()?.notify({ kind: SessionBusyKind, source: 'runner', sessionId: id, ...(principal !== undefined ? { principal } : {}) });
   };
 
   // Spend recorded for a session's turns and not yet written onto their heads, by session. Beside `states`,
@@ -141,10 +172,22 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
   // kept once it is written.
   const unflushed = new Map<string, TurnEntry[]>();
   const lateFlush = new Map<string, ReturnType<typeof setTimeout>>();
+  // Spend of a detached turn, by session and traceId, held back until its work is placed. Its head is not in
+  // the session meanwhile — that is what detaching it means — and `flushUsage` drops an entry whose head it
+  // cannot find, so flushed before then it would be lost.
+  const held = new Map<string, Set<string>>();
+  const isHeld = (id: string, e: TurnEntry): boolean => e.traceId !== undefined && (held.get(id)?.has(e.traceId) ?? false);
+  const flushable = (id: string): number => (unflushed.get(id) ?? []).filter(e => !isHeld(id, e)).length;
   const takeUsage = (id: string): TurnEntry[] => {
     const entries = unflushed.get(id) ?? [];
-    unflushed.delete(id);
-    return entries;
+    const keep = entries.filter(e => isHeld(id, e));
+    if (keep.length > 0) unflushed.set(id, keep); else unflushed.delete(id);
+    return entries.filter(e => !isHeld(id, e));
+  };
+  const release = (id: string, traceId: string): void => {
+    const traces = held.get(id);
+    traces?.delete(traceId);
+    if (traces?.size === 0) held.delete(id);
   };
   // Spend that arrives with no pump of the session running would otherwise wait for the session's next turn,
   // which may never come. A pump flushes on its way out, so one is started — after a pause, because the
@@ -156,7 +199,7 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
     lateFlush.set(id, setTimeout(() => {
       lateFlush.delete(id);
       const s = states.get(id);
-      if ((unflushed.get(id)?.length ?? 0) > 0 && s?.running !== true) startPump(id, stateFor(id));
+      if (flushable(id) > 0 && s?.running !== true) startPump(id, stateFor(id));
     }, LATE_USAGE_FLUSH_MS));
   };
   const usageSink = (id: string): TurnEntry[] => forwardingEntries(entry => {
@@ -169,13 +212,25 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
   // not in it: an entry there is dropped once a session idles, and a question asked without being awaited
   // (a `fetch` nobody awaits, inside a body) can outlive the turn that asked it.
   const asking = new Map<string, number>();
-  const counted = (id: string, ask: PromptFn): PromptFn => {
+  const counted = (id: string, ask: PromptFn, tally: { n: number }): PromptFn => {
     const asked = ask as (p: string | FormField, defaultValue?: string) => Promise<string>;
     return ((p: string | FormField, defaultValue?: string): Promise<string> => {
       asking.set(id, (asking.get(id) ?? 0) + 1);
-      const settle = (): void => { const n = (asking.get(id) ?? 1) - 1; if (n > 0) asking.set(id, n); else asking.delete(id); };
+      tally.n++;
+      const settle = (): void => {
+        tally.n--;
+        const n = (asking.get(id) ?? 1) - 1; if (n > 0) asking.set(id, n); else asking.delete(id);
+      };
       return asked(p, defaultValue).finally(settle);
     }) as PromptFn;
+  };
+
+  // A pending detach of turn `traceId` that will not land: the turn finished its rounds, or was stopped.
+  const dropDetach = (s: SessionState, traceId: string): void => {
+    if (s.detach?.traceId !== traceId) return;
+    const { reason } = s.detach;
+    s.detach = undefined;
+    emit(s, { type: 'detach', state: 'dropped', traceId, ...(reason !== undefined ? { reason } : {}) });
   };
 
   // Before a robo-submit's turn: past UNATTENDED_ROBO_SUBMITS in a row, a person decides whether it goes on
@@ -247,6 +302,7 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
             // then placed at the top of the loop) or by a new submission. No turn is running meanwhile,
             // so an interrupt or a parallel submission arriving now queues as an ordinary turn.
             s.runningTraceId = undefined;
+            s.current = undefined;
             await new Promise<void>(resolve => { s.wake = resolve; });
             continue;
           }
@@ -261,16 +317,18 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
           }
           const content = batch.flatMap(i => i.content);
           s.runningTraceId = head.traceId;
+          s.current = head;
+          deps.turnStarted?.(head.traceId);
           // The turn head, in this same step (see `SessionState.turnHead`): a fresh turn's user message is
           // minted here, so its id is known before the read below, and persisted after it; a redo's is the
           // message its retraction kept.
-          const userMsg = head.redo === undefined
+          const userMsg = head.redo === undefined && head.resume === undefined
             ? createMessage({
                 role: 'user', content, traceId: head.traceId, providerName: head.provider,
                 ...(head.metadata !== undefined ? { metadata: head.metadata } : {}),
               })
             : undefined;
-          s.turnHead = userMsg !== undefined ? { id: userMsg.id, request: textOf(userMsg) } : head.redo?.head;
+          s.turnHead = userMsg !== undefined ? { id: userMsg.id, request: textOf(userMsg) } : head.redo?.head ?? head.resume?.head;
           // In the same synchronous step that takes the item off the queue, so there is no moment at which a
           // stop finds it in neither place: `abort`/`cancelTurn` reach a queued item through the queue and a
           // dequeued one only through this. Created after the preamble below (a store read, the persist,
@@ -286,8 +344,9 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
           // find an empty queue and a cleared replay, and never render the user bubble. One merged event
           // (not one per batch item) matches both stored history on reload and the live fold, so a late
           // subscriber reconstructs exactly one bubble. A redo carries no new user message (and no
-          // content), so it seeds nothing — its retraction marker already went out at enqueue time.
-          if (head.redo === undefined) {
+          // content), so it seeds nothing — its retraction marker already went out at enqueue time. Nor does
+          // a continuation, whose bubble is the detached turn's.
+          if (userMsg !== undefined) {
             s.replay.push({ type: 'queued', content, queued: 0, concatQueue: false, traceId: head.traceId, rootTraceId: head.rootTraceId });
           }
 
@@ -308,6 +367,12 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
           // turn goes ahead, and whether trying again could help is whatever the failing layer said
           // (`failure`), never guessed (#115).
           let terminal: PipelineEvent['type'] | undefined;
+          // What a detach landing hands over (see `RunSessionOpts.detach`).
+          const leaving: { carry?: TurnCarry; copy?: Session } = {};
+          const requested = (): { at: string; reason?: string } | undefined => {
+            const at = s.detach?.traceId === head.traceId && !ac.signal.aborted ? s.turnHead?.id : undefined;
+            return at === undefined ? undefined : { at, ...(s.detach?.reason !== undefined ? { reason: s.detach.reason } : {}) };
+          };
           try {
             let session = await deps.store.get(id);
             if (session === null) {
@@ -415,13 +480,27 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
                   ...(deps.vault         !== undefined ? { vault:         deps.vault         } : {}),
                   ...(head.prompt        !== undefined ? { prompt:        head.prompt        } : {}),
                   ...(inject             !== undefined ? { injectedEphemeral: inject } : {}),
+                  ...(head.resume        !== undefined ? { resume: head.resume.carry } : {}),
                   interject:      interjectInto(s),
+                  // Asked again where it lands: the turn may have been stopped since, and then stop wins.
+                  detach: {
+                    requested,
+                    asked: () => new Promise<void>(wake => { s.detachWake = wake; if (requested() !== undefined) wake(); }),
+                    carry: (carry, copy) => { leaving.carry = carry; leaving.copy = copy; },
+                  },
                 })) {
-                  if (ev.type === 'done' || ev.type === 'aborted' || ev.type === 'error') terminal = ev.type;
+                  // A detach that landed is no terminal — the turn goes on, and ends on its continuation's —
+                  // but it is what this run ended on, and it committed (the history cut before its head).
+                  const left = ev.type === 'detach' && ev.state === 'detached';
+                  if (ev.type === 'done' || ev.type === 'aborted' || ev.type === 'error' || left) terminal = ev.type;
                   emit(s, ev);
+                  if (left && leaving.carry !== undefined && leaving.copy !== undefined && s.turnHead !== undefined) {
+                    detached(id, s, head, s.turnHead, leaving.copy, leaving.carry);
+                  }
                 }
               });
               s.turnHead = undefined;
+              dropDetach(s, head.traceId);
 
               // followup — post-commit, in the queue owner. A hook reads the just-committed turn and may
               // head-enqueue a robo follow-up (its own real turn, running next). Runs only for a turn that
@@ -546,6 +625,7 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
                           ...(keptHead !== undefined ? { head: { id: keptHead.id, request: textOf(keptHead) } } : {}),
                         },
                         ...(head.prompt !== undefined ? { prompt: head.prompt } : {}),
+                        ...(head.asking !== undefined ? { asking: head.asking } : {}),
                       });
                     }
                   }
@@ -556,6 +636,8 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
             const failure = failureOf(e);
             emit(s, { type: 'error', error: errorText(e), traceId: head.traceId, ...(failure !== undefined ? { failure } : {}) });
           } finally {
+            dropDetach(s, head.traceId);
+            s.detachWake = undefined;
             s.ac = undefined;
             s.turnHead = undefined;
             // Every terminal commits, and the replies placed into the turn went with it. No terminal means
@@ -568,9 +650,11 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
         }
       } finally {
         s.runningTraceId = undefined;
+        s.current = undefined;
         s.turnHead = undefined;
         s.ac = undefined;
         s.replay  = [];
+        announce(id, s);
         try {
           // Accounting is flushed HERE — at the drained queue, not at a turn boundary. "The end of a turn"
           // is not a well-defined moment to total anything at: steers terminate and resume, a retract
@@ -591,7 +675,7 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
         } finally {
           s.running = false;
           // Spend recorded while the flush was writing found the pump running, so nothing else is coming for it.
-          if ((unflushed.get(id)?.length ?? 0) > 0) flushLater(id);
+          if (flushable(id) > 0) flushLater(id);
           // A submission or a write that arrived during the flush found the pump running and did not start
           // one; nor did a parallel reply that settled then — possible only when a throw left the loop above
           // with parallel turns still out, since it otherwise ends only once none are.
@@ -621,41 +705,51 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
   };
 
   /**
-   * A parallel turn: the submission runs at once on a nested runner over a private copy of the session's
-   * completed turns, and its submission plus everything it produced come back (`ParallelReply`). The copy ends where the
-   * running turn's own messages begin (`head`), plus any replies already placed into that turn but not
-   * yet committed (`interjected`) — both captured at submit, before any await could outlive the turn.
+   * A parallel turn: it runs at once on a nested runner over a private copy of the session, and its head
+   * plus everything it produced come back (`ParallelReply`), as much of it as `resultDetail` asks for.
+   *
+   * A submission's copy is the session's completed turns: it ends where the running turn's own messages
+   * begin (`head`), plus any replies already placed into that turn but not yet committed (`interjected`) —
+   * both captured at submit, before any await could outlive the turn. A detached turn's copy is its own, as
+   * it stood when it stopped, and it goes on as a continuation of the same turn (`QueuedItem.resume`).
    *
    * Its events are forwarded under its own traceId as progress; what persists is the span the write-back
    * carries, read from the copy once the turn has settled. A nested runner rather than `runSession` so the turn is an ordinary
    * one — screen, followup, accounting, media — with nothing re-implemented.
    */
   const runParallel = async (
-    id: string, s: SessionState, rec: { replay: PipelineEvent[]; stop: AbortController },
-    p: { traceId: string; content: MessageContent[]; provider: string; principal: Principal; prompt?: PromptFn;
-         metadata?: Record<string, unknown>; head: { id: string; request: string } | undefined; interjected: Message[] },
+    id: string, s: SessionState, rec: ParallelRun,
+    p: { traceId: string; provider: string; principal: Principal; prompt?: PromptFn; resultDetail: ResultDetail; start: ParallelStart },
   ): Promise<void> => {
     const forward = (ev: PipelineEvent): void => {
       rec.replay.push(ev);
       for (const sink of s.subscribers) sink.push(ev);
     };
-    let reply: ParallelReply | undefined;
+    const { start } = p;
+    let reply: Omit<ParallelReply, 'head'> | undefined;
     try {
-      const stored = await deps.store.get(id);
-      if (stored === null) { forward({ type: 'error', error: `Session "${id}" not found`, traceId: p.traceId }); return; }
-      // The head may not be in the store yet — the turn's user message is persisted after the head is set
-      // — in which case nothing of the running turn is there to cut.
-      const at       = p.head !== undefined ? stored.messages.findIndex(m => m.id === p.head!.id) : -1;
-      const prefix   = at >= 0 ? stored.messages.slice(0, at) : stored.messages;
-      // By the time this read lands the running turn may have committed, interjected replies included.
-      const have     = new Set(prefix.map(m => m.id));
-      const copy     = { ...stored, messages: [...prefix, ...p.interjected.filter(m => !have.has(m.id))] };
-      const running  = p.head?.request ?? '';
-      const framing  = running ? parallelFraming(running) : undefined;
+      let copy: Session;
+      let framing: ReturnType<typeof parallelFraming> | undefined;
+      if (start.kind === 'submit') {
+        const stored = await deps.store.get(id);
+        if (stored === null) { forward({ type: 'error', error: `Session "${id}" not found`, traceId: p.traceId }); return; }
+        // The head may not be in the store yet — the turn's user message is persisted after the head is set
+        // — in which case nothing of the running turn is there to cut.
+        const at     = start.head !== undefined ? stored.messages.findIndex(m => m.id === start.head!.id) : -1;
+        const prefix = at >= 0 ? stored.messages.slice(0, at) : stored.messages;
+        // By the time this read lands the running turn may have committed, interjected replies included.
+        const have   = new Set(prefix.map(m => m.id));
+        copy    = { ...stored, messages: [...prefix, ...start.interjected.filter(m => !have.has(m.id))] };
+        framing = start.head?.request ? parallelFraming(start.head.request) : undefined;
+      } else {
+        copy = start.copy;
+      }
 
       const store = new MemoryStore<Session>();
       await store.set(id, copy);
-      const sub = createSessionRunner({ ...deps, store, heldByCreator: true });
+      // Its session is a private copy under the same id; the real one's edges are this runner's to tell.
+      const { notifier: _ownSession, ...inner } = deps;
+      const sub = createSessionRunner({ ...inner, store, heldByCreator: true, turnStarted: t => { rec.traces.add(t); } });
       if (rec.stop.signal.aborted) {
         // Stopped before it started: nothing runs, but the submission is still the person's and is recorded,
         // with a note where the reply would have been — as it is when the stop lands a moment later, inside
@@ -668,12 +762,20 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
         // before a later tap would be missed — the last of them leaving this loop waiting for ever.
         const tapAc = new AbortController();
         const tap   = (await sub.open({ sessionId: id, signal: tapAc.signal })).events;
-        await sub.open({
-          sessionId: id, signal: tapAc.signal, traceId: p.traceId, provider: p.provider, principal: p.principal,
-          content: [...asSubmitted(p.content), ...(running ? [parallelFraming(running)] : [])],
-          ...(p.prompt   !== undefined ? { prompt:   p.prompt   } : {}),
-          ...(p.metadata !== undefined ? { metadata: p.metadata } : {}),
-        });
+        if (start.kind === 'submit') {
+          await sub.open({
+            sessionId: id, signal: tapAc.signal, traceId: p.traceId, provider: p.provider, principal: p.principal,
+            content: [...asSubmitted(start.content), ...(framing !== undefined ? [framing] : [])],
+            ...(p.prompt         !== undefined ? { prompt:   p.prompt         } : {}),
+            ...(start.metadata   !== undefined ? { metadata: start.metadata   } : {}),
+          });
+        } else {
+          continuations.get(sub)!(id, {
+            traceId: p.traceId, rootTraceId: start.rootTraceId, content: [], provider: p.provider, principal: p.principal,
+            concatQueue: false, resubmitDepth: start.resubmitDepth, resume: { head: start.head, carry: start.carry },
+            ...(p.prompt !== undefined ? { prompt: p.prompt } : {}),
+          });
+        }
         // Again, now that there is something to stop: a stop landing while the submission was on its way in
         // (its media boundary is an await) reached a runner with nothing queued, and the listener has fired.
         if (rec.stop.signal.aborted) sub.abort(id);
@@ -688,7 +790,9 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
 
       const final  = await store.get(id);
       const msgs   = final?.messages ?? [];
-      const hIdx   = msgs.findIndex(m => m.role === 'user' && m.traceId === p.traceId);
+      const hIdx   = start.kind === 'continue'
+        ? msgs.findIndex(m => m.id === start.head.id)
+        : msgs.findIndex(m => m.role === 'user' && m.traceId === p.traceId);
       const qHead  = msgs[hIdx];
       // The turn's WHOLE span crosses back, not just its final text: thinking, tool calls, their results
       // and any markers. A history holding only the answer makes everything a parallel turn actually did
@@ -697,48 +801,49 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
       // cut, so it sits in the history it was generated against, and `closedSpan` is what keeps it valid
       // wire. Thinking rides along persisted but unsubmitted (every adapter elides a historical block),
       // and a foreign round-trip token is the adapters' to drop by `providerName`, which these messages
-      // carry — so nothing here depends on which provider ran the turn.
+      // carry — so nothing here depends on which provider ran the turn. Asked for `conclusion`, the span
+      // is kept all the same, wrapped in a marker.
       const span   = hIdx >= 0 ? closedSpan(msgs.slice(hIdx + 1)) : [];
-      // Answered iff the span ENDS with assistant text. Not "contains some": a turn aborted after
-      // "let me check that" has said nothing, and a span ending on a tool result needs the note after it
-      // to close the turn on an assistant message.
-      const tail   = span[span.length - 1];
-      const answer = tail?.role === 'assistant'
-        ? tail.content.filter(c => c.type === 'text' && c.text.trim() !== '') : [];
       const ended  = rec.replay.findLast(e => e.type === 'done' || e.type === 'aborted' || e.type === 'error' || e.type === 'cancelled');
       const reason = ended?.type === 'aborted' ? `was stopped (${ended.reason})`
                    : ended?.type === 'cancelled' ? 'was stopped before it started'
                    : ended?.type === 'error'   ? `failed: ${ended.error}`
                    : 'produced no text';
+      // The copy's own head, carrying its accounting, with the framing block taken back OFF — that block is
+      // this turn's own context and not something the person wrote. Subtracted rather than replaced with
+      // the content wholesale: a `contextual` trigger folds its correction DURABLY onto the head, and
+      // overwriting the content dropped exactly that, so the correction informed the answer and then
+      // vanished from the history the answer sits in.
+      const headMsg = qHead !== undefined
+        ? { ...qHead, content: qHead.content.filter(c => !(framing !== undefined && c.type === 'text'
+            && c.origin === framing.origin && c.text === framing.text)) }
+        : createMessage({ role: 'user', content: start.kind === 'submit' ? start.content : [], traceId: p.traceId, providerName: p.provider });
+      const note = replyAt(span) >= 0 ? undefined : createMessage({
+        role: 'assistant', content: [{ type: 'text', text: `(No reply — this message's parallel turn ${reason}.)` }],
+        traceId: p.traceId, providerName: p.provider });
       reply = {
         traceId:  p.traceId,
-        ...(p.head !== undefined ? { head: p.head.id } : {}),
-        messages: [
-          // The copy's own head, carrying its accounting, with the framing block taken back OFF — that
-          // block is this turn's own context and not something the person wrote. Subtracted rather than
-          // replaced with `p.content` wholesale: a `contextual` trigger folds its correction DURABLY onto
-          // the head, and overwriting the content dropped exactly that, so the correction informed the
-          // answer and then vanished from the history the answer sits in.
-          qHead !== undefined
-            ? { ...qHead, content: qHead.content.filter(c => !(framing !== undefined && c.type === 'text'
-                && c.origin === framing.origin && c.text === framing.text)) }
-            : createMessage({ role: 'user', content: p.content, traceId: p.traceId, providerName: p.provider }),
-          ...span,
-          ...(answer.length > 0 ? [] : [createMessage({
-            role: 'assistant', content: [{ type: 'text', text: `(No reply — this message's parallel turn ${reason}.)` }],
-            traceId: p.traceId, providerName: p.provider })]),
-        ],
+        messages: p.resultDetail === 'conclusion'
+          ? concluded(headMsg, span, note, start.kind === 'continue' ? start.reason : undefined)
+          : [headMsg, ...span, ...(note !== undefined ? [note] : [])],
       };
     } catch (e) {
       forward({ type: 'error', error: String(e), traceId: p.traceId });
     } finally {
       s.parallel.delete(p.traceId);
       if (reply !== undefined) {
+        // Where its pair goes: ahead of the head its copy was cut at, captured when it was asked. Unless that
+        // turn has since been detached — and a detached turn's own copy was cut at its own head — in which
+        // case the session's history now ends where the copy did, so the pair goes ahead of whatever runs
+        // now, or with nothing running, at the tail.
+        const cutAt  = start.kind === 'submit' ? start.head?.id : undefined;
+        const anchor = start.kind === 'continue' || (cutAt !== undefined && s.detachedHeads.has(cutAt)) ? s.turnHead?.id : cutAt;
+        const placing: ParallelReply = { ...reply, ...(anchor !== undefined ? { head: anchor } : {}) };
         // On the list BEFORE the write below, and never only in the write: the turn may end while we are
         // writing, and then `end`'s final pull or `drainMerges` is the path that places this pair. Being
         // on the list is also how the running turn's in-memory session learns of it, so its whole-document
         // write-back carries the pair instead of erasing it.
-        s.merges.push(reply);
+        s.merges.push(placing);
         // Placed NOW while a turn is in progress, rather than left for that turn's next round boundary,
         // which a turn parked in one long tool call never reaches — nor does one whose rounds are over and
         // whose `followup` hooks are still judging it, which with LLM-judged trigger conditions is seconds.
@@ -746,27 +851,57 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
         // A reply with no head of its own belongs at the TAIL, which is the pump's to append and must wait
         // for it: appended now it would become the session's last user message, which is the turn a redo
         // re-runs. A failure places it exactly as it used to be.
-        if (s.ac !== undefined && reply.head !== undefined) {
+        if (s.ac !== undefined && placing.head !== undefined) {
           let placed: 'inserted' | 'present' | 'no' = 'no';
           try {
-            placed = await placeNow(deps.store, id, reply);
+            placed = await placeNow(deps.store, id, placing);
           } catch (e) {
             console.error(`[matbot] placing a parallel reply of session "${id}" failed:`,
               e instanceof Error ? e : String(e));
           }
-          reply.persisted = placed !== 'no';
+          placing.persisted = placed !== 'no';
           // Only the writer that inserted it announces. `into` is the running turn: the pair went ahead of
           // its user message, which is where the copy this ran on ended.
           if (placed === 'inserted') {
-            notify(s, { type: 'merged', traceId: reply.traceId,
+            notify(s, { type: 'merged', traceId: placing.traceId,
               ...(s.runningTraceId !== undefined ? { into: s.runningTraceId } : {}) });
           }
         }
       }
+      // A detached turn's spend before it was detached is written onto its head, which is placed by now or
+      // by the pump this starts, which flushes on its way out.
+      if (start.kind === 'continue') release(id, p.traceId);
       // Placed by the running turn if there is one (it is polled each round), else by the pump that admitted
       // this turn, which is waiting for it.
       startPump(id, s);
     }
+  };
+
+  // A turn detached goes on as a parallel turn under its own traceId, on the copy it
+  // stopped with. Registered in this same step, so the pump that ran it — about to take the next item or
+  // idle — finds it out and holds for it, and anything asked of that traceId from now finds it here.
+  const detached = (id: string, s: SessionState, head: QueuedItem, turnHead: { id: string; request: string }, copy: Session, carry: TurnCarry): void => {
+    const resultDetail = s.detach?.resultDetail ?? 'full';
+    const reason       = s.detach?.reason;
+    s.detach = undefined;
+    // Its events so far move with it: the running turn's replay is the next turn's from here, and a
+    // subscriber joining now must still see what this one did.
+    const rec: ParallelRun = { replay: s.replay, stop: new AbortController(), traces: new Set([head.traceId]) };
+    // Tool calls it was running when it left are stopped by its own ■ from now, even before its continuation
+    // runs, which takes them over in turn.
+    carry.round?.follow(rec.stop.signal);
+    s.replay = [];
+    s.parallel.set(head.traceId, rec);
+    s.detachedHeads.add(turnHead.id);
+    // Its rounds are over here: a parallel turn asked from now is cut at the session's end, not at this head.
+    s.turnHead = undefined;
+    held.set(id, (held.get(id) ?? new Set<string>()).add(head.traceId));
+    void runParallel(id, s, rec, {
+      traceId: head.traceId, provider: head.provider, principal: head.principal, resultDetail,
+      ...(head.prompt !== undefined ? { prompt: head.prompt } : {}),
+      start: { kind: 'continue', copy, head: turnHead, carry, rootTraceId: head.rootTraceId, resubmitDepth: head.resubmitDepth,
+        ...(reason !== undefined ? { reason } : {}) },
+    });
   };
 
   // The live tap, subscribed on first access to `events` and never before: a view whose events are never
@@ -832,7 +967,9 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
     let ahead = 0;
     const { provider, principal } = opts;
     const mode = opts.mode ?? 'queue';
-    const prompt = opts.prompt !== undefined ? counted(opts.sessionId, opts.prompt) : undefined;
+    const tally  = { n: 0 };
+    const prompt = opts.prompt !== undefined ? counted(opts.sessionId, opts.prompt, tally) : undefined;
+    const asked  = prompt !== undefined ? { prompt, asking: tally } : {};
 
     // Which turn a steer is FOR is fixed here, before the first await, and checked again before the
     // abort. `s.running` alone cannot answer it: it is true across the pump's whole queue, so it
@@ -878,7 +1015,11 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
       // `running` alone is not "a turn is running": it holds through the usage flush after the queue
       // drains, where `runningTraceId` is already cleared — and `steerTarget` captured then is
       // undefined too, so without the first test the two compare equal and nothing gets steered.
-      if (decision === 'interrupt' && s.runningTraceId !== undefined && s.runningTraceId === steerTarget) {
+      //
+      // Nor while that turn is being detached: the detach wins, landing at the boundary, and this then runs
+      // in the session it leaves free, as an ordinary submission.
+      if (decision === 'interrupt' && s.runningTraceId !== undefined && s.runningTraceId === steerTarget
+          && s.detach?.traceId !== steerTarget) {
         const nudge = policy?.nudge !== undefined && committed
           ? policy.nudge({ session: committed, steer: content })
           : DEFAULT_STEER_NUDGE;
@@ -894,7 +1035,7 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
           concatQueue:     false,
           resubmitDepth:   0,
           injectEphemeral: nudge,
-          ...(prompt !== undefined ? { prompt } : {}),
+          ...asked,
           ...(opts.metadata !== undefined ? { metadata: opts.metadata } : {}),
         });
         // Announce the steer before aborting so a subscriber places the new bubble and reads the
@@ -909,17 +1050,20 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
       // since that is what it runs beside. Its copy is cut at whichever turn that is, captured here,
       // synchronously, because the next await could outlive it.
       if (decision === 'parallel' && s.running && s.runningTraceId !== undefined) {
-        const rec = { replay: [] as PipelineEvent[], stop: new AbortController() };
+        const rec: ParallelRun = { replay: [], stop: new AbortController(), traces: new Set([traceId]) };
         const announce: PipelineEvent = { type: 'parallel', content, runningTraceId: s.runningTraceId, traceId, rootTraceId: traceId };
         rec.replay.push(announce);
         s.parallel.set(traceId, rec);
         notify(s, announce);
         void runParallel(opts.sessionId, s, rec, {
-          traceId, content, provider, principal,
-          head:        s.turnHead,
-          interjected: s.interjected.flatMap(r => r.messages),
+          traceId, provider, principal, resultDetail: opts.resultDetail ?? 'full',
           ...(prompt !== undefined ? { prompt } : {}),
-          ...(opts.metadata !== undefined ? { metadata: opts.metadata } : {}),
+          start: {
+            kind: 'submit', content,
+            head:        s.turnHead,
+            interjected: s.interjected.flatMap(r => r.messages),
+            ...(opts.metadata !== undefined ? { metadata: opts.metadata } : {}),
+          },
         });
         handled = true;
       }
@@ -935,8 +1079,8 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
         principal,
         concatQueue,
         resubmitDepth: 0,
-        ...(prompt !== undefined ? { prompt } : {}),
-          ...(opts.metadata !== undefined ? { metadata: opts.metadata } : {}),
+        ...asked,
+        ...(opts.metadata !== undefined ? { metadata: opts.metadata } : {}),
       });
       // Announce the submission on the stream as part of the live delta, before its turn's events.
       // If it runs immediately `queued` is 0 (no wait); otherwise it's how many are ahead. concatQueue
@@ -948,21 +1092,72 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
     // Nothing is awaited from here on: if `open()` has not thrown by now, the submission is in, and if it
     // threw, nothing was queued. The session is not read back for the caller — a read after the queueing
     // that failed told the caller a running submission had failed, and one sent again ran twice.
+    announce(opts.sessionId, s);
     startPump(opts.sessionId, s);
     return withEvents(opts, { queued: ahead, traceId });
   }
 
-  return {
+  // The running turn and the queue. A pending detach of the turn dies with it (`dropDetach`, as it ends).
+  const stopTurnAndQueue = (sessionId: string, s: SessionState): void => {
+    for (const item of s.queue.splice(0)) {
+      emit(s, { type: 'cancelled', sessionId, traceId: item.traceId });
+    }
+    s.ac?.abort('user-abort');
+    announce(sessionId, s);
+  };
+
+  const runner: SessionRunner = {
     open,
 
     abort(sessionId: string): void {
       const s = states.get(sessionId);
       if (s === undefined) return;
-      for (const item of s.queue.splice(0)) {
-        emit(s, { type: 'cancelled', sessionId, traceId: item.traceId });
-      }
-      s.ac?.abort('user-abort');
+      stopTurnAndQueue(sessionId, s);
       for (const { stop } of s.parallel.values()) stop.abort('user-abort');
+    },
+
+    stop(sessionId: string): void {
+      const s = states.get(sessionId);
+      if (s !== undefined) stopTurnAndQueue(sessionId, s);
+    },
+
+    detach(sessionId: string, opts: DetachOpts = {}): DetachRequest {
+      const s = states.get(sessionId);
+      const { traceId } = opts;
+      // A tool call from a parallel turn (or a resubmission inside one) names its own turn: already detached.
+      if (s !== undefined && traceId !== undefined) {
+        for (const [own, rec] of s.parallel) {
+          if (own === traceId || rec.traces.has(traceId)) return { outcome: 'parallel', traceId: own };
+        }
+      }
+      const cur = s?.current;
+      if (s === undefined || cur === undefined) {
+        return { outcome: 'refused', reason: traceId === undefined
+          ? 'Nothing is running in this session to detach.'
+          : 'That turn has already finished: only a running turn can be detached.' };
+      }
+      // Its root as well: a redo runs under a traceId of its own and keeps its head's, and a resubmission
+      // continues the turn its root began, which is the turn a person watching it sees.
+      if (traceId !== undefined && traceId !== cur.traceId && traceId !== cur.rootTraceId) {
+        return { outcome: 'refused', reason: 'That turn has already finished: only a running turn can be detached.' };
+      }
+      // Detached a moment ago, before the pump that ran it has moved on.
+      if (s.parallel.has(cur.traceId)) return { outcome: 'parallel', traceId: cur.traceId };
+      // Its rounds are over (only its `followup` hooks are left), so it has answered and there is nothing to move.
+      if (s.turnHead === undefined) {
+        return { outcome: 'refused', reason: 'This turn has already answered: only a turn still working can be detached.' };
+      }
+      if (s.ac?.signal.aborted === true) return { outcome: 'refused', reason: 'This turn is being stopped.' };
+      if ((cur.asking?.n ?? 0) > 0) return { outcome: 'refused', reason: 'Answer the prompt before detaching this operation.' };
+      if (s.detach?.traceId !== cur.traceId) {
+        const why = opts.reason !== undefined ? { reason: opts.reason } : {};
+        s.detach = { traceId: cur.traceId, resultDetail: opts.resultDetail ?? 'full', ...why };
+        emit(s, { type: 'detach', state: 'pending', traceId: cur.traceId, ...why });
+        const wake = s.detachWake;
+        s.detachWake = undefined;
+        wake?.();
+      }
+      return { outcome: 'pending', traceId: cur.traceId };
     },
 
     abortParallel(sessionId: string, traceId: string): boolean {
@@ -984,10 +1179,7 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
 
     status(sessionId: string): SessionStatusReport {
       const s = states.get(sessionId);
-      const running  = s?.running ?? false;
-      const queued   = s?.queue.length ?? 0;
-      const parallel = s?.parallel.size ?? 0;
-      return { busy: running || queued > 0 || parallel > 0 || (s?.merges.length ?? 0) > 0, running, queued, parallel, prompting: asking.has(sessionId) };
+      return { busy: s !== undefined && isBusy(s), running: s?.current !== undefined, queued: s?.queue.length ?? 0, parallel: s?.parallel.size ?? 0, prompting: asking.has(sessionId) };
     },
 
     write(sessionId: string, attempt: () => Promise<boolean>, lost: string): SessionWrite {
@@ -1020,4 +1212,11 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
       return { deferred, done };
     },
   };
+  continuations.set(runner, (id, item) => {
+    const s = stateFor(id);
+    s.queue.push(item);
+    announce(id, s);
+    startPump(id, s);
+  });
+  return runner;
 }

@@ -1,5 +1,5 @@
-import type { Tool, ToolContract, ToolResultOf, ToolContext, Session, Store, Filter, StoreQuery, FieldPath, SessionAppender, SessionRunner } from '@matatbread/matbot-plugin-api';
-import { lastActivityAt, StoreQueryError } from '@matatbread/matbot-plugin-api';
+import type { Tool, ToolContract, ToolResultOf, ToolContext, Session, Store, Filter, StoreQuery, FieldPath, SessionAppender, SessionRunner, ResultDetail } from '@matatbread/matbot-plugin-api';
+import { lastActivityAt, StoreQueryError, HTTP_TOOL_SESSION } from '@matatbread/matbot-plugin-api';
 import { sessionIndicator, type SessionIndicator } from './read-state.js';
 import { compileFilter, applySort, validateQuery, decodeCursor, encodeCursor, type PageState } from '@matatbread/matbot-core/storage-base';
 
@@ -22,7 +22,10 @@ declare module '@matatbread/matbot-plugin-api' {
       | ToolContract<{ id: string; status: 'archived';   deferred?: true }, { action: 'hide'; sessionId: string }>
       | ToolContract<{ id: string; status: 'active';     deferred?: true }, { action: 'unhide'; sessionId: string }>
       // `deferred` while it waits for a turn of that session, which may be this one.
-      | ToolContract<{ id: string; messageIds: string[]; deferred?: true; traceId?: string }, { action: 'append'; sessionId?: string; text: string; submit?: 'queue' | 'parallel' | 'interrupt' }>;
+      | ToolContract<{ id: string; messageIds: string[]; deferred?: true; traceId?: string }, { action: 'append'; sessionId?: string; text: string; submit?: 'queue' | 'parallel' | 'interrupt'; resultDetail?: ResultDetail }>
+      // `already-detached`: the turn named is already running beside its session (a parallel turn, or one
+      // detached before), so there is nothing to do.
+      | ToolContract<{ id: string; traceId: string; status: 'detaching' | 'already-detached' }, { action: 'detach'; sessionId?: string; traceId?: string; resultDetail?: ResultDetail; reason?: string }>;
   }
 }
 
@@ -65,8 +68,10 @@ function synthRoles(s: Session): { user: string; assistant: string } {
 }
 
 // Case-insensitive match over the synthesized fields: they are stored lowercased, so lowercase the
-// operand of any `stringContains` that targets one (recursing through and/or/not). Real stored fields
-// (status/title/…) keep exact semantics — we only touch `user`/`assistant`.
+// operand of any `stringContains` or `stringStartsWith` that targets one (recursing through and/or/not).
+// Not a `stringMatches` pattern: lowercasing one changes what it means (`\D` is not `\d`), so the
+// description says the text is lowercase instead. Real stored fields (status/title/…) keep exact
+// semantics — we only touch `user`/`assistant`.
 const SYNTH_FIELDS = new Set(['user', 'assistant']);
 function oneKey(field: FieldPath): string | undefined {
   const segs = Array.isArray(field) ? field : [field];
@@ -78,6 +83,7 @@ function lowerSynthOperands(f: Filter): Filter {
     case 'or':  return { op: f.op, clauses: f.clauses.map(lowerSynthOperands) };
     case 'not': return { op: 'not', clause: lowerSynthOperands(f.clause) };
     case 'stringContains':
+    case 'stringStartsWith':
       return SYNTH_FIELDS.has(oneKey(f.field) ?? '') ? { ...f, value: f.value.toLowerCase() } : f;
     default:    return f;
   }
@@ -128,9 +134,16 @@ type SessionInput =
   | { action: 'rename'; sessionId: string; title: string }
   | { action: 'hide';   sessionId: string }
   | { action: 'unhide'; sessionId: string }
-  | { action: 'append'; sessionId?: string; text: string; submit?: 'queue' | 'parallel' | 'interrupt' };
+  | { action: 'append'; sessionId?: string; text: string; submit?: 'queue' | 'parallel' | 'interrupt'; resultDetail?: ResultDetail }
+  | { action: 'detach'; sessionId?: string; traceId?: string; resultDetail?: ResultDetail; reason?: string };
 
 const SUBMIT_MODES: readonly unknown[] = ['queue', 'parallel', 'interrupt'];
+const RESULT_DETAILS: readonly unknown[] = ['full', 'conclusion'];
+const badResultDetail = (got: unknown): string =>
+  `"resultDetail" is "full" or "conclusion", or omitted for "full"; got ${JSON.stringify(got)}.`;
+
+const JOB_CANNOT_DETACH =
+  'A background job cannot detach a turn: the conversations it could name are run by the process that started it.';
 
 function makeSessionActionTool(store: Store<Session>, env: SessionToolEnv): Tool<ToolResultOf<'session_action'>> {
   const isSubAgent = env.isSubAgent ?? (() => false);
@@ -171,7 +184,8 @@ function makeSessionActionTool(store: Store<Session>, env: SessionToolEnv): Tool
       'Manage conversation sessions. A session is a stored conversation — a chronological list of ' +
       'messages identified by a unique ID, with a title and a status (active or archived). This tool ' +
       'covers the lifecycle: list sessions, search their contents (query), fetch one in full (get), ' +
-      'rename one, hide (archive) one, unhide (unarchive) one, or append a message to one.\n\n' +
+      'rename one, hide (archive) one, unhide (unarchive) one, append a message to one, or detach the turn ' +
+      'running in one.\n\n' +
       'Each "list"/"query" row may carry "state": "prompting" (a turn is waiting on an answer from a person), ' +
       '"running" (a turn is running or queued) or "unread" (it has messages nobody has been shown). "get" with ' +
       '"markRead": true records that what it returns has been shown — for a frontend displaying the ' +
@@ -199,7 +213,18 @@ function makeSessionActionTool(store: Store<Session>, env: SessionToolEnv): Tool
       'made from that very turn, it ends the turn making the call. Use it when what you ' +
       'found needs that conversation to act or decide, e.g. "The email 123 from virginmedia.com announces a ' +
       'planned outage on Friday. What mitigation should we put in place?" — not for a report, which needs ' +
-      'no answer. Write it to stand alone: the conversation sees your words, not your working.\n\n' +
+      'no answer. Write it to stand alone: the conversation sees your words, not your working. With "parallel", ' +
+      '"resultDetail": "conclusion" places only your request and the final answer in the conversation, with the ' +
+      'work between them folded away; the default, "full", places all of it.\n\n' +
+      '"detach" moves a turn that is still working out of the way of the conversation, which is then free for ' +
+      'the next message at once; the turn carries on beside it, and its work is placed into the conversation ' +
+      'when it finishes. It takes effect at once, tool calls in progress carrying on with it (this call included), and the result says "detaching", ' +
+      'or "already-detached" when the turn is already running beside the conversation. With no "sessionId" ' +
+      'it detaches the turn making the call: use it when your work here will take long and the person need ' +
+      'not wait for it, then carry on as before. With "sessionId", the turn running there (or "traceId", one ' +
+      'turn in particular). "resultDetail" is as for append. "reason" says why, for the person: it is shown with the ' +
+      'detached turn and changes nothing about it. Refused for a turn that has finished, and while ' +
+      'the turn is waiting on a person\'s answer.\n\n' +
       'A rename, hide or unhide of a session with a turn running in it — including the one this call is ' +
       'made from — is applied once that turn ends, and the result says "deferred": true. Do not re-issue it.\n\n' +
       '"list" and "query" return lightweight summaries — each item\'s "preview" is just the session\'s ' +
@@ -208,7 +233,8 @@ function makeSessionActionTool(store: Store<Session>, env: SessionToolEnv): Tool
       '"query" searches with the store query grammar. Two synthesized string fields hold the conversation ' +
       'text and are matched case-insensitively: "user" (everything the user said) and "assistant" ' +
       '(everything the assistant said) — e.g. sessions where the user mentioned invoices: ' +
-      '{ where: { op: "stringContains", field: "user", value: "invoice" } }. Search both sides by OR-ing ' +
+      '{ where: { op: "stringContains", field: "user", value: "invoice" } }. Both hold lowercase text, so a ' +
+      '"stringMatches" pattern on them is written in lowercase. Search both sides by OR-ing ' +
       'a clause on each field. The stored fields "status", "title", "createdAt" and "updatedAt" are also ' +
       'queryable (eq/neq/in/lt/lte/gt/gte/exists), combinable with and/or/not. Optional "sort" (stored ' +
       'fields only, e.g. [{ field: "updatedAt", dir: "desc" }]), "limit" (the search early-exits once this ' +
@@ -218,8 +244,11 @@ function makeSessionActionTool(store: Store<Session>, env: SessionToolEnv): Tool
       type:       'object',
       required:   ['action'],
       properties: {
-        action:          { type: 'string', enum: ['list', 'query', 'get', 'rename', 'hide', 'unhide', 'append'], description: 'The operation to perform.' },
-        sessionId:       { type: 'string', description: 'ID of the target session. Required for get/rename/hide/unhide. For append it is optional, and when given it wins outright; when omitted the default is the conversation the run reports to — never a background job\'s own session, which is a throwaway.' },
+        action:          { type: 'string', enum: ['list', 'query', 'get', 'rename', 'hide', 'unhide', 'append', 'detach'], description: 'The operation to perform.' },
+        sessionId:       { type: 'string', description: 'ID of the target session. Required for get/rename/hide/unhide. For append it is optional, and when given it wins outright; when omitted the default is the conversation the run reports to — never a background job\'s own session, which is a throwaway. For detach, omitted means the turn making the call.' },
+        traceId:         { type: 'string', description: 'detach only, with "sessionId": the turn to detach. Omit for whichever turn is running there.' },
+        resultDetail:    { type: 'string', enum: ['full', 'conclusion'], description: 'append with submit "parallel", and detach: how much of the turn\'s work is placed in the conversation — "full" (default) or "conclusion" (the request and its final answer, kept whole with its reasoning, the work between folded away).' },
+        reason:          { type: 'string', description: 'detach only: why the turn is being detached, shown to the person with it — e.g. "Detached after 5 tool calls by matbot-auto-detach". It changes nothing about the detach.' },
         text:            { type: 'string', description: 'append only: the message to post.' },
         submit:          { type: 'string', enum: ['queue', 'parallel', 'interrupt'], description: 'append only: post "text" as a request the conversation answers, rather than as a message from you, and say how it meets a turn running there: "queue" (after it, and after everything appended meanwhile), "parallel" (at once, beside it, without what was appended) or "interrupt" (stop it, then this). Omit to post a message without starting a turn.' },
         title:           { type: 'string', description: 'New title — required for action "rename".' },
@@ -370,10 +399,19 @@ function makeSessionActionTool(store: Store<Session>, env: SessionToolEnv): Tool
           }
 
           case 'append': {
-            const { sessionId, text, submit } = args as Extract<SessionInput, { action: 'append' }>;
+            const { sessionId, text, submit, resultDetail } = args as Extract<SessionInput, { action: 'append' }>;
             if (typeof text !== 'string' || text.trim() === '') { yield { type: 'error', message: 'action "append" requires "text".' }; return; }
             if (submit !== undefined && !SUBMIT_MODES.includes(submit)) {
               yield { type: 'error', message: `"submit" is one of ${SUBMIT_MODES.map(m => `"${m}"`).join(', ')}, or omitted to post a message without starting a turn; got ${JSON.stringify(submit)}.`, failure: 'invalid' };
+              return;
+            }
+            if (resultDetail !== undefined && !RESULT_DETAILS.includes(resultDetail)) {
+              yield { type: 'error', message: badResultDetail(resultDetail), failure: 'invalid' };
+              return;
+            }
+            // Only a parallel turn's work comes back to be placed: a turn of the session commits as it ran.
+            if (resultDetail !== undefined && submit !== 'parallel') {
+              yield { type: 'error', message: '"resultDetail" applies only with "submit": "parallel".', failure: 'invalid' };
               return;
             }
             const appender = ctx.appender ?? env.appender?.();
@@ -390,7 +428,8 @@ function makeSessionActionTool(store: Store<Session>, env: SessionToolEnv): Tool
             try {
               const content = [{ type: 'text' as const, text, origin: 'robo' as const }];
               const { sessionId: id, messageIds, deferred, traceId } = await appender.append(target, [
-                submit === undefined ? { role: 'assistant', content } : { role: 'user', content, mode: submit },
+                submit === undefined ? { role: 'assistant', content }
+                  : { role: 'user', content, mode: submit, ...(resultDetail !== undefined ? { resultDetail } : {}) },
               ]);
               yield { type: 'result', value: { id, messageIds, ...(deferred ? { deferred } : {}), ...(traceId !== undefined ? { traceId } : {}) } };
             } catch (e) {
@@ -399,8 +438,53 @@ function makeSessionActionTool(store: Store<Session>, env: SessionToolEnv): Tool
             return;
           }
 
+          case 'detach': {
+            const { sessionId, traceId, resultDetail, reason } = args as Extract<SessionInput, { action: 'detach' }>;
+            if (resultDetail !== undefined && !RESULT_DETAILS.includes(resultDetail)) {
+              yield { type: 'error', message: badResultDetail(resultDetail), failure: 'invalid' };
+              return;
+            }
+            if (reason !== undefined && typeof reason !== 'string') {
+              yield { type: 'error', message: `"reason" is a string; got ${JSON.stringify(reason)}.`, failure: 'invalid' };
+              return;
+            }
+            if (isSubAgent()) { yield { type: 'error', message: JOB_CANNOT_DETACH, failure: 'invalid' }; return; }
+            const run = env.run?.();
+            if (run === undefined) { yield { type: 'error', message: 'Nothing here runs turns, so there is no turn to detach.' }; return; }
+            let target: { sessionId: string; traceId?: string };
+            if (sessionId !== undefined) {
+              target = { sessionId, ...(traceId !== undefined ? { traceId } : {}) };
+            } else {
+              // The calling turn, which is only one of this session's turns when the call has a session of its
+              // own: not a request with no conversation behind it, nor a run on a private copy (a job's, a
+              // sub-turn's), whose session is a throwaway no runner here holds.
+              if (traceId !== undefined) { yield { type: 'error', message: '"traceId" names a turn of the session in "sessionId"; give both, or neither to detach this turn.', failure: 'invalid' }; return; }
+              if (ctx.session.id === HTTP_TOOL_SESSION || ctx.appender !== undefined) {
+                yield { type: 'error', message: 'This call is not made from a conversation\'s turn, so name the session whose turn to detach ("sessionId").', failure: 'invalid' };
+                return;
+              }
+              // This turn's traceId is its head's. A resubmission inside a parallel turn has its own, which the
+              // runner recognises as that parallel turn's.
+              const own = ctx.session.messages.findLast(m => m.role === 'user')?.traceId;
+              target = { sessionId: ctx.session.id, ...(own !== undefined ? { traceId: own } : {}) };
+            }
+            // Only a session the caller can see: the runner holds every principal's turns.
+            if (!(await store.get(target.sessionId))) { yield { type: 'error', message: `Session "${target.sessionId}" not found.` }; return; }
+            const req = run.detach(target.sessionId, {
+              ...(target.traceId !== undefined ? { traceId: target.traceId } : {}),
+              ...(resultDetail !== undefined ? { resultDetail } : {}),
+              ...(reason !== undefined ? { reason } : {}),
+            });
+            switch (req.outcome) {
+              case 'pending':  yield { type: 'result', value: { id: target.sessionId, traceId: req.traceId, status: 'detaching' } }; return;
+              case 'parallel': yield { type: 'result', value: { id: target.sessionId, traceId: req.traceId, status: 'already-detached' } }; return;
+              case 'refused':  yield { type: 'error', message: req.reason, failure: 'invalid' }; return;
+            }
+            return;
+          }
+
           default:
-            yield { type: 'error', message: `Unknown action "${String(args.action)}". Expected one of: list, query, get, rename, hide, unhide, append.` };
+            yield { type: 'error', message: `Unknown action "${String(args.action)}". Expected one of: list, query, get, rename, hide, unhide, append, detach.` };
         }
       },
     },

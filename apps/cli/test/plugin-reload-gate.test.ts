@@ -89,8 +89,10 @@ test('a refreshed upstream copy that changed is asked about, and refused restore
   const spec = `http://127.0.0.1:${(server.address() as { port: number }).port}/p/`;
   const p = await project();
   try {
-    recordLoaded(spec, pluginFingerprint(spec, p.dir));
-    assert.notEqual(await pluginFingerprint(spec, p.dir), undefined);
+    // Settled before upstream changes: a fetch still in flight would record the new copy as the loaded one.
+    const loaded = pluginFingerprint(spec, p.dir);
+    recordLoaded(spec, loaded);
+    assert.notEqual(await loaded, undefined);
 
     files['/p/index.ts'] = 'export const plugin = { v: 2 };\n';
     const refused = host(p.configPath, false);

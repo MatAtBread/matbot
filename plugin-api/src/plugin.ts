@@ -226,6 +226,22 @@ export interface MatbotServices {
   readonly SessionPrompter?: SessionPrompter | undefined;
 }
 
+/**
+ * The members of a service that core answers itself when an implementation leaves them out — the one place
+ * that says which. A consumer sees the whole contract, `query` included; an implementer may stop short of
+ * it by exactly what is listed here. A `type` and not an interface, so nothing can add to it: each entry is
+ * a promise core's runtime keeps, and a plugin cannot make it.
+ */
+export type CoreMatbotImpls = {
+  readonly MediaStore: Pick<FileStore, 'query'>;
+};
+
+/** What `register(key, …)` accepts: the service's contract, less whatever {@link CoreMatbotImpls} says core
+ *  supplies. A member that is supplied still has its own type checked. */
+export type ImplementationOf<K extends keyof MatbotServices> = K extends keyof CoreMatbotImpls
+  ? Omit<NonNullable<MatbotServices[K]>, keyof CoreMatbotImpls[K]> & Partial<CoreMatbotImpls[K]>
+  : NonNullable<MatbotServices[K]>;
+
 /** The assembled machine: registry services wired to the fixed runtime — what `setup()` receives. */
 export type MatbotMachine = MatbotServices & MatbotRuntime;
 
@@ -313,7 +329,7 @@ export interface MatbotRuntime {
    *   await services.register('memory', new MemoryManagerImpl(store));
    *   const mem = services.get('memory'); // MemoryManager | undefined
    */
-  register<K extends keyof MatbotServices>(key: K, value: NonNullable<MatbotServices[K]>): Promise<void>;
+  register<K extends keyof MatbotServices>(key: K, value: ImplementationOf<K>): Promise<void>;
 
   /** Look up a service registered under a MatbotServices key via register(). */
   get<K extends keyof MatbotServices>(key: K): MatbotServices[K] | undefined;
@@ -479,7 +495,9 @@ export interface PluginManifest {
  */
 export interface StorageBackend {
   createStore<T extends { id: string; version: string }>(namespace: string): Store<T>;
-  readonly fileStore: FileStore;
+  /** A file store as a backend provides it, which may leave out what core supplies (see {@link CoreMatbotImpls}):
+   *  a consumer reaches it through `services.files`, which supplies it. */
+  readonly fileStore: ImplementationOf<'MediaStore'>;
   close?(): Promise<void>;
   /**
    * The namespaces this backend currently holds documents for — the `createStore` arguments that

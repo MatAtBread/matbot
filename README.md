@@ -158,6 +158,7 @@ And a **Status**:
 | **tools + hooks** | `function-tools` | Functional | Author & run TypeScript functions that compose other tools in one pass (`tool_function`) |
 | | `triggers` | Functional | Data-driven hooks: fire a tool or skill when an LLM classifier judges a stored condition matched |
 | **hooks** | `hook-logger` | Example | Diagnostic: log every hook-channel firing |
+| | `detach-hook` | Functional | Detach a turn at its 5th tool call or after 30 s (`detach_config` changes both), so the conversation is free while it finishes beside it |
 | | `json-validation` | Functional | `validate` hook: validate tool inputs against their JSON Schema; the LLM self-corrects on mismatch |
 | | `ts-validation` | Functional | `validate` hook: validate tool inputs against the `ToolContract` params type (Node; needs `tool-types`). Loads beside `json-validation`; a call either refuses is refused |
 | **services** | `tool-types` | Functional | `ToolTypeIndex` (Node): derives a typed `.d.ts` of tool results so tool-composing codegen (`function-tools`, `skill-compiler`) is type-checked |

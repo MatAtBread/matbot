@@ -1,4 +1,4 @@
-import type { Store, FileStore, StorageBackend } from '@matatbread/matbot-core';
+import type { Store, ImplementationOf, StorageBackend } from '@matatbread/matbot-core';
 import { IDBStore }      from './idb-store.js';
 import { OPFSFileStore } from './opfs-file-store.js';
 
@@ -37,7 +37,7 @@ const DB_PREFIX = 'matbot-';
  */
 export class BrowserStorageBackend implements StorageBackend {
   private readonly stores = new Map<string, Store<{ id: string; version: string }>>();
-  readonly fileStore: FileStore = new OPFSFileStore();
+  readonly fileStore: ImplementationOf<'MediaStore'> = new OPFSFileStore();
 
   createStore<T extends { id: string; version: string }>(namespace: string): Store<T> {
     let store = this.stores.get(namespace);

@@ -107,3 +107,20 @@ test('session_action still accepts the grammar it does support', async () => {
   assert.equal(ev.type, 'result', `a well-formed query must still work: ${String(ev.message)}`);
   assert.equal((ev.value as { total?: number }).total, 1);
 });
+
+test('a pattern that does not compile is a located MALFORMED, naming why', () => {
+  assert.throws(
+    () => validateQuery(q({ where: { op: 'and', clauses: [{ op: 'stringMatches', field: 'value', value: '(unclosed' }] } })),
+    (e: unknown) => e instanceof StoreQueryError && e.code === 'MALFORMED' && e.pointer === '/where/clauses/0/value' && /pattern/.test(e.message),
+  );
+  // Valid without `u`, refused under it: the dialect is the one stated, not whatever happens to compile.
+  assert.throws(() => validateQuery(q({ where: { op: 'stringMatches', field: 'value', value: '\\-' } })),
+    (e: unknown) => e instanceof StoreQueryError && e.code === 'MALFORMED');
+});
+
+test('prefix and pattern operands must be strings', () => {
+  for (const op of ['stringStartsWith', 'stringMatches']) {
+    assert.throws(() => validateQuery(q({ where: { op, field: 'value', value: 1 } })),
+      (e: unknown) => e instanceof StoreQueryError && e.code === 'OPERAND_TYPE' && e.pointer === '/where/value');
+  }
+});

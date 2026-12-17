@@ -4,7 +4,7 @@ import * as realFs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { createDefaultGate, DEFAULT_GATE_SETTINGS_NS, installSettingsDefaults, makePluginSettings, permitted, refused } from '@matatbread/matbot-core';
-import type { FormField, ImportCaller, PermissionDecision, PermissionRequest, PromptFn, SettingsDoc, Store } from '@matatbread/matbot-core';
+import type { FormField, ImportCaller, PermissionContext, PermissionDecision, PermissionRequest, PromptFn, SettingsDoc, Store } from '@matatbread/matbot-core';
 import { caseInsensitiveAt, decisionsFor, fsRequest, openAccesses, realResolve, wrapFsModule } from '@matatbread/matbot-gate-fs-node';
 import { createModuleWrapperRegistry, createVmFunctionRunner } from '@matatbread/matbot-function-runner-node';
 
@@ -141,7 +141,7 @@ test('fd-based and non-path members pass through unasked', async () => {
 
 // ── End to end, against core's default policy ─────────────────────────────────
 
-function defaultPolicy(defaults: Record<string, unknown> | undefined, answer: string) {
+function defaultPolicy(defaults: Record<string, unknown> | undefined, answer: string, context: PermissionContext = NOWHERE) {
   installSettingsDefaults(defaults === undefined ? undefined : new Map([[DEFAULT_GATE_SETTINGS_NS, defaults]]));
   const docs = new Map<string, unknown>();
   const store = {
@@ -157,8 +157,8 @@ function defaultPolicy(defaults: Record<string, unknown> | undefined, answer: st
   const q = (r: PermissionRequest): PermissionRequest => ({ ...r, gate: `tool_function.${r.gate}` });
   const caller: ImportCaller = {
     fn: 'probe@1', who: 'function "probe"',
-    gate: r => gate.decide(q(r), ask, NOWHERE),
-    snapshot: async () => { const s = await gate.snapshot(NOWHERE); return r => s(q(r)); },
+    gate: r => gate.decide(q(r), ask, context),
+    snapshot: async () => { const s = await gate.snapshot(context); return r => s(q(r)); },
   };
   return { caller, prompts };
 }
@@ -261,6 +261,43 @@ test('an "always, in this directory" answer to an async call is seen by later sy
   assert.equal(a + b, 'export const a = 1;export const b = 2;');
   assert.equal(prompts.length, 1, 'one prompt for the directory, not one per file');
   assert.equal(fs.readFileSync(path.join(dir, 'src', 'b.ts'), 'utf8'), 'export const b = 2;', 'the refreshed snapshot allows it');
+});
+
+test('a directory\'s own subject says it reaches nothing in it; a file\'s does not need to', async () => {
+  const { caller, asked } = fakeCaller(() => permitted('user'));
+  const fs = await guarded(caller);
+  await fs.promises.readdir(path.join(dir, 'src'));
+  await fs.promises.readFile(path.join(dir, 'src', 'a.ts'));
+  const srcDir = path.join(real, 'src');
+  assert.deepEqual(asked[0]!.standing!.map(s => s.label), [
+    `function "probe" to read the directory ${srcDir} itself, not anything in it`,
+    `ANY function to read the directory ${srcDir} itself, not anything in it`,
+    `function "probe" to read anything in ${srcDir}${path.sep}`,
+    `ANY function to read anything in ${srcDir}${path.sep}`,
+  ]);
+  assert.equal(asked[1]!.standing![0]!.label, `function "probe" to read ${path.join(srcDir, 'a.ts')}`);
+});
+
+test('a body walking a tree is asked once when the answer is "anything in it, for this turn", and its sync calls see it', async () => {
+  const tree = path.join(dir, 'walk');
+  for (const d of ['x', 'x/y', 'z']) realFs.mkdirSync(path.join(tree, d), { recursive: true });
+  for (const f of ['1', 'x/2', 'x/y/3', 'z/4']) realFs.writeFileSync(path.join(tree, f), f);
+  // always-2 is the third standing option: this function, anything in the directory.
+  const { caller, prompts } = defaultPolicy(undefined, '2|turn|allow', { session: 'walk-s', turn: 'walk-turn-1' });
+  const found = await asBody(caller, `
+    let n = 0;
+    const walk = async d => {
+      for (const e of await fsp.readdir(d, { withFileTypes: true })) {
+        if (e.isDirectory()) await walk(d + '/' + e.name);
+        else { await fsp.stat(d + '/' + e.name); n++; }
+      }
+    };
+    await walk(a);
+    return [n, fs.readdirSync(a + '/x/y').length];`, tree);
+  assert.deepEqual(found, [4, 1]);
+  assert.equal(prompts.length, 1, 'one prompt for the walk');
+  assert.ok(prompts[0]!.axes?.find(x => x.name === 'lifetime')?.options.some(o => (typeof o === 'string' ? o : o.value) === 'turn'));
+  realFs.rmSync(tree, { recursive: true, force: true });
 });
 
 // ── Every way node:fs offers to a path is guarded ─────────────────────────────

@@ -1,5 +1,5 @@
 import type {
-  Store, StorageBackend, FileStore, StoreQuery, QueryResult, CASResult,
+  Store, StorageBackend, ImplementationOf, StoreQuery, QueryResult, CASResult,
 } from '@matatbread/matbot-plugin-api';
 import { executeQuery } from './query/execute.js';
 
@@ -173,7 +173,7 @@ export class CachingStorageBackend implements StorageBackend {
     return out;
   }
 
-  get fileStore(): FileStore { return this.inner.fileStore; }
+  get fileStore(): ImplementationOf<'MediaStore'> { return this.inner.fileStore; }
 
   close(): Promise<void> { return this.inner.close?.() ?? Promise.resolve(); }
 }

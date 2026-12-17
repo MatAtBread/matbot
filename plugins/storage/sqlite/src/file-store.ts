@@ -1,14 +1,15 @@
 import { DatabaseSync } from 'node:sqlite';
 import { checkedFileId } from '@matatbread/matbot-plugin-api';
-import type { FileStore, FileHandle, FileMetaData, FileFilter, FilePutOptions, MimeType } from '@matatbread/matbot-plugin-api';
+import type { ImplementationOf, FileHandle, FileMetaData, FileFilter, FilePutOptions, MimeType, QueryResult, StoreQuery } from '@matatbread/matbot-plugin-api';
 import type { SqlParam } from './query-sql.js';
+import { queryDocs } from './store.js';
 
 const file_table_name = 'file_meta';
 // Not `file_meta` + PARTITION_SUFFIX: that is the partitioned table of a document namespace named
 // `file_meta`. A fixed table must end in neither suffix.
 const partitioned_file_table_name = 'partitioned_file_meta';
 
-export class SQLiteFileStore implements FileStore {
+export class SQLiteFileStore implements ImplementationOf<'MediaStore'> {
   private readonly db:    DatabaseSync;
   private readonly tbl:   string;
   private readonly part:  string | undefined;
@@ -36,6 +37,7 @@ export class SQLiteFileStore implements FileStore {
       session_id  TEXT,
       message_id  TEXT,
       allowed     INTEGER,
+      original_name TEXT,
       data        BLOB    NOT NULL`;
     db.exec(partition === undefined
       ? `CREATE TABLE IF NOT EXISTS ${t} (
@@ -53,6 +55,8 @@ export class SQLiteFileStore implements FileStore {
     if (partition === undefined) {
       try { db.exec(`ALTER TABLE ${t} ADD COLUMN allowed INTEGER`); } catch { /* column exists */ }
     }
+    // `original_name` came after the partitioned table, so tables of both kinds may lack it.
+    try { db.exec(`ALTER TABLE ${t} ADD COLUMN original_name TEXT`); } catch { /* column exists */ }
   }
 
   async put(
@@ -76,13 +80,13 @@ export class SQLiteFileStore implements FileStore {
       prevMeta  = this.db.prepare(`${this.select()} AND id = ?`).get(...this.scoped, id) as unknown as MetaRow | undefined;
       createdAt = prevMeta?.created_at ?? now;
       const values: SqlParam[] = [id, id, mimeType, size, createdAt];
-      const cols = 'id, name, mime_type, size, created_at, namespace, session_id, message_id, allowed, data';
+      const cols = 'id, name, mime_type, size, created_at, namespace, session_id, message_id, allowed, original_name, data';
       this.db.prepare(this.part === undefined
-        ? `INSERT OR REPLACE INTO ${t} (${cols}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-        : `INSERT OR REPLACE INTO ${t} (part, ${cols}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ? `INSERT OR REPLACE INTO ${t} (${cols}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        : `INSERT OR REPLACE INTO ${t} (part, ${cols}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(...this.scoped, ...values,
              opts?.namespace ?? null, opts?.sessionId ?? null, opts?.messageId ?? null,
-             opts?.allowed ? 1 : null, blob);
+             opts?.allowed ? 1 : null, opts?.originalName ?? null, blob);
       this.db.exec('COMMIT');
     } catch (e) {
       this.db.exec('ROLLBACK');
@@ -95,6 +99,7 @@ export class SQLiteFileStore implements FileStore {
       session_id: opts?.sessionId  ?? null,
       message_id: opts?.messageId  ?? null,
       allowed:    opts?.allowed ? 1 : null,
+      original_name: opts?.originalName ?? null,
     };
     return this.buildHandle(nextRow);
   }
@@ -128,13 +133,27 @@ export class SQLiteFileStore implements FileStore {
     }
   }
 
+  // Pushdown: each row's metadata is made the document `queryDocs` queries, so a file query is compiled to
+  // SQL as a document query is, and answers what `buildHandle` would report. `json_patch` onto `{}` drops
+  // the members that are NULL, so an absent field is absent, as on a handle, and not null.
+  async query(q: StoreQuery): Promise<QueryResult<FileMetaData>> {
+    return queryDocs<FileMetaData>(this.db, {
+      text: `(SELECT id, json_patch('{}', json_object(
+        'id', id, 'version', CAST(size AS TEXT), 'name', name, 'mimeType', mime_type, 'size', size,
+        'createdAt', created_at, 'namespace', namespace, 'sessionId', session_id, 'messageId', message_id,
+        'allowed', CASE WHEN allowed THEN json('true') END, 'originalName', original_name)) AS doc
+        FROM ${this.tbl} WHERE ${this.scope})`,
+      params: this.scoped,
+    }, q);
+  }
+
   async putTemp(name: string, mimeType: MimeType, data: AsyncIterable<Uint8Array>): Promise<FileHandle> {
     return this.put(name, mimeType, data);
   }
 
   // Every metadata column except the blob — data is fetched lazily in stream().
   private select(): string {
-    return `SELECT id, name, mime_type, size, created_at, namespace, session_id, message_id, allowed FROM ${this.tbl} WHERE ${this.scope}`;
+    return `SELECT id, name, mime_type, size, created_at, namespace, session_id, message_id, allowed, original_name FROM ${this.tbl} WHERE ${this.scope}`;
   }
 
   private buildHandle(row: MetaRow): FileHandle {
@@ -150,6 +169,7 @@ export class SQLiteFileStore implements FileStore {
       ...(row.session_id !== null ? { sessionId:  row.session_id } : {}),
       ...(row.message_id !== null ? { messageId:  row.message_id } : {}),
       ...(row.allowed                 ? { allowed: true } : {}),
+      ...(row.original_name !== null ? { originalName: row.original_name } : {}),
     };
     return {
       ...meta,
@@ -174,4 +194,5 @@ interface MetaRow {
   session_id: string | null;
   message_id: string | null;
   allowed:    number | null;
+  original_name: string | null;
 }

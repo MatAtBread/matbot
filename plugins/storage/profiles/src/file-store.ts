@@ -1,4 +1,4 @@
-import type { FileFilter, FileHandle, FilePutOptions, FileStore, MimeType } from '@matatbread/matbot-plugin-api';
+import type { FileFilter, FileHandle, FilePutOptions, ImplementationOf, MimeType } from '@matatbread/matbot-plugin-api';
 
 /**
  * A {@link FileStore} that routes every op to a per-principal partition's file store, mirroring how
@@ -15,9 +15,9 @@ import type { FileFilter, FileHandle, FilePutOptions, FileStore, MimeType } from
  * `pick()` resolves the current-principal file store per call via the backend's ambient router, so a
  * captured `ProfilesFileStore` reference always follows the principal in force (turn/request scope).
  */
-export class ProfilesFileStore implements FileStore {
-  private readonly pick: () => FileStore;
-  constructor(pick: () => FileStore) { this.pick = pick; }
+export class ProfilesFileStore implements ImplementationOf<'MediaStore'> {
+  private readonly pick: () => ImplementationOf<'MediaStore'>;
+  constructor(pick: () => ImplementationOf<'MediaStore'>) { this.pick = pick; }
 
   put(
     name:     string | undefined,

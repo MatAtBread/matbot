@@ -13,6 +13,7 @@ const LS_PROVIDER       = 'provider';
 const LS_STEER_MODE     = 'steerMode';
 const LS_SIDEBAR        = 'sidebarSections';
 const LS_SIDEBAR_WIDTH  = 'sidebarWidth';
+const LS_THEME          = 'theme';   // read before first paint by index.html's head script
 
 let currentSessionId = null;
 let currentSessionSharedIn = false; // the open session was shared IN from another profile (set before it renders)
@@ -192,6 +193,7 @@ const chatHeaderEl   = document.getElementById('chat-header');
 const inputAreaEl    = document.getElementById('input-area');
 const chatTitleEl    = document.getElementById('chat-title');
 const shareBtn       = document.getElementById('share-btn');
+const filesBtn       = document.getElementById('files-btn');
 const inputEl        = document.getElementById('input');
 const sendBtn        = document.getElementById('send-btn');
 const stopBtn        = document.getElementById('stop-btn');
@@ -670,7 +672,6 @@ async function apiGetSession(id)  {
 }
 function markShown(id) { if (shownNow(id)) void apiGetSession(id); }
 document.addEventListener('visibilitychange', () => { if (currentSessionId) markShown(currentSessionId); });
-async function apiSessionBusy(id) { return T.sessionBusy(id); }
 async function apiListProviders() { try { return (await callTool('provider', { action: 'list' })).providers.filter(p => p.alias === undefined).map(p => p.name); } catch { return []; } }
 
 async function refreshProviderSelect() {
@@ -732,7 +733,7 @@ async function hideSession(id) {
     if (id === currentSessionId) {
       currentSessionId = sessions[0]?.id ?? null;
       if (currentSessionId) { await openSession(currentSessionId); return; }
-      updateShareBtn();
+      updateHeaderBtns();
       showEmpty();
       setBusyState(false);
       if (chatHeaderEl) chatTitleEl.textContent = '';
@@ -760,7 +761,7 @@ function renderFiles(files) {
   el.innerHTML = '';
   if (!files || !files.length) {
     const empty = document.createElement('div');
-    empty.style.cssText = 'color:#9ca3af;font-size:12px;padding:4px 10px;';
+    empty.style.cssText = 'color:var(--gray-400);font-size:12px;padding:4px 10px;';
     empty.textContent = '(empty)';
     el.appendChild(empty);
     return;
@@ -1174,7 +1175,7 @@ function renderPlugins(loaded, local, failed, triggerCounts) {
 
   if (!loaded.length && !local.length && !(failed || []).length) {
     const empty = document.createElement('div');
-    empty.style.cssText = 'color:#9ca3af;font-size:12px;padding:4px 10px;';
+    empty.style.cssText = 'color:var(--gray-400);font-size:12px;padding:4px 10px;';
     empty.textContent = '(none)';
     el.appendChild(empty);
   }
@@ -1290,7 +1291,7 @@ function renderSkills(skills) {
 
   if (!skills.length) {
     const empty = document.createElement('div');
-    empty.style.cssText = 'color:#9ca3af;font-size:12px;padding:4px 10px;';
+    empty.style.cssText = 'color:var(--gray-400);font-size:12px;padding:4px 10px;';
     empty.textContent = '(none)';
     el.appendChild(empty);
   }
@@ -2338,10 +2339,10 @@ function renderSessions(sessions) {
   for (const s of sessions) {
     const label = (s.title || s.preview || s.id.slice(0, 8)).slice(0, 44);
     const el = document.createElement('div');
-    // `state` is the server's at the time of the list; the status stream keeps busy/prompting live between
-    // lists. Unread is the server's alone: it is stored, so it holds across reloads and devices.
-    const prompting = promptingSessions.has(s.id) || s.state === 'prompting';
-    const busy      = busySessions.has(s.id) || prompting || s.state === 'running';
+    // Busy and prompting are the status stream's, which is never behind; the list's `state` can be, being
+    // read when the list was. Unread is the server's alone: it is stored, so it holds across reloads and devices.
+    const prompting = promptingSessions.has(s.id);
+    const busy      = busySessions.has(s.id) || prompting;
     el.className = 'session-item' +
       (s.id === currentSessionId ? ' active' : '') +
       (busy ? ' busy' : '') +
@@ -2599,6 +2600,33 @@ function clearParallelPanes() {
   parallelPanes.clear();
   parallelMerges.clear();
   parallelEnded.clear();
+  detachedTraces.clear();
+}
+
+// A detached turn goes on beside the conversation, so from here it is drawn as a parallel turn: what it
+// has drawn so far moves into a pane of its own, with its own ■, and everything it draws next goes there
+// (`parallelTraces`). The nodes are MOVED, so the renderer's handles on them stay good. Its divider is
+// dropped: the index it carried is where the turn no longer is.
+const detachedTraces = new Set();
+function detachToPane(traceId, reason) {
+  parallelTraces.add(traceId);
+  detachedTraces.add(traceId);
+  const mine  = [...messagesEl.children].filter(n => n.dataset.trace === traceId || n.dataset.markerTrace === traceId);
+  for (const d of mine) if (d.classList.contains('msg-divider')) d.remove();
+  const nodes = mine.filter(n => !n.classList.contains('msg-divider'));
+  const pane = paneFor(traceId);
+  pane.querySelector('.parallel-body').append(...nodes);
+  const asked = nodes.find(n => n.classList.contains('user') || n.classList.contains('robo'));
+  const summary = pane.querySelector('.parallel-summary');
+  if (summary) summary.textContent = asked?.querySelector('.md-body')?.textContent || '(detached turn)';
+  // Outside the body, so it is pane chrome and never lands in the thread; the minimised pane keeps it as a tooltip.
+  if (reason) {
+    const why = document.createElement('div');
+    why.className = 'parallel-reason';
+    why.textContent = reason;
+    pane.insertBefore(why, pane.querySelector('.parallel-body'));
+    pane.title = reason;
+  }
 }
 
 // Where the pair went, from `merged`: `into` is the turn it landed inside (ahead of that turn's user
@@ -2636,6 +2664,14 @@ function tryLandParallel(traceId) {
   const pane = parallelPanes.get(traceId);
   if (!pane) return;
   parallelPanes.delete(traceId);
+  // A detached turn's place in the thread is not where it was drawn, and what was placed may be only its
+  // conclusion, with the rest folded into a trail its live nodes do not have: so draw what was stored, as
+  // a refresh would, rather than move the nodes.
+  if (detachedTraces.delete(traceId)) {
+    pane.remove();
+    void resyncSession(currentSessionId);
+    return;
+  }
   // The pane's own nodes are MOVED, never redrawn, so nothing the renderer captured is invalidated.
   // `into`'s first tagged node is its user bubble, and the divider in front of that bubble belongs to
   // it, so go ahead of the divider too — otherwise the pair lands between a turn and its own label.
@@ -3062,7 +3098,11 @@ function appendMarker(content, traceId) {
     if (part.creator === 'matbot-retraction' && traceId) {
       messagesEl.querySelectorAll(`.message.assistant[data-trace="${traceId}"]`).forEach(el => el.remove());
     }
-    into.appendChild(renderMarker(part));
+    const el = renderMarker(part);
+    // Not `data-trace`, which a retraction reads as the turn's response: this is so a detach can find what
+    // the turn drew (`detachToPane`).
+    if (traceId) el.dataset.markerTrace = traceId;
+    into.appendChild(el);
   }
 }
 
@@ -3121,6 +3161,31 @@ function renderMarker(part) {
     body.classList.add('md-body');
     body.style.whiteSpace = 'normal';   // thinking-content defaults to pre-wrap; rendered markdown needs normal flow
     body.innerHTML = md(text || '_(no text content)_');
+    wrap.appendChild(details);
+    return wrap;
+  }
+
+  // A turn's work between its request and its conclusion (`resultDetail: 'conclusion'`), folded away:
+  // drawn collapsed, as the thinking-styled block a retraction is, and opened to read its steps.
+  if (part.creator === 'matbot-trail') {
+    const msgs  = Array.isArray(data.messages) ? data.messages : [];
+    const calls = msgs.reduce((n, m) => n + (m.content || []).filter(c => c.type === 'tool-call').length, 0);
+    const wrap  = document.createElement('div');
+    wrap.className = 'message assistant marker-block trail';
+    const why   = typeof data.reason === 'string' && data.reason ? ` · ${data.reason}` : '';
+    const { details, content: body } = makeThinkingBlock(`🧾 Working — ${calls} tool call${calls === 1 ? '' : 's'}${why}`, false);
+    details.classList.add('trail-block');
+    body.style.whiteSpace = 'normal';
+    for (const m of msgs) {
+      if (m.role === 'assistant') { renderContentParts(body, m.content || []); continue; }
+      if (m.role !== 'tool') continue;
+      // A result joins its call, which is in this block, not yet in the thread renderContentParts searches.
+      for (const c of m.content || []) {
+        if (c.type !== 'tool-result') continue;
+        const block = c.id ? body.querySelector(`[data-call-id="${CSS.escape(c.id)}"]`) : null;
+        (block ?? body).appendChild(makeToolResultBlock(c.result, c.isError));
+      }
+    }
     wrap.appendChild(details);
     return wrap;
   }
@@ -3361,13 +3426,13 @@ async function openSession(id, scrollTarget, origin = 'user') {
   void refreshSessions();
   // The owner is needed before rendering, not just for the badge: a shared-in session's markers link to
   // its forks and splits, which were not necessarily shared with it.
-  const [session, busy, owner] = await Promise.all([apiGetSession(id), apiSessionBusy(id), ownerOf]);
+  setBusyState(busySessions.has(id));
+  const [session, owner] = await Promise.all([apiGetSession(id), ownerOf]);
   currentSessionSharedIn = owner !== null;
   if (session) {
     renderSession(session, undefined, scrollTarget);
     if (chatHeaderEl) chatTitleEl.textContent = session.title ?? '';
   }
-  setBusyState(busy);
   // One persistent stream for this session; it replays any in-progress turn and carries all future
   // turns. Renders happen via renderTurn() keyed by traceId.
   connectSessionStream(id);
@@ -3521,10 +3586,9 @@ async function* turnEvents(traceId) {
 // `queued` event adopts the bubble history just drew rather than adding a second one.
 async function resyncSession(sid) {
   if (sid !== currentSessionId) return;
-  const [session, busy] = await Promise.all([apiGetSession(sid), apiSessionBusy(sid)]);
+  const session = await apiGetSession(sid);
   if (sid !== currentSessionId) return;          // navigated away while we were asking
   if (session) renderSession(session);
-  setBusyState(busy);
   connectSessionStream(sid);                     // aborts the stream this was called from
 }
 
@@ -3535,6 +3599,8 @@ async function connectSessionStream(sid) {
   turnQueues.clear();
   parallelTraces.clear();
   clearParallelPanes();
+  // The replay says again whether a detach is pending.
+  setDetaching(null);
   activeBatchHead = null;
   foldedTraces.clear();
   const ac = streamAc;
@@ -3601,11 +3667,10 @@ function attachArm(mimeType) {
 }
 
 // A file the OS could not type arrives with an empty `file.type` — ".yaml" and ".toml" on most installs,
-// and whatever the user's mime database happens to be missing. The extension is right here and the
-// server is not told it, so typing it is this boundary's job: untyped, it goes as octet-stream, which
-// every adapter degrades to a bare "[Document: x]" note — the model told a file is attached and shown
-// nothing. Text types only; guessing a binary's type buys nothing, since the bytes go as base64 either
-// way and a wrong guess 400s an image.
+// and whatever the user's mime database happens to be missing. The model does not depend on this table:
+// text is recognised by content on its way there. The type is what the file is stored and served under, so
+// a common text file opened from its chip displays rather than downloads. Text types only; a wrong guess at
+// a binary's 400s an image.
 const TEXT_EXT = {
   '.csv': 'text/csv', '.tsv': 'text/tab-separated-values', '.txt': 'text/plain',
   '.md': 'text/markdown', '.markdown': 'text/markdown', '.log': 'text/plain',
@@ -3755,6 +3820,7 @@ async function submit(content, concat = false, mode = currentSteerMode()) {
   if (!currentSessionId) {
     const { id } = await apiNewSession();
     currentSessionId = id;
+    updateHeaderBtns();
   }
   // Ensure the persistent event stream is bound to this session before we enqueue, so the turn's
   // events have a consumer (covers the just-created session and the "New session" button path).
@@ -3982,6 +4048,15 @@ async function renderTurn(sid, traceId) {
             }
           }
           markStarted();
+          break;
+        }
+
+        // A detach of this turn: asked for (`pending`), not happening after all (`dropped`), or landed
+        // (`detached`) — from which point it is a parallel turn, still running, under this traceId.
+        case 'detach': {
+          if (ev.state === 'pending') setDetaching(traceId, ev.reason);
+          else if (detachingTrace === traceId) setDetaching(null);
+          if (ev.state === 'detached') detachToPane(traceId, ev.reason);
           break;
         }
 
@@ -4490,8 +4565,9 @@ async function renderTurn(sid, traceId) {
 // ── Send / Stop button handlers ───────────────────────────────────────────────
 //
 // Send has two modes: scroll-down (▼ — jump to bottom) or default (▶ — send/queue). Stop is a
-// separate button shown only while a turn is running; it aborts and clears the queue. Send and the
-// input stay live during a turn so you can type-ahead and queue.
+// separate button shown only while a turn is running; it stops that turn and clears the queue, and a
+// long press detaches the turn instead. Send and the input stay live during a turn so you can
+// type-ahead and queue.
 sendBtn.onclick = () => {
   // A long press has already sent this one, in parallel. The click that ends the press is part of the
   // same gesture, so it must not send a second time. A self-expiring stamp rather than a flag: a press
@@ -4537,7 +4613,40 @@ for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) {
 // the gesture and leaves the button armed.
 sendBtn.addEventListener('contextmenu', e => e.preventDefault());
 
-stopBtn.onclick = () => requestStop();
+// Long-press Stop → detach, the counterpart of long-press Send: the running turn is moved out of the way
+// to finish beside the conversation, which is free for the next question at once, and only its
+// conclusion is placed when it settles. A plain click stops — and a click while a detach is pending
+// stops too, which cancels the detach: Stop means stop. Not while a prompt is showing: a call in the
+// turn is awaiting that answer, and the runner refuses (its message is for other callers).
+let stopPressTimer  = null;
+let stopLongPressAt = 0;
+
+function disarmStopPress() {
+  if (stopPressTimer !== null) { clearTimeout(stopPressTimer); stopPressTimer = null; }
+  stopBtn.classList.remove('stop-arming');
+}
+
+stopBtn.addEventListener('pointerdown', e => {
+  if (e.button !== 0 || stopBtn.disabled || detachingTrace !== null || !currentSessionId
+      || promptingSessions.has(currentSessionId)) return;
+  stopBtn.classList.add('stop-arming');
+  stopPressTimer = setTimeout(() => {
+    stopPressTimer = null;
+    stopBtn.classList.remove('stop-arming');
+    stopLongPressAt = Date.now();
+    void requestDetach();
+  }, LONG_PRESS_MS);
+});
+for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) {
+  stopBtn.addEventListener(ev, disarmStopPress);
+}
+stopBtn.addEventListener('contextmenu', e => e.preventDefault());
+
+// The click that ends a long press is part of the same gesture (see the Send button's).
+stopBtn.onclick = () => {
+  if (Date.now() - stopLongPressAt < 1000) { stopLongPressAt = 0; return; }
+  requestStop();
+};
 
 document.getElementById('sessions-enable-btn').onclick = () => {
   submit('Add the plugin named exactly @matatbread/matbot-sessions to enable persistent conversations. First run the plugin discover_local action to check whether it is already available locally and add it from there; only if it is not found locally, install it from npm or github by that exact package name. Do not guess or try other name variations.');
@@ -4636,17 +4745,45 @@ function setStop(visible) {
 function setBusyState(busy) {
   sending = busy;
   setStop(busy);
+  if (!busy) setDetaching(null);
 }
 
 function requestStop() {
   const target = currentSessionId;
   if (!target) return;
   stopBtn.disabled = true;
-  // Aborts the running turn AND drops everything still queued for the session; the resulting
-  // aborted/cancelled events tidy the rendered turns over the persistent stream.
-  Promise.resolve(T.abort(target))
+  // Stops the running turn AND drops everything still queued for the session, leaving parallel turns
+  // (each has its own ■); the resulting aborted/cancelled events tidy the rendered turns over the
+  // persistent stream.
+  Promise.resolve(T.stop(target))
     .catch(() => {})
     .finally(() => { stopBtn.disabled = false; });
+}
+
+// What the detach answered is on the session stream (`detach`), since it lands at the turn's next round
+// boundary; only a refusal comes back here.
+async function requestDetach() {
+  const target = currentSessionId;
+  if (!target) return;
+  try {
+    await callTool('session_action', { action: 'detach', sessionId: target, resultDetail: 'conclusion', reason: 'Detached by UI request' });
+  } catch (e) {
+    if (target === currentSessionId) alert('Detach failed: ' + (e?.message ?? e));
+  }
+}
+
+// The running turn whose detach is pending, as the session stream reports it — whoever asked for it.
+let detachingTrace = null;
+function setDetaching(traceId, reason) {
+  detachingTrace = traceId;
+  const on = traceId !== null;
+  stopBtn.classList.toggle('detaching', on);
+  stopBtn.title = on
+    ? `Detaching${reason ? ` (${reason})` : ''}… the turn moves aside in a moment. Click to stop it instead.`
+    : 'Stop the running turn and drop anything queued. Hold to detach it: it finishes beside the conversation, which is free at once.';
+  const label = stopBtn.querySelector('.ctl-label');
+  if (label) label.textContent = on ? 'Detaching…' : 'Stop';
+  stopBtn.setAttribute('aria-label', on ? 'Detaching — click to stop instead' : 'Stop');
 }
 
 // ── Init ──────────────────────────────────────────────────────────────────────
@@ -4690,6 +4827,24 @@ async function init() {
     document.getElementById('fs-down').addEventListener('click', () => adjust(-1));
     document.getElementById('fs-up').addEventListener('click',   () => adjust(+1));
   };
+
+  {
+    const btn = document.getElementById('theme-btn');
+    const root = document.documentElement;
+    const label = () => { btn.title = root.dataset.theme === 'dark' ? 'Light mode' : 'Dark mode'; };
+    label();
+    btn.addEventListener('click', () => {
+      root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
+      localStorage.setItem(LS_THEME, root.dataset.theme);
+      label();
+    });
+    // Until a choice is saved the page follows the system, including a change while it is open.
+    matchMedia('(prefers-color-scheme: dark)').addEventListener('change', e => {
+      if (localStorage.getItem(LS_THEME)) return;
+      root.dataset.theme = e.matches ? 'dark' : 'light';
+      label();
+    });
+  }
 
   // ── Attach scroll listeners for user-scroll detection ─────────
   // 'wheel' / 'touchmove' catch mouse-wheel, trackpad and touch gestures at input time.
@@ -4739,24 +4894,32 @@ async function init() {
     localStorage.setItem(LS_PROVIDER, providerSel.value);
   });
 
-  // Subscribe to session busy/idle transitions (the transport owns the wire + reconnect).
+  // Session busy/idle/prompting, pushed by the server as the runner announces each change, in order: the
+  // last one applied is the state now, so nothing here asks. Each (re)connect opens with a snapshot of
+  // every busy session, which replaces what the page held — a session that went idle while the stream was
+  // down is told so by its absence. The transport owns the wire and the reconnect.
+  function applyStatus(sessionId, busy, prompting) {
+    const item = sessionListEl.querySelector('[data-sid="' + sessionId + '"]');
+    if (prompting) promptingSessions.add(sessionId); else promptingSessions.delete(sessionId);
+    item?.classList.toggle('prompting', !!prompting);
+    if (busy) {
+      busySessions.add(sessionId);
+      if (item) { item.classList.add('busy'); item.classList.remove('unread'); }
+    } else {
+      busySessions.delete(sessionId);
+      // Shown at once; the list the turn's write refreshes then says whether it is still unread.
+      if (sessionId !== currentSessionId) item?.classList.add('unread');
+      else markShown(sessionId);
+      item?.classList.remove('busy');
+    }
+    if (sessionId === currentSessionId) setBusyState(busy);
+  }
   (async function connectStatusStream() {
-    for await (const { sessionId, busy, prompting } of T.statusEvents(new AbortController().signal)) {
-      const item = sessionListEl.querySelector('[data-sid="' + sessionId + '"]');
-      if (prompting) promptingSessions.add(sessionId); else promptingSessions.delete(sessionId);
-      item?.classList.toggle('prompting', !!prompting);
-      if (busy) {
-        busySessions.add(sessionId);
-        if (item) { item.classList.add('busy'); item.classList.remove('unread'); }
-      } else {
-        busySessions.delete(sessionId);
-        // Shown at once; the list the turn's write refreshes then says whether it is still unread.
-        if (sessionId !== currentSessionId) item?.classList.add('unread');
-        else markShown(sessionId);
-        item?.classList.remove('busy');
-      }
-      // Drive the Stop button + the busy flag for the session currently in view.
-      if (sessionId === currentSessionId) setBusyState(busy);
+    for await (const ev of T.statusEvents(new AbortController().signal)) {
+      if (!('snapshot' in ev)) { applyStatus(ev.sessionId, ev.busy, ev.prompting); continue; }
+      const now = new Set(ev.snapshot.map(e => e.sessionId));
+      for (const sid of new Set([...busySessions, ...promptingSessions])) if (!now.has(sid)) applyStatus(sid, false, false);
+      for (const e of ev.snapshot) applyStatus(e.sessionId, e.busy, e.prompting);
     }
   })();
 
@@ -5058,7 +5221,7 @@ async function initProfiles() {
   catch { return; }                                   // tool absent ⇒ no profile-aware storage ⇒ feature off
 
   profilesActive = true;                               // storage is profile-aware ⇒ the sharing UI can appear
-  updateShareBtn();
+  updateHeaderBtns();
 
   const btn   = document.getElementById('profile-btn');
   const menu  = document.getElementById('profile-menu');
@@ -5232,7 +5395,7 @@ function withdrawProfiles() {
   const menu = document.getElementById('profile-menu');
   if (btn)  btn.hidden  = true;
   if (menu) menu.hidden = true;
-  updateShareBtn();
+  updateHeaderBtns();
   refreshSessions();
   loadFiles();
 }
@@ -5241,9 +5404,11 @@ function withdrawProfiles() {
 // The share button is capability-gated on the same `profile` tool as the profile selector, and only
 // appears once a session is open (there's nothing to share otherwise). Clicking pops a small menu of
 // target profiles (those that isolate `sessions`, minus the active one) and POSTs `share` per pick.
-function updateShareBtn() {
-  if (!shareBtn) return;
-  shareBtn.hidden = !(profilesActive && currentSessionId);
+function updateHeaderBtns() {
+  if (filesBtn) filesBtn.hidden = !currentSessionId;
+  const filesMenu = document.getElementById('files-menu');
+  if (filesMenu) filesMenu.hidden = true;            // it lists the session it was opened on
+  if (shareBtn) shareBtn.hidden = !(profilesActive && currentSessionId);
 }
 
 // Resolve ownership of the open session and reflect it: a session shared IN from another profile can't be
@@ -5254,7 +5419,7 @@ async function refreshShareState(sessionId, ownerOf = sessionOwner(sessionId)) {
   const badge = document.getElementById('readonly-badge');
   if (badge) badge.hidden = true;
   setComposerReadOnly(false);                          // optimistic: owned/new until the owner call says otherwise
-  updateShareBtn();
+  updateHeaderBtns();
   const owner = await ownerOf;
   if (sessionId !== currentSessionId) return;
   if (owner != null) {                                 // '' = owned by global/base; null = owned by me
@@ -5340,6 +5505,8 @@ function setupShare() {
 
   shareBtn.addEventListener('click', (e) => {
     e.stopPropagation();
+    const filesMenu = document.getElementById('files-menu');
+    if (filesMenu) filesMenu.hidden = true;
     if (menu.hidden) open(); else menu.hidden = true;
   });
   document.addEventListener('click', (e) => {
@@ -5348,5 +5515,132 @@ function setupShare() {
 }
 
 setupShare();
+
+// ── Session files (chat-header) ───────────────────────────────────────────────────
+// What this conversation made and what it was given: workspace files a turn of it last wrote, and the media
+// people attached to it. Each half is a query on `sessionId` through its own tool, so a half whose plugin
+// is not loaded says so and the other still lists. A pick is opened at the address url_for_resource gives,
+// the server's own answer to where it serves a stored file, rather than a path assembled here.
+const SESSION_FILES_LIMIT = 200;
+
+async function openSessionFiles(menu) {
+  const sid = currentSessionId;
+  if (!sid) return;
+  menu.innerHTML = '';
+  const loading = document.createElement('div');
+  loading.className = 'fm-note'; loading.textContent = 'Loading files…';
+  menu.appendChild(loading);
+  const r = filesBtn.getBoundingClientRect();
+  menu.style.left  = 'auto';
+  menu.style.right = (window.innerWidth - r.right) + 'px';
+  menu.style.top   = (r.bottom + 6) + 'px';
+  menu.hidden = false;
+
+  /** @type {import('@matatbread/matbot-plugin-api').Filter} */
+  const where = { op: 'eq', field: 'sessionId', value: sid };
+  const [work, media] = await Promise.allSettled([
+    callTool('workspace_action', { action: 'query', where, sort: [{ field: 'name', dir: 'asc' }], limit: SESSION_FILES_LIMIT }),
+    callTool('media_action',     { action: 'query', where, limit: SESSION_FILES_LIMIT }),
+  ]);
+  if (sid !== currentSessionId || menu.hidden) return;   // closed, or the reader moved on
+  menu.innerHTML = '';
+  addSessionFiles(menu, 'Workspace', work, f => ({
+    label: f.name, name: f.name, size: f.size, title: f.name + ' · ' + f.mimeType,
+    remove: async () => { await callTool('workspace_action', { action: 'delete', name: f.name }); loadFiles(); },
+  }));
+  // A media file's name in the store is its id; what the person called it is `originalName`.
+  addSessionFiles(menu, 'Attached', media, m => ({
+    label: m.originalName ?? m.id, name: m.id, fileId: m.id, size: m.size, image: m.mimeType.startsWith('image/'),
+    title: (m.originalName ?? m.id) + ' · ' + m.mimeType + ' · ' + new Date(m.createdAt).toLocaleString(),
+    remove: () => callTool('media_action', { action: 'delete', id: m.id }),
+  }));
+}
+
+function addSessionFiles(menu, heading, settled, describe) {
+  const head = document.createElement('div');
+  head.className = 'fm-head'; head.textContent = heading;
+  menu.appendChild(head);
+  const note = (text, title) => {
+    const el = document.createElement('div');
+    el.className = 'fm-note'; el.textContent = text;
+    if (title) el.title = title;
+    menu.appendChild(el);
+  };
+  if (settled.status === 'rejected') { note('unavailable', String(settled.reason?.message ?? settled.reason)); return; }
+  const { items, cursor } = settled.value;
+  if (!items.length) { note('none'); return; }
+  for (const raw of items) {
+    const item = describe(raw);
+    const row  = document.createElement('div');
+    row.className = 'pm-item' + (item.image ? ' fm-image' : ''); row.title = item.title;
+    if (item.image) {
+      // Through the same URL the conversation's own thumbnails use; one that will not load leaves the name.
+      const img = document.createElement('img');
+      img.className = 'fm-thumb'; img.alt = ''; img.loading = 'lazy';
+      img.onerror = () => img.remove();
+      void resolveMediaUrl(item.fileId).then(u => { if (u) img.src = u; else img.remove(); });
+      row.appendChild(img);
+    }
+    const nm   = document.createElement('span'); nm.className = 'pm-name'; nm.textContent = item.label;
+    const size = document.createElement('span'); size.className = 'fm-size'; size.textContent = formatSize(item.size);
+    // The size gives way to a delete on hover: one cell, so the row does not reflow.
+    const end  = document.createElement('span'); end.className = 'fm-end';
+    const del  = document.createElement('button');
+    del.className = 'fm-del'; del.textContent = '\u00d7'; del.title = 'Delete ' + item.label;
+    del.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      if (row.classList.contains('fm-busy')) return;
+      row.classList.add('fm-busy');
+      try { await item.remove(); row.remove(); }
+      catch (err) { row.classList.remove('fm-busy'); alert('Delete failed: ' + (err?.message ?? err)); }
+    });
+    end.appendChild(size); end.appendChild(del);
+    row.appendChild(nm); row.appendChild(end);
+    row.addEventListener('click', (e) => { e.stopPropagation(); void openSessionFile(item, row); });
+    menu.appendChild(row);
+  }
+  if (cursor) note('first ' + items.length + ' shown');
+}
+
+async function openSessionFile(item, row) {
+  if (row.classList.contains('fm-busy')) return;
+  // url_for_resource is the node server's: in-process there is no route to name, so the transport
+  // materialises the bytes itself.
+  if (T.hostRuntime !== 'node') {
+    if (!item.fileId) { T.openFile('workspace', item.name); return; }
+    const url = await T.mediaUrl(item.fileId).catch(() => null);
+    if (url) window.open(url, '_blank', 'noopener'); else alert('"' + item.label + '" is not viewable.');
+    return;
+  }
+  // Opened before the lookup, while this is still a click: some browsers block a window opened after an await.
+  const win = window.open('', '_blank');
+  row.classList.add('fm-busy');
+  try {
+    const { url } = await callTool('url_for_resource', { name: item.name });
+    if (!url) { win?.close(); alert('"' + item.label + '" is not viewable.'); return; }
+    const href = new URL(url, location.href).href;
+    if (win) { win.opener = null; win.location.replace(href); }
+    else window.open(href, '_blank', 'noopener');
+  } catch (e) {
+    win?.close();
+    alert('Could not open "' + item.label + '":\n\n' + (e?.message ?? e));
+  } finally {
+    row.classList.remove('fm-busy');
+  }
+}
+
+function setupSessionFiles() {
+  const menu = document.getElementById('files-menu');
+  if (!filesBtn || !menu) return;
+  // Not stopped: the share menu's outside-click closes it, and this menu's own ignores its button.
+  filesBtn.addEventListener('click', () => {
+    if (menu.hidden) void openSessionFiles(menu); else menu.hidden = true;
+  });
+  document.addEventListener('click', (e) => {
+    if (!menu.hidden && !menu.contains(e.target) && !filesBtn.contains(e.target)) menu.hidden = true;
+  });
+}
+
+setupSessionFiles();
 
 init().catch(console.error);
