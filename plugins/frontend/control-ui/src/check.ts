@@ -6,11 +6,14 @@ const KINDS  = new Set(['label', 'id', 'text', 'badge', 'date', 'size', 'number'
 const STYLES = new Set(['error', 'strike']);
 
 // Which placeholders a place may use: a panel verb has no row, an item verb has no $visible, a list call has
-// neither, and $input only where the verb declares that input.
+// neither, a section's verb has its $key and $rows alone, and $input only where the verb declares that input.
 interface Scope { tokens: ReadonlySet<TokenName>; inputs: ReadonlySet<string> }
 const LIST:  Scope = { tokens: new Set(['session', 'profile', 'runtime']), inputs: new Set() };
 const PANEL: TokenName[] = ['session', 'profile', 'runtime', 'visible', 'input'];
 const ITEM:  TokenName[] = ['selected', 'row', 'session', 'profile', 'runtime', 'input'];
+const SECTION: TokenName[] = ['key', 'rows', 'session', 'profile', 'runtime', 'input'];
+const ORDERED = new Set(['date', 'size', 'number']);
+const kindOf = (as: unknown): unknown => Array.isArray(as) ? as.find(h => KINDS.has(h as string)) : as;
 const LINK:  Scope = { tokens: new Set(['selected', 'row', 'session', 'profile', 'runtime']), inputs: new Set() };
 
 type Rec = Record<string, unknown>;
@@ -65,7 +68,8 @@ class Checker {
     if (tool !== undefined) this.calls.push({ at, tool, params: v.params ?? {} });
   }
 
-  verb(v: unknown, at: string, allowed: TokenName[]): void {
+  // `item`: for a section's verb, the item whose verb `do: { each }` names.
+  verb(v: unknown, at: string, allowed: TokenName[], item?: Rec): void {
     if (!isRec(v)) { this.fail(at, 'must be an object'); return; }
     this.str(v, 'name', at, true);
     this.str(v, 'icon', at, false);
@@ -86,9 +90,25 @@ class Checker {
       }
     }
     const scope: Scope = { tokens: new Set(allowed), inputs };
-    if (typeof v.do === 'string') this.tokens(v.do, `${at}.do`, scope, false);
-    else if (v.do === undefined) this.fail(at, '"do" is required: a call or a prompt');
-    else this.call(v.do, `${at}.do`, scope);
+    const forms = item ? 'a call, a prompt, { session } or { each }' : 'a call, a prompt or { session }';
+    const d = v.do;
+    if (typeof d === 'string') this.tokens(d, `${at}.do`, scope, false);
+    else if (d === undefined) this.fail(at, `"do" is required: ${forms}`);
+    else if (isRec(d) && 'session' in d) {
+      const s = this.str(d, 'session', `${at}.do`, true);
+      if (s !== undefined) this.tokens(s, `${at}.do.session`, scope, true);
+      if (v.result !== undefined || v.url !== undefined) this.fail(at, 'a verb that opens a conversation has no "result" or "url"');
+    } else if (isRec(d) && 'each' in d) {
+      if (!item) { this.fail(`${at}.do`, `must be ${forms}: "each" is a section's`); return; }
+      const name = this.str(d, 'each', `${at}.do`, true);
+      if (v.input !== undefined || v.result !== undefined || v.url !== undefined) this.fail(at, 'a verb run on each row takes the inputs of the verb it names, and has no "result" or "url"');
+      if (name === undefined) return;
+      const target = Array.isArray(item.verbs) ? item.verbs.find(x => isRec(x) && x.name === name) : undefined;
+      if (!isRec(target)) this.fail(`${at}.do.each`, `the item has no verb named ${JSON.stringify(name)}`);
+      else if (!isRec(target.do) || typeof target.do.tool !== 'string' || target.url !== undefined)
+        this.fail(`${at}.do.each`, `${JSON.stringify(name)} must call a tool, and open nothing, to be run on each row`);
+    }
+    else this.call(d, `${at}.do`, scope);
     this.path(v, 'result', at, false, true);
     this.path(v, 'url', at, false, true);
   }
@@ -158,8 +178,19 @@ class Checker {
       this.str(g, 'label', ga, false);
       this.call(g.list, `${ga}.list`, LIST);
       this.path(g, 'rows', ga, true, true);
-      if (g.by !== undefined && !(Array.isArray(g.by) && g.by.length > 0 && g.by.every(b => typeof b === 'string' && b !== '' && validPath(b))))
-        this.fail(`${ga}.by`, 'must be a list of paths to group by, the first the default');
+      if (g.by !== undefined) {
+        if (!Array.isArray(g.by) || g.by.length === 0) this.fail(`${ga}.by`, 'must be a list of paths, or { path, verbs }, to group by, the first the default');
+        else g.by.forEach((b: unknown, j) => {
+          const ba = `${ga}.by.${j}`;
+          const path = typeof b === 'string' ? b : isRec(b) ? b.path : undefined;
+          if (typeof path !== 'string' || path === '' || !validPath(path)) { this.fail(ba, 'must be a path, or { path, verbs }'); return; }
+          if (!isRec(b) || b.verbs === undefined) return;
+          const item = isRec(g.item) ? g.item : {};
+          const field = Array.isArray(item.fields) ? item.fields.find(f => isRec(f) && f.path === path) : undefined;
+          if (isRec(field) && ORDERED.has(kindOf(field.as) as string)) this.fail(`${ba}.verbs`, 'a date, size or number orders the rows into no sections, so has no verbs');
+          else this.list(b.verbs, `${ba}.verbs`, (x, a) => this.verb(x, a, SECTION, item));
+        });
+      }
       this.item(g.item, `${ga}.item`);
     });
     this.list(v.verbs, 'verbs', (x, a) => this.verb(x, a, PANEL));

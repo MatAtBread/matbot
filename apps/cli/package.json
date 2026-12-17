@@ -67,6 +67,8 @@
     "@matatbread/matbot-tool-skill-compiler": "workspace:^",
     "@matatbread/matbot-tool-ts-validation": "workspace:^",
     "@matatbread/matbot-tool-types": "workspace:^",
+    "@matatbread/matbot-tool-workspace": "workspace:^",
+    "@matatbread/matbot-triggers": "workspace:^",
     "typescript": "catalog:"
   }
 }

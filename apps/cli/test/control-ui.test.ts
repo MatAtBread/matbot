@@ -6,6 +6,11 @@ import type { MatbotMachine, Tool, ToolTypeIndex } from '@matatbread/matbot-core
 import { createToolTypesPlugin } from '@matatbread/matbot-tool-types';
 import { plugin, checkStructure, bindParams, bindPrompt, holds, PanelError } from '@matatbread/matbot-control-ui';
 import type { FrontendControlUI, Panel, PanelView } from '@matatbread/matbot-control-ui';
+import { triggersPanel } from '@matatbread/matbot-triggers';
+import { filesPanel, plugin as workspacePlugin } from '@matatbread/matbot-tool-workspace';
+import { mediaPanel, plugin as mediaPlugin } from '@matatbread/matbot-media-query';
+import ts from 'typescript';
+import { readdirSync, readFileSync } from 'node:fs';
 
 function machine(extra: Record<string, unknown> = {}): { m: MatbotMachine; notes: unknown[]; reg: Map<string, Tool> } {
   const reg = new Map<string, Tool>();
@@ -35,7 +40,7 @@ test('control-ui: its own panels are well formed and registered, with the tool',
   const { m, reg } = machine();
   await plugin.setup!(m);
   const ui = (m as unknown as { FrontendControlUI: FrontendControlUI }).FrontendControlUI;
-  assert.deepEqual(ui.list().map(p => p.name), ['plugins', 'providers', 'gates', 'triggers', 'files', 'media']);
+  assert.deepEqual(ui.list().map(p => p.name), ['plugins', 'providers', 'gates'], 'only what every machine has');
   for (const p of ui.list()) assert.deepEqual(checkStructure(p).problems, [], p.name);
   assert.ok(reg.has('control_ui'));
 
@@ -43,8 +48,33 @@ test('control-ui: its own panels are well formed and registered, with the tool',
   const events = [];
   for await (const e of reg.get('control_ui')!.executor.execute({ action: 'list' }, {} as never)) events.push(e);
   const listed = (events.at(-1) as { value: { panels: Panel[]; registered: string[] } }).value;
-  assert.equal(listed.panels.length, 6);
+  assert.equal(listed.panels.length, 3);
   assert.deepEqual(listed.registered, ['gate_action'], 'only the tools the panels call that are registered now');
+});
+
+test('control-ui: a plugin describes its own panel, registered on the mount and withdrawn at its teardown', async () => {
+  for (const p of [triggersPanel, filesPanel, mediaPanel]) assert.deepEqual(checkStructure(p).problems, [], p.name);
+  const { m } = machine({ Vault: {} });
+  await plugin.setup!(m);
+  const ui = (m as unknown as { FrontendControlUI: FrontendControlUI }).FrontendControlUI;
+  // The mount table as a plugin sees it once control-ui is loaded: the handler fires against the machine.
+  (m as unknown as { mounted: unknown }).mounted = { observe: (o: { key: string }, h: (x: MatbotMachine) => void) => { if (o.key === 'FrontendControlUI') h(m); } };
+  await mediaPlugin.setup!(m);
+  await workspacePlugin.setup!(m);
+  assert.deepEqual(ui.list().map(p => p.name), ['plugins', 'providers', 'gates', 'media', 'files']);
+  await mediaPlugin.teardown!();
+  assert.deepEqual(ui.list().map(p => p.name), ['plugins', 'providers', 'gates', 'files'], 'its icon goes with it');
+  await workspacePlugin.teardown!();
+});
+
+test('control-ui-types is types alone: every file compiles to nothing, so it is never loaded', () => {
+  const dir = join(import.meta.dirname, '../../../plugins/frontend/control-ui-types/src');
+  for (const f of readdirSync(dir).filter(n => n.endsWith('.ts'))) {
+    const out = ts.transpileModule(readFileSync(join(dir, f), 'utf8'), {
+      compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022, verbatimModuleSyntax: true, removeComments: true },
+    }).outputText;
+    assert.equal(out.replace(/\s+/g, ' ').trim(), 'export {};', `${f} emits code`);
+  }
 });
 
 test('control-ui: view resolves a panel where its tools are, and run runs a verb by its ref', async () => {
@@ -131,6 +161,79 @@ test('control-ui: view resolves a panel where its tools are, and run runs a verb
   assert.match(String(err.message ?? err), /not registered/);
 });
 
+test('control-ui: a grouping\'s verbs act on each section: by its key, its rows, or each row in turn', async () => {
+  const { m, reg } = machine({ Vault: {} });
+  await plugin.setup!(m);
+  const ui = (m as unknown as { FrontendControlUI: FrontendControlUI }).FrontendControlUI;
+  const tool = (name: string, run: (p: Record<string, unknown>) => unknown): void => reg.set(name, {
+    name, description: '', inputSchema: { type: 'object' },
+    executor: { async *execute(p) { yield { type: 'result', value: run(p as Record<string, unknown>) }; } },
+  });
+  const entries = [
+    { id: 'a', gate: 'fs.read', subject: '/x', sid: 's-a', n: 1 },
+    { id: 'b', gate: 'fs.read', subject: '/y', n: 2 },
+    { id: 'c', gate: 'http',    subject: 'h',  gone: true },
+    { id: 'd', subject: 'nameless' },
+  ];
+  const zapped: unknown[] = [];
+  tool('things', () => ({ entries }));
+  tool('bulk', p => ({ said: `${(p.ids as string[]).join(',')} in ${String(p.key)}` }));
+  tool('zap', p => { if (p.id === 'b') throw new Error('no b'); zapped.push([p.id, p.why]); return {}; });
+  ui.register({
+    name: 'things',
+    groups: [{ list: { tool: 'things' }, rows: 'entries', item: { id: 'id',
+      fields: [{ path: 'subject', as: 'label' }, { path: 'gate', as: 'id' }, { path: 'n', as: 'number' }, { path: 'sid', as: 'session' }],
+      verbs: [
+        { name: 'Open conversation', when: 'sid', do: { session: '$row.sid' } },
+        { name: 'Zap', when: '!gone', input: { why: { prompt: 'Why?' } }, do: { tool: 'zap', params: { id: '$selected', why: '$input.why' } } },
+      ] },
+      by: [{ path: 'gate', verbs: [
+        { name: 'Open', when: 'key', do: { session: '$key' } },
+        { name: 'Bulk', do: { tool: 'bulk', params: { ids: '$rows', key: '$key' } }, result: 'said' },
+        { name: 'Zap all', do: { each: 'Zap' } },
+        { name: 'Big', when: 'count=2', do: 'Look at $key' },
+      ] }, 'n'] }],
+  });
+  const exec = async (req: Record<string, unknown>): Promise<unknown> => {
+    let last: unknown;
+    for await (const e of reg.get('control_ui')!.executor.execute(req, { session: { id: 's1' }, signal: new AbortController().signal } as never)) last = e;
+    return (last as { value?: unknown; message?: string }).value ?? last;
+  };
+  const view = await exec({ action: 'view', panel: 'things' }) as PanelView;
+  const sections = view.groups[0]!.sections!;
+  assert.deepEqual(sections.map(s => [s.key, s.verbs.map(v => v.name)]),
+    [['fs.read', ['Open', 'Bulk', 'Zap all', 'Big']], ['http', ['Open', 'Bulk', 'Zap all']], [null, ['Bulk', 'Zap all']]],
+    'a section verb\'s when is tested against { key, count }');
+  assert.deepEqual(sections[0]!.verbs.slice(0, 3), [
+    { ref: 'groups.0.by.0.verbs.0', name: 'Open', opens: 'session' },
+    { ref: 'groups.0.by.0.verbs.1', name: 'Bulk' },
+    { ref: 'groups.0.by.0.verbs.2', name: 'Zap all', input: { why: { prompt: 'Why?' } } },
+  ], 'what a verb opens is said, and each carries the inputs of the verb it names');
+  const a = sections[0]!.rows[0]!;
+  assert.deepEqual(a.verbs.map(v => [v.name, v.opens]), [['Open conversation', 'session'], ['Zap', undefined]]);
+  assert.deepEqual(a.fields.at(-1), { kind: 'session', styles: [], value: 's-a' });
+  const byN = await exec({ action: 'view', panel: 'things', group: 'n' }) as PanelView;
+  assert.equal(byN.groups[0]!.sections, undefined, 'an ordering has no sections, so no section verbs');
+
+  const run = (verb: number, req: Record<string, unknown> = {}): Promise<unknown> =>
+    exec({ action: 'run', panel: 'things', verb: `groups.0.by.0.verbs.${verb}`, ...req });
+  assert.deepEqual(await run(0, { key: 'http' }), { kind: 'session', id: 'http' });
+  assert.deepEqual(await exec({ action: 'run', panel: 'things', verb: 'groups.0.item.verbs.0', selected: 'a' }), { kind: 'session', id: 's-a' },
+    'a conversation is opened by a verb, with $row read afresh');
+  assert.deepEqual(await run(1, { key: 'fs.read' }), { kind: 'done', message: 'a,b in fs.read' });
+  assert.deepEqual(await run(1, { key: 'fs.read', where: { subject: '/x' } }), { kind: 'done', message: 'a in fs.read' },
+    '$rows are the section\'s rows the view\'s where passed');
+  assert.deepEqual(await run(1, { key: null }), { kind: 'done', message: 'd in null' }, 'the section without a value has the key null');
+  assert.deepEqual(await run(3, { key: 'fs.read' }), { kind: 'prompt', text: 'Look at "fs.read"' });
+  const each = await run(2, { key: 'fs.read', input: { why: 'tidy' } }) as { kind: string; message: string };
+  assert.equal(each.kind, 'done');
+  assert.match(each.message, /^Zap all: 1 done, 1 failed\nb: .*no b/, 'a failure is reported and the rest still run');
+  assert.deepEqual(zapped, [['a', 'tidy']], 'the named verb runs on each row, with the inputs asked once');
+  assert.deepEqual(await run(2, { key: 'http' }), { kind: 'done', message: 'Zap all: 0 done, 1 passed over' }, 'a row its when does not hold for is passed over');
+  const err = await run(0, {}) as { message?: string };
+  assert.match(String(err.message ?? err), /no "key"/);
+});
+
 test('control-ui: the structure check names each problem where it is', () => {
   assert.deepEqual(at(panel()), []);
   assert.deepEqual(at({ name: 'p', groups: [] }), ['groups']);
@@ -145,7 +248,7 @@ test('control-ui: the structure check names each problem where it is', () => {
     ['groups.0.rows', 'groups.0.item.fields.0.as']);
   assert.deepEqual(at(panel({ groups: [{ list: { tool: 't' }, rows: '', by: ['gate', 'a.b'], item }, { list: { tool: 't' }, rows: '', by: [''], item },
     { list: { tool: 't' }, rows: '', by: 'gate', item }, { list: { tool: 't' }, rows: '', by: [], item }] })),
-    ['groups.1.by', 'groups.2.by', 'groups.3.by'], 'a list of paths, never the row itself');
+    ['groups.1.by.0', 'groups.2.by', 'groups.3.by'], 'a list of paths, never the row itself');
   assert.deepEqual(at(panel({ groups: [{ list: { tool: 't' }, rows: '', item: { ...item, fields: [{ path: 'x', as: 'badge', when: '!' }] } }] })),
     ['groups.0.item.fields.0.when']);
   const fields = (...fs: unknown[]): Record<string, unknown> => panel({ groups: [{ list: { tool: 't' }, rows: '', item: { ...item, fields: fs } }] });
@@ -155,6 +258,23 @@ test('control-ui: the structure check names each problem where it is', () => {
     'exactly one kind, and only known styles');
   assert.deepEqual(at(fields({ path: 'x', as: 'label', when: '!rt=$runtime' }, { path: 'y', as: 'label', when: 'rt=$selected' })),
     ['groups.0.item.fields.1.when'], 'a condition compares with what is known without a row');
+
+  const verbed = { ...item, fields: [{ path: 'name', as: 'label' }, { path: 'n', as: 'number' }],
+    verbs: [{ name: 'Del', do: { tool: 't', params: { id: '$selected' } } }, { name: 'Ask', do: 'Explain $selected' }] };
+  const by = (...verbs: unknown[]): Record<string, unknown> =>
+    panel({ groups: [{ list: { tool: 't' }, rows: '', item: verbed, by: [{ path: 'g', verbs }] }] });
+  assert.deepEqual(at(by({ name: 'a', do: { session: '$key' } }, { name: 'b', do: { tool: 't', params: { ids: '$rows' } } }, { name: 'c', do: { each: 'Del' } })), []);
+  assert.deepEqual(at(by({ name: 'a', do: { tool: 't', params: { id: '$selected' } } }, { name: 'b', do: 'Look at $row.x' })),
+    ['groups.0.by.0.verbs.0.do.params.id', 'groups.0.by.0.verbs.1.do'], 'a section has no row');
+  assert.deepEqual(at(by({ name: 'a', do: { each: 'Nope' } }, { name: 'b', do: { each: 'Ask' } }, { name: 'c', do: { each: 'Del' }, input: { x: { prompt: '?' } } })),
+    ['groups.0.by.0.verbs.0.do.each', 'groups.0.by.0.verbs.1.do.each', 'groups.0.by.0.verbs.2'],
+    'each names a verb of the item that calls a tool, and asks its inputs');
+  assert.deepEqual(at(by({ name: 'a', do: { session: '$key' }, url: 'u' })), ['groups.0.by.0.verbs.0'], 'opening a conversation has no url');
+  assert.deepEqual(at(panel({ groups: [{ list: { tool: 't' }, rows: '', item: verbed, by: [{ path: 'n', verbs: [{ name: 'a', do: 'x' }] }] }] })),
+    ['groups.0.by.0.verbs'], 'an ordering has no sections, so no verbs');
+  assert.deepEqual(at(panel({ groups: [{ list: { tool: 't' }, rows: '', item: { ...item, verbs: [
+    { name: 'a', do: { each: 'b' } }, { name: 'b', do: { tool: 't', params: { k: '$key', r: '$rows' } } }] } }] })),
+    ['groups.0.item.verbs.0.do', 'groups.0.item.verbs.1.do.params.k', 'groups.0.item.verbs.1.do.params.r'], '$key, $rows and each are a section\'s');
 });
 
 test('control-ui: a later registration replaces, and withdrawing it restores the earlier', async () => {

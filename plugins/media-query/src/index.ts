@@ -4,6 +4,9 @@ import type {
   ToolResultOf,
 } from '@matatbread/matbot-plugin-api';
 import { MEDIA_NAMESPACE } from '@matatbread/matbot-core';
+import { describeMedia } from './panel.js';
+
+export { mediaPanel } from './panel.js';
 
 export interface MediaFile {
   id:         string;
@@ -167,9 +170,15 @@ carrying it may since have moved to another session, or been removed.
   };
 }
 
+let withdrawPanel: (() => void) | undefined;
+
 export const plugin: MatbotPluginSpec = {
   apiVersion: PLUGIN_API_VERSION,
   async setup(services) {
     services.tools.register(createMediaActionTool(services));
+    withdrawPanel = describeMedia(services);
+  },
+  async teardown() {
+    withdrawPanel?.();
   },
 };

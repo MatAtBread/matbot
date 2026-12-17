@@ -7,19 +7,34 @@ results, how each row's fields are shown, and what can be done to a row. A descr
 frontend draws it its own way: frontend-web as a list beside the conversation, a chat frontend perhaps as
 a message with buttons.
 
-A plugin can describe its own tools, or a supplementary plugin can describe another's, almost as a theme.
-This plugin registers six of its own: plugins, providers, permissions, triggers, files and attachments
-([src/panels.ts](src/panels.ts)).
+A plugin describes its own tools, so its panel comes and goes with it; a supplementary plugin can also
+describe another's, almost as a theme. This plugin describes only what every machine has: plugins,
+providers and permissions ([src/panels.ts](src/panels.ts)). The triggers, workspace and media-query plugins
+describe their own (Triggers, Files and Attachments, each in its `src/panel.ts`), which are the examples
+to copy.
+
+The grammar's types, the `FrontendControlUI` service and the `control_ui` tool's contract are in
+[@matatbread/matbot-control-ui-types](../control-ui-types), a package of types alone. A plugin depends on
+it, not on this one, and imports it with `import type`, which compiles to nothing: nothing of it is loaded,
+and the plugin runs, without its panel, where control-ui is not installed.
 
 ```ts
-services.mounted.observe({ key: 'FrontendControlUI', replay: true }, m => {
-  const reg = m.FrontendControlUI.register(myPanel);   // refused, naming each problem, if malformed
-  // reg.withdraw() on teardown
+import type { Panel, Registration, TypedCall } from '@matatbread/matbot-control-ui-types';
+
+const myPanel: Panel<TypedCall> = { /* … */ };
+
+let reg: Registration | undefined;
+// in setup(): register whenever control-ui is mounted, and again if it is reloaded
+services.mounted.observe({ key: 'FrontendControlUI', replay: true, onUnmount: () => { reg = undefined; } }, m => {
+  reg?.withdraw();
+  reg = m.FrontendControlUI?.register(myPanel);         // refused, naming each problem, if malformed
 });
+// in teardown(): reg?.withdraw()
 ```
 
 A registration under a name already registered replaces it; withdrawing it restores the earlier one. Each
-change is a `RegistryChange` notification with `registry: 'panels'`.
+change is a `RegistryChange` notification with `registry: 'panels'`, on which a frontend lists the panels
+again, so a plugin loaded or unloaded while a page is open adds or takes away its icon.
 
 The `control_ui` tool has four actions:
 
@@ -53,9 +68,10 @@ knows only core features: conversations, the composer, the turn view.
 
 - **The tool interface does not change.** A description says which call lists the items and which calls
   act on one; the frontend fills in placeholders such as `$selected` and `$session` when it makes them.
-- **A verb is a tool call or a prompt.** A prompt is submitted to the conversation ("Remove the plugin …"),
-  so the model does the work and a gate can be asked and answered there. A verb asks no confirmation of
-  its own: the tool's gate is the confirmation.
+- **A verb is a tool call, a prompt, or opening a conversation.** A prompt is submitted to the conversation
+  ("Remove the plugin …"), so the model does the work and a gate can be asked and answered there. Opening a
+  conversation is the frontend's own act, which no tool does. A verb asks no confirmation of its own: the
+  tool's gate is the confirmation.
 - **The registry is an optional plugin, not core.** Producers register descriptions and consumers
   (frontends) read them; both observe the mount. An embedder with no UI never loads it.
 - **The format is capped: paths and placeholder substitution, nothing more.** A surface that needs more
@@ -65,7 +81,8 @@ knows only core features: conversations, the composer, the turn view.
 ## The grammar
 
 One recursive item shape and three small string syntaxes (path, condition, placeholder); the rest is plain
-JSON. A model writes most descriptions, so every rule should be obvious from an example, and a frontend
+JSON. A verb sits in one of three places, each with its own placeholders: on the panel, on an item (a
+row), or on a grouping (each of its sections). A model writes most descriptions, so every rule should be obvious from an example, and a frontend
 parses it with a split on `.`, a check for `!` and `=`, and one regular expression. The types are in
 [src/types.ts](src/types.ts).
 
@@ -84,9 +101,14 @@ interface Group {
   label?: string;
   list:   Call;                  // always a tool call: its result is parsed
   rows:   Path;                  // the array in the result ("" = the result itself)
-  by?:    Path[];                // what the rows can be grouped by, a section per value (a date, size or number
+  by?:    (Path | GroupBy)[];    // what the rows can be grouped by, a section per value (a date, size or number
                                  // field orders them instead, largest first); the first is the default
   item:   Item;
+}
+
+interface GroupBy {              // a grouping, with verbs for each of its sections; "path" is { path: "path" }
+  path:   Path;
+  verbs?: SectionVerb[];         // section verbs: none for a date, size or number, which makes no sections
 }
 
 interface Item {
@@ -113,20 +135,24 @@ type FieldKind =
   | 'size'                       // bytes
   | 'number'
   | 'code'                       // preformatted, or an object to pretty-print
-  | 'session';                   // a session id: a way into that conversation, which no tool can open
+  | 'session';                   // a session id, shown as its conversation (its title); a verb opens it
 
 type FieldStyle =
   | 'error'                      // something went wrong: a plugin that failed to load
   | 'strike';                    // present but unusable: a plugin for another runtime
 
 interface Verb {
-  name:    string;
+  name:    string;               // within an item, unique: what a section's { each } names
   icon?:   string;
-  when?:   Cond;                 // item verbs only: tested against the row
+  when?:   Cond;                 // item verbs: tested against the row; section verbs: against { key, count }
   input?:  Record<string, Input>;
-  do:      Call | string;        // a tool call, or a prompt submitted to $session
-  result?: Path;                 // what to show from a call's result (default: nothing)
-  url?:    Path;                 // open this URL from a call's result
+  do:      Call | string | { session: string };
+  result?: Path;                 // a call's: what to show from its result (default: nothing)
+  url?:    Path;                 // a call's: open the URL at this path in its result
+}
+
+interface SectionVerb extends Verb {
+  do:      Call | string | { session: string } | { each: string };
 }
 
 interface Input {
@@ -144,7 +170,21 @@ interface Link {
 ```
 
 On the wire `Call` is `{ tool: string, params? }`. In TypeScript, `Panel<TypedCall>` holds `tool` to a key
-of `ToolContracts` and the action to its literal (see [Design notes](#design-notes)).
+of `ToolContracts` and the action to its literal (see [Design notes](#design-notes)). A panel that calls a
+tool whose contract is not in scope names it: `Panel<TypedCall<'url_for_resource'>>` takes that tool with
+any params, and holds every other call to its contract.
+
+### What a verb does
+
+| `do` | Running it | Where |
+|---|---|---|
+| `{ tool, params? }` | Calls the tool with the placeholders in `params` bound. With `url`, opens the URL at that path in the result; otherwise shows the value at `result`, if given. | any verb |
+| `"a prompt"` | Submits the prompt, placeholders bound, to the open conversation (`$session`). | any verb |
+| `{ session: "$…" }` | Opens the conversation whose id the placeholder holds: `"$row.sessionId"`, `"$key"`. No tool is called, so it has no `result` or `url`. A frontend that cannot open a conversation (a chat frontend whose chat is fixed) leaves the verb out. | any verb |
+| `{ each: "Name" }` | Runs the item's verb of that name on each row of the section, one at a time, and reports how many were done, passed over (that verb's `when` did not hold) and failed, with each failure's text. The rest still run when one fails; each call asks its gate. The named verb must call a tool and open nothing; its `input` is asked once, for every row. The section verb has no `input`, `result` or `url` of its own. | section verbs |
+
+A tool that acts on many at once takes `$rows` (or a query on `$key`) in a call of its own; `each` is for
+a tool that acts on one thing at a time, such as delete or reload.
 
 ### Path
 
@@ -175,11 +215,13 @@ fields with opposite conditions, one with the style and one without.
 | `$profile` | the current profile name | anywhere |
 | `$runtime` | the host's runtime, `node` or `browser` | anywhere |
 | `$visible` | the ids of the rows shown now (passing the filter, and not in a closed section) | panel verbs |
+| `$key` | the section's value, as text; `null` for the section of rows without one | section verbs |
+| `$rows` | the ids of the section's rows (those the view's `where` passed) | section verbs |
 | `$input.<name>` | the answer to that input | verbs that declare it |
 | `$$` | a literal `$` | anywhere |
 
-- **In `Call.params`** a string that is exactly a token, as a value or as an array element, is replaced,
-  keeping the value's type (`$visible` becomes an array). Nothing is interpolated into a longer string.
+- **In `Call.params`**, and in `{ session }`, a string that is exactly a token, as a value or as an array
+  element, is replaced, keeping the value's type (`$visible` and `$rows` become arrays). Nothing is interpolated into a longer string.
 - **In a prompt** tokens are interpolated, each value inserted as a JSON string literal: a stored name is
   data from storage that others may have written, and quoting keeps it from reading as an instruction.
 - **In `Link`** placeholders resolve against the source row; `where` keys are paths in the target's rows.
@@ -190,13 +232,17 @@ fields with opposite conditions, one with the style and one without.
 
 1. A group is shown only if its `list.tool` is registered. A panel is shown if any group is; if none is
    and `absent` is set, it shows only the `absent` prompt, as a verb.
-2. A verb on an item is an item verb, one on the panel a panel verb: placement is the only distinction. A
-   verb whose call names an unregistered tool is hidden; a prompt verb always shows.
+2. A verb on an item is an item verb, one on the panel a panel verb, one on a grouping a section verb:
+   placement is the only distinction. A verb whose call names an unregistered tool is hidden, as is an
+   `each` whose named verb is; a prompt or `{ session }` verb always shows. A section verb shows on every
+   section of its grouping whose `{ key, count }` its `when` holds for, including "(none)" (`key` null):
+   `"when": "key"` leaves that one out.
 3. After a verb's call succeeds the frontend asks for the view again. `refresh` is for changes made elsewhere.
 4. A link to an unregistered panel is hidden. A `where` link carries its match count. An `id` link leads to
    a row at any level of the target.
 5. A field whose value is missing, `null` or `""`, or whose `when` does not hold, is not shown.
 6. A failure is shown with its text; a missing tool is "not available". Nothing is retried.
+7. A frontend draws only the verbs it can carry out: one whose `opens` it cannot open, it leaves out.
 
 ## Views: what a frontend draws
 
@@ -211,10 +257,11 @@ and links share it. It returns:
 ```ts
 interface PanelView { name; title; icon?; verbs: VerbView[]; groups: GroupView[]; absent?; where?;
                       grouping?: { options: { path; label; kind? }[]; current: string | null } }
-interface GroupView { label?; error?; rows: RowView[]; sections?: { key: string | null; kind?: FieldKind; rows: RowView[] }[] }
+interface GroupView { label?; error?; rows: RowView[]; sections?: SectionView[] }
+interface SectionView { key: string | null; kind?: FieldKind; rows: RowView[]; verbs: VerbView[] }
 interface RowView   { id; fields: FieldView[]; verbs: VerbView[]; links: LinkView[]; children: RowView[] }
 interface FieldView { kind: FieldKind; styles: FieldStyle[]; value: string | number; title? }
-interface VerbView  { ref; name; icon?; opens?: true; input?: Record<string, { prompt; choices?: { value; text }[]; default? }> }
+interface VerbView  { ref; name; icon?; opens?: 'url' | 'session'; input?: Record<string, { prompt; choices?: { value; text }[]; default? }> }
 interface LinkView  { panel; text; where?: Record<string, string>; count?: number; id? }
 ```
 
@@ -227,15 +274,20 @@ that field's kind; a group that does not offer the current one is not sectioned.
 of each value's first row, and rows without a value come last, as "(none)". A path whose field is a `date`,
 `size` or `number` orders the rows instead, newest or largest first and those without one last, in no
 sections: a section per value of one would be a section per row. A section carries the kind of the field it groups by,
-when the path is a field, so its heading can be drawn as that field would be.
+when the path is a field, so its heading can be drawn as that field would be, and its grouping's verbs.
+`opens` says what running a verb opens, changing nothing a view shows: a `url`, or a `session` (a
+conversation). An `each` verb carries the inputs of the verb it names.
 
-`control_ui run` takes `{ panel, verb, selected?, input?, visible?, context? }`, where `verb` is the
-`ref` the view gave, `selected` the row's id, and `visible` the ids of the rows the frontend shows now. A
-verb using `$row` gets the row afresh, by listing its group. It returns one of:
+`control_ui run` takes `{ panel, verb, selected?, input?, visible?, key?, where?, context? }`, where
+`verb` is the `ref` the view gave, `selected` the row's id (an item verb), `visible` the ids of the rows the
+frontend shows now (a panel verb), and `key` the section's key with the view's `where` (a section verb). A
+verb using `$row` gets the row afresh, by listing its group; a section verb using `$rows`, or `each`, gets
+the section's rows the same way. It returns one of:
 
 - `{ kind: 'prompt', text }`: the prompt with its placeholders bound, for the frontend to submit.
 - `{ kind: 'open', url }`: the value at the verb's `url`, to open.
-- `{ kind: 'done', message? }`: the value at the verb's `result`, if any, to show.
+- `{ kind: 'session', id }`: the conversation to open.
+- `{ kind: 'done', message? }`: the value at the verb's `result`, if any, to show; for `each`, the counts.
 
 A failure of either is an error with its text.
 
@@ -270,7 +322,8 @@ the class names are what to restyle.
 | `verbs` (panel) | Buttons at the heading's right, always visible. | `.cp-verbs`, `.cp-verb` |
 | `groups[].label` | A small upper-case heading over the group's rows, shown only when the group has rows or failed. | `.cp-group-label` |
 | `grouping` | A select in the heading: "by *label*" for each option ("*label*, newest first" for a date, "*label*, largest first" for a size or number), and "no groups". The choice is kept per panel in the browser, and sent as `group`. | `.cp-group-by` |
-| `groups[].by` | Collapsible sections, closed (open under a filter, or when they hold the selected row), in the order each value's first row comes: a ▸, the value in monospace (a session's: its conversation's title) and the number of rows at the right. Rows are indented under it, without the field whose `path` is `by`, which the heading shows. | `.cp-section`, `.cp-section-head`, `.cp-section-name`, `.cp-section-count` |
+| `groups[].by` | Collapsible sections, closed (open under a filter, or when they hold the selected row), in the order each value's first row comes: a ▸, the value in monospace (a session's: its conversation's title, the id its tooltip), the section's verbs and the number of rows at the right. Rows are indented under it, without the field whose `path` is `by`, which the heading shows. | `.cp-section`, `.cp-section-head`, `.cp-section-name`, `.cp-section-count` |
+| `by[].verbs` | Icon buttons in the section's heading, before the count, shown while the pointer is over it; clicking one does not open or close the section. | `.cp-verb` |
 | `absent` | When no group is shown: "Not available here." and a button with the prompt. | `.cp-empty` |
 | *no rows* | "Nothing here yet." for a single group; "None match." under a filter. | `.cp-empty` |
 | a group's failure | Its message in red, in place of its rows. | `.cp-status.error` |
@@ -280,7 +333,7 @@ the class names are what to restyle.
 ### A row
 
 ```
- ▸ [label] [id………………]                  [date] [size]   [session][verb][verb]
+ ▸ [label] [id………………]                  [date] [size]   [verb][verb]
    [badge] [badge] [badge]
    (text: the row's tooltip, not drawn)
    ── shown when expanded ──────────────────────────────────────────────
@@ -292,7 +345,7 @@ the class names are what to restyle.
 The first line holds every field that is not a `badge`, `text`, `session` or `code`, **in the order of `fields`**.
 A `date`, `size` or `number` field pushes itself and every field after it to the right-hand end, so list
 those last. Badges make a second line, wrapping as they need, absent when there are none. `text` fields
-are not drawn: a description is too long for a sidebar, so they are the row's tooltip. A row with `children`, `code` fields or shown
+and `session` fields are not drawn: a description is too long for a sidebar, so they are the row's tooltip. A row with `children`, `code` fields or shown
 links can be expanded (a `<details>` with a ▸): those are drawn only when it is open.
 
 | Slot | frontend-web | Class |
@@ -303,15 +356,15 @@ links can be expanded (a `<details>` with a ▸): those are drawn only when it i
 | `date` | Right-aligned, grey: "now", "5m", "3h", "2d", then the date. The full date and time is its tooltip. | `.cp-meta` |
 | `size` | Right-aligned, grey: B, KB or MB. | `.cp-meta` |
 | `number` | Right-aligned, grey, with locale separators. | `.cp-meta` |
-| `session` | A 💬 button before the verbs, shown on hover like them. Its tooltip is the field's `title` (or "in") and the conversation's title from the session list; clicking opens the conversation. | `.cp-verb` |
-| `text` | Not drawn. Every text field of the row, each on its own line and prefixed by its `title`, is the row's tooltip. | |
+| `session` | Not drawn: in the row's tooltip, like `text`, as its conversation's title from the session list. A verb with `do: { session }` is the way in. | |
+| `text` | Not drawn. Every text and session field of the row, each on its own line and prefixed by its `title`, is the row's tooltip. | |
 | `code` | A preformatted block when expanded; an object is pretty-printed JSON. | `.cp-code` |
 | style `error` | Red text; a red badge in place of the hashed colour. On `text`, nothing, as text is not drawn. | `.cp-error` |
 | style `strike` | Struck through and dimmed. | `.cp-strike` |
 | `title` | A tooltip on the field, except for `text` (in the row's tooltip). | |
 | `when` | Rule 5. | |
 | `verbs` (item) | Icon buttons at the line's right, in order, shown while the pointer is over the line. The icon, or the name without one; the name is the tooltip. | `.plugin-actions`, `.cp-verb` |
-| the first item verb, when it has `url` | Also a click on the label (underlined on hover). Only a verb that opens something: a label is clicked casually, so one that changes things stays a button. | `.cp-opens` |
+| the first item verb, when it `opens` something | Also a click on the label (underlined on hover). Only a verb that opens something: a label is clicked casually, so one that changes things stays a button. | `.cp-opens` |
 | `links` | Buttons when expanded. A `where` link reads "text N", greyed when N is 0, and opens the target filtered, with a chip to clear the filter. An `id` link opens the target with that row selected, its parents expanded. | `.cp-links`, `.cp-link`, `.cp-none` |
 | `children` | Indented rows, drawn the same way, when expanded. | `.cp-children` |
 | a selected row | Highlighted, scrolled into view. | `.cp-selected` |
@@ -327,11 +380,14 @@ links can be expanded (a `<details>` with a ▸): those are drawn only when it i
 | `do` as a call | When `run` returns, redraws the panel. |
 | `result` | The value at that path, as the status line. Without `result`, the status clears. |
 | `url` | Opens the value at that path in a new tab; "Nothing to open." if there is none. |
+| `do: { session }` | Closes the drawer on a narrow screen and opens the conversation. |
+| `do: { each }` | Like a call: the counts, and each failure, as the status line, then redraws. |
 
 ## Writing and checking a description
 
-Start from a panel in [src/panels.ts](src/panels.ts) that looks like what you want; the plugins panel uses
-nearly every slot. A small one:
+Start from a panel that looks like what you want: the plugins panel in [src/panels.ts](src/panels.ts) uses
+nearly every slot, and media-query's [src/panel.ts](../../media-query/src/panel.ts) is one plugin's own,
+with section verbs. A small one:
 
 ```json
 {
@@ -351,8 +407,11 @@ nearly every slot. A small one:
 
 **Registration checks the structure** and refuses a malformed description, naming every problem by where
 it is (`groups.0.item.verbs.1.do`): every path, condition and placeholder parses, every `$input.x` has an
-`input`, `$visible` appears only in panel verbs, `$selected` and `$row` only where there is a row, and each
-`as` has exactly one kind. It is synchronous and cheap.
+`input`, `$visible` appears only in panel verbs, `$selected` and `$row` only where there is a row, `$key`
+and `$rows` only in section verbs, and each `as` has exactly one kind. `do` is one of the forms its place
+allows; `{ session }` has no `result` or `url`; `{ each }` names a verb of the group's item that calls a
+tool and opens nothing, and has no `input`, `result` or `url` of its own; a date, size or number grouping
+has no verbs. It is synchronous and cheap.
 
 **`check` adds the types.** Each call becomes a line `await tool["name"](params)` with every placeholder a
 declared `any`, checked by `ToolTypeIndex` against the live contracts. A call to a tool not registered now
@@ -365,7 +424,8 @@ What the format deliberately leaves out:
 
 - **Sorting and filtering** are the list call's own params (`workspace_action query` takes `where` and
   `sort`).
-- **Multi-select.** `$visible` covers the one real case (clear the shown gates).
+- **Multi-select.** `$visible` and a section's `$rows` and `each` cover the real cases (clear the shown
+  gates; delete a conversation's attachments).
 - **Merging two tools into one list.** Use two groups in one panel.
 - **Annotations on a row from another plugin.** Filtered links with counts replace most of them.
 
@@ -380,8 +440,11 @@ What frontend-web's hand-built sections did that no description can yet say:
 
 ## Open questions
 
-- Who registers which description once the format has proved itself: each plugin its own, a theme plugin
-  per frontend style, or both.
+- A theme plugin per frontend style, restyling others' panels by registering under their names: possible
+  now, and not yet tried.
+- A link from a panel to one an optional plugin registers (the plugins panel once linked each tool to its
+  triggers) points up the dependency graph. It was dropped; the triggers panel's link to the plugins panel,
+  which points down, stays. A plugin adding links to another's panel would bring it back.
 - Model-authored descriptions: a registry action, so the model can write a panel as it writes a dashboard.
 - A preview action that runs each list call and reports which paths came back empty.
 - The browser bundle: `url_for_resource` is only in the node server, so there a panel can list files and
@@ -395,11 +458,23 @@ UI, and it gives a chat frontend nothing. It remains the route for a surface tha
 *Plugin code evaluated in the page against an `api` object*: the `api` becomes an unversioned contract, and
 the code can break the host page.
 
+**Why a plugin describes its own panel.** The panel changes with the tool it describes, in the same commit
+and release, and is typed against that tool's contract, which only the plugin itself has in scope. The cost
+is discovery: control-ui once offered "Install the workspace plugin" for a panel whose plugin was absent,
+and now a plugin's icon appears only once it is installed. The plugins panel is where to find one.
+
+**Why the types are a package of their own.** A plugin describing its panel needs the grammar's types and
+the `FrontendControlUI` service's augmentation, but must not need control-ui: it is optional, and a
+type-only import of a package that is not installed breaks the importer's type-check. A package of types
+alone, with no `matbotRuntime`, is a plain dependency that costs nothing at run time; the loader and
+discovery pass over it. A test holds it to types: each file must compile to nothing.
+
 **Why `Call` is typed only partly.** Typing a call needs the tool's `ToolContracts` augmentation in scope,
 which a published plugin has only for its own tools and those in plugin-api (`plugin`, `provider`): a
 type-only import of another plugin's package would break the type-check of anyone without it installed.
-An arm's params type is also a pattern, not the whole input, so the compiler holds `tool` and `action` and
-little more. `check` does the rest against the live contracts.
+So a panel names the tools it calls untyped (`TypedCall<'gate_action'>`), and only those escape. An arm's
+params type is also a pattern, not the whole input, so the compiler holds `tool` and `action` and little
+more. `check` does the rest against the live contracts.
 
 **Why `control_ui list` reports `registered` and `shown`.** A page outside the process cannot see the tool
 registry, and probing an absent tool can hang during boot. With `shown` it offers only the panels it can
@@ -409,6 +484,16 @@ draw, without probing.
 resolution, conditions, placeholder binding, sections and link counts, and the copies would drift. A link's
 count means listing another panel, which is cheaper where the tools are, and a panel is one call to trace.
 The view says what each thing is and never where it goes: that stays the frontend's.
+
+**Why opening a conversation is a form of `do`.** A conversation is the frontend's to open: no tool does
+it, and a chat frontend whose chat is fixed cannot. As a field kind that a frontend made clickable, it was
+an action outside the verbs, lost when a grouping moved the field into a section's heading. As a verb it is
+placed, ordered and conditioned like any other, and `opens: 'session'` lets a frontend that cannot open one
+leave it out.
+
+**Why `each` names a verb, not a call.** Whether a tool can act on a set is the tool's: `gate_action clear`
+takes ids, `media_action delete` one id. A section verb whose tool takes a set uses `$rows`; one whose
+tool does not runs the row's own verb on each row, so its `when` and inputs are the row verb's, written once.
 
 **Why media needed no hint of its own.** `url_for_resource` finds a name as a file id in any namespace, so
 an attachment's id gets its `/files/session-media/` path like any workspace file.

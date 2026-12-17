@@ -23,22 +23,31 @@ churn and less likely to affect a consumer who doesn't use them.
   descriptions of a panel beside the conversation: which tool call lists its rows (with the fields they can be
   grouped by), how each row's fields are
   shown (`label`, `id`, `badge` — one per element of an array —, `date`, `size`, …, with the styles `error` and
-  `strike`), and what can be done to a row, as a tool call or a prompt
-  submitted to the session. A description registered later under the same name replaces the earlier one
+  `strike`), and what can be done to a row, to the panel, or to each section of a grouping: a tool call, a
+  prompt submitted to the session, opening a conversation, or (for a section) a row's verb run on each of its
+  rows. A frontend leaves out a verb that opens what it cannot. A description registered later under the same name replaces the earlier one
   until it is withdrawn. The `control_ui` tool lists them and checks one, its structure and, with tool-types
   loaded, each call against the tool's contract. `view` resolves a panel where its tools are (every call made
   once, conditions and placeholders settled, each row reduced to what is shown) and `run` runs one of its
-  verbs, so a frontend draws views and implements none of the format. A view is grouped as asked (a date, size or
-  number orders the rows instead), and lists the groupings the panel offers. It describes plugins, providers, permissions, triggers, files and
-  attachments itself; an attachment's row links to the conversation it was attached in.
+  verbs, so a frontend draws views and implements none of the format. Its types are a package of their own,
+  `control-ui-types`, which a plugin describing its own panel depends on by `import type`: types alone, never
+  loaded, and not a plugin. A typed panel names any tool it calls whose contract is not in scope
+  (`Panel<TypedCall<'url_for_resource'>>`), and every other call is held to its contract. A view is grouped as asked (a date, size or
+  number orders the rows instead), and lists the groupings the panel offers. It describes plugins, providers
+  and permissions itself; a section of permissions clears all of its own.
+- **`triggers`, `tool-workspace`, `media-query`: each describes its own control-ui panel** (Triggers, Files,
+  Attachments), registered while control-ui is loaded and withdrawn when the plugin is. A file or attachment
+  opens the conversation it came from, as does a section of them by conversation, which can also delete all
+  of its rows.
   See plugins/frontend/control-ui/README.md.
 - **`frontend-web`: an icon strip beside the sidebar, as VS Code's.** Conversations is the first icon and the
   default; Skills has its own, with the skill list and editor; and each panel the control-ui plugin describes
   has one, drawn from `control_ui view`: rows with their fields, badges on a second line coloured by their
-  text, descriptions in the row's tooltip, the row's verbs on hover, inputs in a form, and links that open another panel filtered to the rows they count, or with one row selected. Without
+  text, descriptions in the row's tooltip, the row's and a section's verbs on hover, inputs in a form, and links that open another panel filtered to the rows they count, or with one row selected. Without
   control-ui the strip holds Conversations and Skills, and a + that asks for control-ui to be added.
 - **`frontend-web`: the built-in Workspace and Plugins sections are removed**, with the per-tool trigger
-  modal, in favour of control-ui's Files, Plugins and Triggers panels. The page no longer re-lists the
+  modal, in favour of the Files, Plugins and Triggers panels (the workspace plugin's, control-ui's and the
+  triggers plugin's). The page no longer re-lists the
   workspace after every turn, or lists plugins and triggers at boot. Uploading to the workspace from the
   sidebar and sharing a file with another profile go with them, for now (plugins/frontend/control-ui/README.md).
 

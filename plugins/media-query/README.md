@@ -6,6 +6,8 @@ Queries and deletes session media: the files people attached to their messages, 
 under its media namespace. A session finds its own attachments through the `file-ref`s in its messages;
 this finds them from the store's side, across every session, including files no message names any more.
 
+Where [control-ui](../frontend/control-ui) is loaded, it describes an **Attachments** panel ([src/panel.ts](src/panel.ts)): every attachment, grouped by the conversation it was attached in or by type, to open or delete.
+
 ## `media_action`
 
 ```json

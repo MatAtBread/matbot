@@ -3,6 +3,7 @@ import type { MatbotPluginSpec, MatbotMachine, Store, Message, MessageContent, S
 import { TriggerManager, RETIRED_CLASSIFIER } from './manager.js';
 import { dispatchTrigger, renderResult, TOOL_INPUT_INVALID } from './dispatch.js';
 import { createTriggerActionTool, createTriggersConfigTool } from './tools.js';
+import { describeTriggers } from './panel.js';
 import type { Trigger, Triggers, TriggerFilter, FiredCondition, TriggerCooldown, TriggerSurface } from './types.js';
 
 /** A firing trigger's id plus the specific condition(s) that matched — the unit markers trace, so a
@@ -682,6 +683,7 @@ export async function setupTriggers(services: MatbotMachine): Promise<TriggerMan
 export function createTriggersPlugin(): MatbotPluginSpec {
   let manager:  TriggerManager  | undefined;
   let captured: MatbotMachine  | undefined;   // captured in setup() so installationMessage() can probe
+  let withdraw: (() => void) | undefined;
 
   const base =
     'Triggers are active (trigger_action). A trigger fires a tool when an LLM classifier judges one of ' +
@@ -715,6 +717,7 @@ export function createTriggersPlugin(): MatbotPluginSpec {
     async setup(services) {
       captured = services;
       manager  = await setupTriggers(services);
+      withdraw = describeTriggers(services);
       if (services.providers.has(RETIRED_CLASSIFIER) && await services.settings().get('classifierProvider') === undefined) {
         console.warn(`[triggers] a provider named "${RETIRED_CLASSIFIER}" is configured, but since 0.5.0 the classifier `
           + 'no longer uses it by name — it uses the turn\'s provider. To keep it, set this plugin\'s classifierProvider '
@@ -724,6 +727,7 @@ export function createTriggersPlugin(): MatbotPluginSpec {
 
     async teardown() {
       manager?.clear();
+      withdraw?.();
     },
   };
 }

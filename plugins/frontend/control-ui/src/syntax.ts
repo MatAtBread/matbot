@@ -56,13 +56,15 @@ export interface Bindings {
   visible?:  string[];
   input?:    Record<string, string>;
   runtime?:  string;
+  key?:      string | null;
+  rows?:     string[];
 }
 
-export type TokenName = 'selected' | 'row' | 'session' | 'profile' | 'runtime' | 'visible' | 'input';
+export type TokenName = 'selected' | 'row' | 'session' | 'profile' | 'runtime' | 'visible' | 'input' | 'key' | 'rows';
 
 export interface Token { name: TokenName; path?: string }
 
-const TOKEN = /\$(\$|selected|session|profile|runtime|visible|row\.[\w-]+(?:\.[\w-]+)*|input\.[\w-]+)/g;
+const TOKEN = /\$(\$|selected|session|profile|runtime|visible|key|rows|row\.[\w-]+(?:\.[\w-]+)*|input\.[\w-]+)/g;
 const WHOLE = new RegExp(`^${TOKEN.source}$`);
 
 function token(body: string): Token {
@@ -97,6 +99,8 @@ function bound(t: Token, b: Bindings): unknown {
     case 'runtime':  return b.runtime;
     case 'visible':  return b.visible;
     case 'input':    return b.input?.[t.path ?? ''];
+    case 'key':      return b.key;
+    case 'rows':     return b.rows;
     default:         return undefined;
   }
 }

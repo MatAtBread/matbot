@@ -65,7 +65,8 @@ type Request =
   | { action: 'list' }
   | { action: 'check'; panel: unknown }
   | { action: 'view'; panel: string; where?: Record<string, string>; group?: string; context?: ViewContext }
-  | { action: 'run'; panel: string; verb: string; selected?: string; input?: Record<string, string>; visible?: string[]; context?: ViewContext };
+  | { action: 'run'; panel: string; verb: string; selected?: string; input?: Record<string, string>; visible?: string[];
+      key?: string | null; where?: Record<string, string>; context?: ViewContext };
 
 function controlUiTool(registry: FrontendControlUI, machine: MatbotMachine): Tool<ToolResultOf<'control_ui'>> {
   return {
@@ -76,19 +77,20 @@ function controlUiTool(registry: FrontendControlUI, machine: MatbotMachine): Too
       'call are registered now, and which panels can be shown. check: whether a panel ' +
       'description is valid, its structure and, where the tool types are loaded, each tool call it makes. ' +
       'view: a panel resolved for drawing, its tools called and each row reduced to what is shown. ' +
-      'run: run one of a view\'s verbs by its ref, returning a prompt to submit, a URL to open, or a message.',
+      'run: run one of a view\'s verbs by its ref, returning a prompt to submit, a URL or conversation to open, or a message.',
     inputSchema: {
       type: 'object',
       required: ['action'],
       properties: {
         action:   { type: 'string', enum: ['list', 'check', 'view', 'run'] },
         panel:    { description: 'check: the panel description; view, run: the panel\'s name' },
-        where:    { type: 'object', description: 'view: only the rows whose paths equal these values' },
+        where:    { type: 'object', description: 'view: only the rows whose paths equal these values; run: the view\'s, for a section\'s verb' },
         group:    { type: 'string', description: 'view: the path to group rows by, one of the view\'s grouping options; "" for none' },
         verb:     { type: 'string', description: 'run: the verb\'s ref, as the view gave it' },
         selected: { type: 'string', description: 'run: the row\'s id, for a row\'s verb' },
         input:    { type: 'object', description: 'run: the answers to the verb\'s inputs' },
         visible:  { type: 'array', items: { type: 'string' }, description: 'run: the ids of the rows shown, for $visible' },
+        key:      { type: ['string', 'null'], description: 'run: the section\'s key, for a section\'s verb' },
         context:  { type: 'object', description: 'view, run: { session, profile } as the frontend knows them' },
       },
     },

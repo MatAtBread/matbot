@@ -1,8 +1,9 @@
-import type { Panel, TypedCall } from './types.js';
+import type { Panel, SectionVerb, TypedCall } from './types.js';
 
-// The panels this plugin describes itself, until the plugins they show describe their own. Only `plugin`'s
-// contract is in plugin-api, so only that panel is typed by the compiler: the others name tools whose
-// augmentations live in core and in optional plugins this one must not depend on, and are checked by `check`.
+// The panels of what every machine has: plugins, providers and the permission gate. A plugin's own panel is
+// that plugin's (triggers, workspace and media-query describe theirs). `plugin` and `provider` are in
+// plugin-api, so are typed; `single_turn` and `gate_action` are core's, which this plugin does not depend on,
+// so those calls are named untyped and left to `check`.
 
 const plugins: Panel<TypedCall> = {
   name: 'plugins', title: 'Plugins', icon: '🔌',
@@ -22,8 +23,7 @@ const plugins: Panel<TypedCall> = {
           { name: 'Remove', icon: '×', do: 'Remove the plugin $selected' },
         ],
         children: { rows: 'tools', item: { id: 'name',
-          fields: [{ path: 'name', as: 'id' }, { path: 'description', as: 'text' }],
-          links: [{ panel: 'triggers', text: 'Triggers', where: { 'invoke.tool': '$selected' } }] } } } },
+          fields: [{ path: 'name', as: 'id' }, { path: 'description', as: 'text' }] } } } },
     { label: 'Failed', list: { tool: 'plugin', params: { action: 'list' } }, rows: 'failed',
       item: { id: 'specifier',
         fields: [
@@ -52,8 +52,8 @@ const plugins: Panel<TypedCall> = {
 };
 
 // Grouped by adapter, the one long field. An alias's row is its target's, under its own name: it shows the
-// target's model and names the target; a profile names its aliases. Untyped: `single_turn`'s contract is core's.
-const providers: Panel = {
+// target's model and names the target; a profile names its aliases.
+const providers: Panel<TypedCall<'single_turn'>> = {
   name: 'providers', title: 'Providers', icon: '🤖',
   groups: [{ list: { tool: 'provider', params: { action: 'list' } }, rows: 'providers', by: ['module'],
     item: { id: 'name',
@@ -75,9 +75,13 @@ const providers: Panel = {
   verbs: [{ name: 'Add a provider', icon: '+', do: 'Help me add a provider profile' }],
 };
 
-const gates: Panel = {
+// gate_action clears a set of ids at once, so a section clears its rows in one call.
+const clearSection: SectionVerb<TypedCall<'gate_action'>>[] = [{ name: 'Clear all', icon: '×', do: { tool: 'gate_action', params: { action: 'clear', ids: '$rows' } }, result: 'message' }];
+
+const gates: Panel<TypedCall<'gate_action'>> = {
   name: 'gates', title: 'Permissions', icon: '🛡️',
-  groups: [{ list: { tool: 'gate_action', params: { action: 'list' } }, rows: 'entries', by: ['gate', 'effect'],
+  groups: [{ list: { tool: 'gate_action', params: { action: 'list' } }, rows: 'entries',
+    by: [{ path: 'gate', verbs: clearSection }, { path: 'effect', verbs: clearSection }],
     item: { id: 'id',
       fields: [
         { path: 'subject', as: 'label' },
@@ -95,72 +99,4 @@ const gates: Panel = {
   ],
 };
 
-const triggers: Panel = {
-  name: 'triggers', title: 'Triggers', icon: '⚡',
-  absent: 'Install the triggers plugin, @matatbread/matbot-triggers',
-  refresh: ['triggers'],
-  groups: [{ list: { tool: 'trigger_action', params: { action: 'list' } }, rows: 'triggers',
-    item: { id: 'id',
-      fields: [
-        { path: 'invoke.tool', as: 'label' },
-        { path: 'enabled', as: 'badge', when: '!enabled', title: 'disabled' },
-        { path: 'id', as: 'id' },
-        { path: 'conditions', as: 'code' },
-        { path: 'invoke.params', as: 'code' },
-        { path: 'updatedAt', as: 'date' },
-      ],
-      verbs: [
-        { name: 'Disable', icon: '⏸', when: 'enabled',  do: { tool: 'trigger_action', params: { action: 'disable', id: '$selected' } } },
-        { name: 'Enable',  icon: '▶', when: '!enabled', do: { tool: 'trigger_action', params: { action: 'enable',  id: '$selected' } } },
-        { name: 'Remove',  icon: '×', do: { tool: 'trigger_action', params: { action: 'remove', id: '$selected' } } },
-        { name: 'Change',  icon: '✎', input: { how: { prompt: 'What should change?' } },
-          do: 'Change the trigger $selected (it calls $row.invoke.tool): $input.how' },
-      ],
-      links: [{ panel: 'plugins', text: 'Tool', id: '$row.invoke.tool' }] } }],
-  verbs: [{ name: 'Add', icon: '+', input: { what: { prompt: 'When should what happen?' } },
-            do: 'Add a trigger: $input.what' }],
-};
-
-const files: Panel = {
-  name: 'files', title: 'Files', icon: '📁',
-  absent: 'Install the workspace plugin, @matatbread/matbot-tool-workspace',
-  refresh: ['files'],
-  groups: [{ list: { tool: 'workspace_action', params: { action: 'list' } }, rows: '', by: ['mimeType', 'sessionId', 'createdAt', 'size'],
-    item: { id: 'name',
-      fields: [
-        { path: 'name', as: 'label' },
-        { path: 'size', as: 'size', title: 'size' },
-        { path: 'createdAt', as: 'date', title: 'date' },
-        { path: 'mimeType', as: 'badge', title: 'type' },
-        { path: 'sessionId', as: 'session', title: 'made in' },
-        { path: 'originalName', as: 'text', when: 'originalName', title: 'uploaded as' },
-      ],
-      verbs: [
-        { name: 'Open', icon: '↗', do: { tool: 'url_for_resource', params: { name: '$selected' } }, url: 'url' },
-        { name: 'Delete', icon: '×', do: { tool: 'workspace_action', params: { action: 'delete', name: '$selected' } } },
-        { name: 'Describe', icon: '?', do: 'Look at the workspace file $selected and tell me what it is' },
-      ] } }],
-};
-
-const media: Panel = {
-  name: 'media', title: 'Attachments', icon: '📎',
-  absent: 'Install the media plugin, @matatbread/matbot-media-query',
-  refresh: ['files'],
-  groups: [{ list: { tool: 'media_action', params: { action: 'query' } }, rows: 'items', by: ['sessionId', 'mimeType', 'createdAt', 'size'],
-    item: { id: 'id',
-      fields: [
-        { path: 'originalName', as: 'label', when: 'originalName' },
-        { path: 'id', as: 'label', when: '!originalName' },
-        { path: 'size', as: 'size', title: 'size' },
-        { path: 'createdAt', as: 'date', title: 'date' },
-        { path: 'mimeType', as: 'badge', title: 'type' },
-        { path: 'sessionId', as: 'session', title: 'attached in' },
-      ],
-      // url_for_resource finds a name in any namespace, so a media id gets its /files/session-media/ path.
-      verbs: [
-        { name: 'Open', icon: '↗', do: { tool: 'url_for_resource', params: { name: '$selected' } }, url: 'url' },
-        { name: 'Delete', icon: '×', do: { tool: 'media_action', params: { action: 'delete', id: '$selected' } } },
-      ] } }],
-};
-
-export const OWN_PANELS: Panel[] = [plugins, providers, gates, triggers, files, media];
+export const OWN_PANELS: Panel[] = [plugins, providers, gates];

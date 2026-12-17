@@ -4545,7 +4545,7 @@ async function renderPanel(panel) {
   head.appendChild(title);
   const verbs = document.createElement('span');
   verbs.className = 'cp-verbs';
-  for (const v of view?.verbs ?? []) verbs.appendChild(verbButton(v, () => runVerb(panel, v, { visible: visible() })));
+  for (const v of (view?.verbs ?? []).filter(cpCanRun)) verbs.appendChild(verbButton(v, () => runVerb(panel, v, { visible: visible() })));
   if (view?.grouping) {
     const pick = document.createElement('select');
     pick.className = 'cp-group-by';
@@ -4622,7 +4622,15 @@ async function renderPanel(panel) {
       const n = document.createElement('span');
       n.className = 'cp-section-count';
       n.textContent = String(s.rows.length);
-      sh.append(name, n);
+      sh.append(name);
+      const sverbs = s.verbs.filter(cpCanRun);
+      if (sverbs.length > 0) {
+        const actions = document.createElement('span');
+        actions.className = 'plugin-actions';
+        for (const v of sverbs) actions.appendChild(verbButton(v, () => runVerb(panel, v, { key: s.key, ...(filter ? { where: filter } : {}) })));
+        sh.appendChild(actions);
+      }
+      sh.appendChild(n);
       section.appendChild(sh);
       for (const r of s.rows) section.appendChild(renderItem(panel, r));
       list.appendChild(section);
@@ -4695,13 +4703,11 @@ function renderItem(panel, r) {
   main.appendChild(top);
   const badges = document.createElement('div');
   badges.className = 'cp-badges';
-  const ways = [];                                        // session fields, drawn with the verbs
 
   for (const f of r.fields) {
     const span = document.createElement('span');
     switch (f.kind) {
       case 'badge':   badges.appendChild(cpBadge(f)); continue;
-      case 'session': ways.push(cpSession(f)); continue;
       case 'label':   span.className = 'cp-label'; span.textContent = String(f.value); break;
       case 'id':      span.className = 'cp-id';    span.textContent = String(f.value); break;
       case 'size':    span.className = 'cp-meta';  span.textContent = typeof f.value === 'number' ? formatSize(f.value) : String(f.value); break;
@@ -4713,7 +4719,7 @@ function renderItem(panel, r) {
         span.title = d.full;
         break;
       }
-      default: continue;                                  // text is the row's tooltip; code is drawn in the body
+      default: continue;                                  // text and session are the row's tooltip; code is drawn in the body
     }
     for (const st of f.styles) span.classList.add('cp-' + st);
     if (f.title) span.title = span.title ? `${f.title}: ${span.title}` : f.title;
@@ -4721,23 +4727,25 @@ function renderItem(panel, r) {
   }
   if (badges.childElementCount) main.appendChild(badges);
   line.appendChild(main);
-  // Text is not drawn: a description is too long for a sidebar line, so hovering the row shows it.
-  const full = r.fields.filter(f => f.kind === 'text').map(f => (f.title ? f.title + ': ' : '') + f.value);
+  // Text is not drawn: a description is too long for a sidebar line, so hovering the row shows it. So is a
+  // conversation's title, which says little there; a verb opens it.
+  const full = r.fields.filter(f => f.kind === 'text' || f.kind === 'session')
+    .map(f => (f.title ? f.title + ': ' : '') + (f.kind === 'session' ? cpSessionTitle(String(f.value)) : f.value));
   if (full.length) line.title = full.join('\n');
 
   // Verbs come in order of preference. The first is also a click on the label, but only when it opens
   // something: a label is clicked casually, and must not delete or reload.
-  const first = r.verbs[0];
+  const verbs = r.verbs.filter(cpCanRun);
+  const first = verbs[0];
   if (first?.opens) {
     el.classList.add('cp-opens');
     const label = top.querySelector('.cp-label') ?? top.firstElementChild;
     if (label) label.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); void runVerb(panel, first, { selected: r.id }); });
   }
-  if (r.verbs.length > 0 || ways.length > 0) {
+  if (verbs.length > 0) {
     const actions = document.createElement('span');
     actions.className = 'plugin-actions';
-    for (const w of ways) actions.appendChild(w);
-    for (const v of r.verbs) actions.appendChild(verbButton(v, () => runVerb(panel, v, { selected: r.id })));
+    for (const v of verbs) actions.appendChild(verbButton(v, () => runVerb(panel, v, { selected: r.id })));
     line.appendChild(actions);
   }
   el.appendChild(line);
@@ -4765,15 +4773,11 @@ function renderItem(panel, r) {
   return el;
 }
 
-// A way into a conversation is drawn as a verb: its title is too long for a sidebar line and says little
-// there, so it is the button's tooltip.
 const cpSessionTitle = sid => sessionListEl.querySelector('[data-sid="' + CSS.escape(sid) + '"] .session-label')?.textContent || 'a conversation';
 
-function cpSession(f) {
-  const sid = String(f.value);
-  const name = `${f.title ?? 'in'}: ${cpSessionTitle(sid)}`;
-  return verbButton({ name, icon: '💬' }, () => { closeSidebar(); return openSession(sid); });
-}
+// A frontend draws only the verbs it can carry out. This one opens URLs and conversations both, so all of
+// them, for now: the rule is here so a new kind of `opens` is left out until it is handled.
+const cpCanRun = v => v.opens === undefined || v.opens === 'url' || v.opens === 'session';
 
 function renderLink(l) {
   const btn = document.createElement('button');
@@ -4818,6 +4822,10 @@ async function runVerb(panel, verb, req) {
         return;
       case 'open':
         window.open(out.url, '_blank', 'noopener');
+        return;
+      case 'session':
+        closeSidebar();
+        await openSession(out.id);
         return;
       default:
         if (out.message !== undefined) panelStatus = { panel: panel.name, text: out.message, error: false };

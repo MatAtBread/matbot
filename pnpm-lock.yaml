@@ -96,6 +96,12 @@ importers:
       '@matatbread/matbot-tool-types':
         specifier: workspace:^
         version: link:../../plugins/tool-types
+      '@matatbread/matbot-tool-workspace':
+        specifier: workspace:^
+        version: link:../../plugins/workspace
+      '@matatbread/matbot-triggers':
+        specifier: workspace:^
+        version: link:../../plugins/triggers
       '@types/node':
         specifier: 'catalog:'
         version: 22.19.19
@@ -306,6 +312,19 @@ importers:
         version: 6.0.3
 
   plugins/frontend/control-ui:
+    dependencies:
+      '@matatbread/matbot-control-ui-types':
+        specifier: workspace:^
+        version: link:../control-ui-types
+    devDependencies:
+      '@matatbread/matbot-plugin-api':
+        specifier: workspace:^
+        version: link:../../../plugin-api
+      typescript:
+        specifier: 'catalog:'
+        version: 6.0.3
+
+  plugins/frontend/control-ui-types:
     devDependencies:
       '@matatbread/matbot-plugin-api':
         specifier: workspace:^
@@ -466,6 +485,10 @@ importers:
         version: 6.0.3
 
   plugins/media-query:
+    dependencies:
+      '@matatbread/matbot-control-ui-types':
+        specifier: workspace:^
+        version: link:../frontend/control-ui-types
     devDependencies:
       '@matatbread/matbot-core':
         specifier: workspace:^
@@ -751,6 +774,10 @@ importers:
         version: link:../../plugin-api
 
   plugins/triggers:
+    dependencies:
+      '@matatbread/matbot-control-ui-types':
+        specifier: workspace:^
+        version: link:../frontend/control-ui-types
     devDependencies:
       '@matatbread/matbot-plugin-api':
         specifier: workspace:^
@@ -803,6 +830,10 @@ importers:
         version: 6.0.3
 
   plugins/workspace:
+    dependencies:
+      '@matatbread/matbot-control-ui-types':
+        specifier: workspace:^
+        version: link:../frontend/control-ui-types
     devDependencies:
       '@matatbread/matbot-plugin-api':
         specifier: workspace:^

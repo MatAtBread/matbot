@@ -2,8 +2,8 @@ import { CURRENT_RUNTIME, invokeTool, toolResult } from '@matatbread/matbot-plug
 import type { MatbotMachine, ToolContext } from '@matatbread/matbot-plugin-api';
 import { bindParams, bindPrompt, holds, resolve, scan, type Bindings } from './syntax.js';
 import type {
-  Call, FieldKind, FieldStyle, FieldView, Group, GroupView, InputView, Item, LinkView, Panel, PanelView,
-  RowView, RunOutcome, VerbView, ViewContext, Verb,
+  Call, FieldKind, FieldStyle, FieldView, Group, GroupBy, GroupView, InputView, Item, LinkView, Panel, PanelView,
+  RowView, RunOutcome, SectionVerb, VerbView, ViewContext, Verb,
 } from './types.js';
 
 // A panel resolved where its tools are: every list call made once, conditions and placeholders settled, and
@@ -21,6 +21,10 @@ const present = (v: unknown): boolean => v !== undefined && v !== null && v !== 
 const idOf = (row: unknown, item: Item): string => { const v = resolve(row, item.id); return v == null ? '' : String(v); };
 const matches = (row: unknown, where: Record<string, string>): boolean =>
   Object.entries(where).every(([p, v]) => String(resolve(row, p) ?? '') === String(v ?? ''));
+const byPath = (b: string | GroupBy): string => typeof b === 'string' ? b : b.path;
+// The section a row falls in when grouped by `path`: null for none.
+const keyOf = (row: unknown, path: string): string | null => { const v = resolve(row, path); return present(v) ? text(v) : null; };
+const eachOf = (item: Item | undefined, name: string): Verb | undefined => item?.verbs?.find(v => v.name === name);
 
 // A date, size or number offered as a grouping orders the rows instead, largest or newest first: a section
 // per value of one would be a section per row.
@@ -51,7 +55,13 @@ export class Resolver {
 
   registered(tool: string): boolean { return this.machine.tools.resolve(tool) !== null; }
   private groupShown(g: Group): boolean { return this.registered(g.list.tool); }
-  private verbShown(v: Verb): boolean { return typeof v.do === 'string' || this.registered(v.do.tool); }
+  // `item`: a section's, whose verb `do: { each }` runs.
+  private verbShown(v: Verb | SectionVerb, item?: Item): boolean {
+    const d = v.do;
+    if (typeof d === 'string' || 'session' in d) return true;
+    if ('each' in d) { const t = eachOf(item, d.each); return t !== undefined && this.verbShown(t); }
+    return this.registered(d.tool);
+  }
   shown(p: Panel): boolean { return p.groups.some(g => this.groupShown(g)) || p.absent !== undefined; }
 
   call(c: Call, b: Bindings): Promise<unknown> {
@@ -86,7 +96,7 @@ export class Resolver {
   async view(panel: Panel, where?: Record<string, string>, group?: string): Promise<PanelView> {
     const groups = panel.groups.map((g, i) => ({ g, i })).filter(({ g }) => this.groupShown(g));
     const options: { path: string; label: string }[] = [];
-    for (const { g } of groups) for (const path of g.by ?? []) {
+    for (const { g } of groups) for (const path of (g.by ?? []).map(byPath)) {
       if (options.some(o => o.path === path)) continue;
       const f = g.item.fields.find(x => x.path === path);
       options.push({ path, label: f?.title ?? path, ...(f ? { kind: kindOf(f.as) } : {}) });
@@ -109,7 +119,9 @@ export class Resolver {
       catch (e) { return { ...label, rows: [], error: e instanceof Error ? e.message : String(e) }; }
       const shown = where ? rows.filter(r => matches(r, where)) : rows;
       const at = `groups.${i}.item`;
-      const by = current !== null && g.by?.includes(current) ? current : undefined;
+      const j = current !== null ? (g.by ?? []).findIndex(b => byPath(b) === current) : -1;
+      const by = j >= 0 ? current! : undefined;
+      const entry = j >= 0 ? g.by![j] : undefined;
       if (by === undefined) return { ...label, rows: await Promise.all(shown.map(r => this.row(g.item, r, at))) };
       const field = g.item.fields.find(f => f.path === by);
       const fieldKind = field ? kindOf(field.as) : undefined;
@@ -121,8 +133,7 @@ export class Resolver {
       // Each value its own section, in the order its first row comes; rows without one come last.
       const parts = new Map<string | null, unknown[]>();
       for (const r of shown) {
-        const v = resolve(r, by);
-        const key = present(v) ? text(v) : null;
+        const key = keyOf(r, by);
         let part = parts.get(key);
         if (!part) { part = []; parts.set(key, part); }
         part.push(r);
@@ -131,8 +142,12 @@ export class Resolver {
       parts.delete(null);
       if (none) parts.set(null, none);
       const kind = fieldKind !== undefined ? { kind: fieldKind } : {};
-      const sections = await Promise.all([...parts].map(async ([key, part]) =>
-        ({ key, ...kind, rows: await Promise.all(part.map(r => this.row(g.item, r, at, by))) })));
+      const sverbs = typeof entry === 'object' ? (entry.verbs ?? []).map((v, k) => ({ v, ref: `groups.${i}.by.${j}.verbs.${k}` })) : [];
+      const sections = await Promise.all([...parts].map(async ([key, part]) => ({
+        key, ...kind,
+        rows:  await Promise.all(part.map(r => this.row(g.item, r, at, by))),
+        verbs: await this.verbs(sverbs.filter(({ v }) => holds({ key, count: part.length }, v.when, this.base)), g.item),
+      })));
       return { ...label, rows: [], sections };
     }));
     return view;
@@ -187,17 +202,20 @@ export class Resolver {
     return { id, fields, verbs, links, children };
   }
 
-  // `ref`: the verb's place in the description, which `run` is given back.
-  private async verbs(vs: { v: Verb; ref: string }[]): Promise<VerbView[]> {
+  // `ref`: the verb's place in the description, which `run` is given back. A verb run on each row asks the
+  // inputs of the item's verb it names, once for them all.
+  private async verbs(vs: { v: Verb | SectionVerb; ref: string }[], item?: Item): Promise<VerbView[]> {
     const out: VerbView[] = [];
     for (const { v, ref } of vs) {
-      if (!this.verbShown(v)) continue;
-      const input = v.input ? await this.inputs(v.input) : undefined;
+      if (!this.verbShown(v, item)) continue;
+      const asks = typeof v.do === 'object' && 'each' in v.do ? eachOf(item, v.do.each)?.input : v.input;
+      const input = asks ? await this.inputs(asks) : undefined;
+      const opens = typeof v.do === 'object' && 'session' in v.do ? 'session' as const : v.url !== undefined ? 'url' as const : undefined;
       out.push({
         ref,
         name: v.name,
         ...(v.icon !== undefined ? { icon: v.icon } : {}),
-        ...(v.url !== undefined ? { opens: true as const } : {}),
+        ...(opens ? { opens } : {}),
         ...(input ? { input } : {}),
       });
     }
@@ -222,24 +240,51 @@ export class Resolver {
     return out;
   }
 
-  /** Run the verb at `ref` in `panel`. A row's `$row` is read afresh, by listing the verb's group. */
-  async run(panel: Panel, ref: string, req: { selected?: string; input?: Record<string, string>; visible?: string[] }): Promise<RunOutcome> {
-    const verb = resolve(panel, ref) as Verb | undefined;
-    if (!verb || typeof verb !== 'object' || typeof verb.name !== 'string' || verb.do === undefined) throw new Error(`No verb at ${JSON.stringify(ref)} in panel ${JSON.stringify(panel.name)}`);
-    if (!this.verbShown(verb)) throw new Error(`${verb.name}: its tool is not registered`);
+  /** Run the verb at `ref` in `panel`. A row's `$row` is read afresh, by listing the verb's group; so are a
+   *  section's rows, those with `key` among the rows the view's `where` showed. */
+  async run(panel: Panel, ref: string, req: {
+    selected?: string; input?: Record<string, string>; visible?: string[]; key?: string | null; where?: Record<string, string>;
+  }): Promise<RunOutcome> {
+    const section = /^groups\.(\d+)\.by\.(\d+)\.verbs\.\d+$/.exec(ref);
+    const g = section ? panel.groups[Number(section[1])] : undefined;
+    const entry = section ? g?.by?.[Number(section[2])] : undefined;
+    const verb = resolve(panel, ref) as Verb | SectionVerb | undefined;
+    if (!verb || typeof verb !== 'object' || typeof verb.name !== 'string' || verb.do === undefined || (section && typeof entry !== 'object'))
+      throw new Error(`No verb at ${JSON.stringify(ref)} in panel ${JSON.stringify(panel.name)}`);
+    if (!this.verbShown(verb, g?.item)) throw new Error(`${verb.name}: its tool is not registered`);
     const b: Bindings = {
       ...this.base,
       ...(req.selected !== undefined ? { selected: req.selected } : {}),
       ...(req.input !== undefined ? { input: req.input } : {}),
       ...(req.visible !== undefined ? { visible: req.visible } : {}),
     };
-    if (req.selected !== undefined && usesRow(verb)) {
+    if (g && typeof entry === 'object') {
+      if (req.key === undefined) throw new Error(`${verb.name}: no "key" to say which section`);
+      b.key = req.key;
+      const each = typeof verb.do === 'object' && 'each' in verb.do ? eachOf(g.item, verb.do.each) : undefined;
+      if (each || uses(verb, 'rows')) {
+        const rows = (await this.rows(g)).filter(r => (!req.where || matches(r, req.where)) && keyOf(r, entry.path) === req.key);
+        if (each) return this.each(verb.name, each, g.item, rows, req.input);
+        b.rows = rows.map(r => idOf(r, g.item));
+      }
+    } else if (req.selected !== undefined && uses(verb, 'row')) {
       const row = await this.findRow(panel, ref, req.selected);
       if (row === undefined) throw new Error(`${verb.name}: no row ${JSON.stringify(req.selected)} any longer`);
       b.row = row;
     }
-    if (typeof verb.do === 'string') return { kind: 'prompt', text: bindPrompt(verb.do, b) };
-    const result = await toolResult(invokeTool(this.machine, verb.do.tool, bindParams(verb.do.params ?? {}, b), this.ctx));
+    return this.perform(verb, b);
+  }
+
+  private async perform(verb: Verb | SectionVerb, b: Bindings): Promise<RunOutcome> {
+    const d = verb.do;
+    if (typeof d === 'string') return { kind: 'prompt', text: bindPrompt(d, b) };
+    if ('session' in d) {
+      const id = bindParams(d.session, b);
+      if (typeof id === 'string' && id) return { kind: 'session', id };
+      throw new Error('Nothing to open.');
+    }
+    if ('each' in d) throw new Error(`${verb.name}: only a section's verb runs on each row`);
+    const result = await toolResult(invokeTool(this.machine, d.tool, bindParams(d.params ?? {}, b), this.ctx));
     if (verb.url !== undefined) {
       const url = resolve(result, verb.url);
       if (typeof url === 'string' && url) return { kind: 'open', url };
@@ -247,6 +292,21 @@ export class Resolver {
     }
     const shown = verb.result !== undefined ? resolve(result, verb.result) : undefined;
     return { kind: 'done', ...(shown !== undefined ? { message: text(shown) } : {}) };
+  }
+
+  // One row at a time, so a gate asks of each in turn; a row that fails is reported and the rest still run.
+  // A row the verb's `when` would not offer it on is passed over.
+  private async each(name: string, target: Verb, item: Item, rows: unknown[], input?: Record<string, string>): Promise<RunOutcome> {
+    let done = 0, skipped = 0;
+    const failed: string[] = [];
+    for (const row of rows) {
+      if (!holds(row, target.when, this.base)) { skipped++; continue; }
+      const id = idOf(row, item);
+      try { await this.perform(target, { ...this.base, ...(input ? { input } : {}), selected: id, row }); done++; }
+      catch (e) { failed.push(`${id}: ${e instanceof Error ? e.message : String(e)}`); }
+    }
+    const counts = [`${done} done`, ...(skipped ? [`${skipped} passed over`] : []), ...(failed.length ? [`${failed.length} failed`] : [])];
+    return { kind: 'done', message: `${name}: ${counts.join(', ')}` + (failed.length ? '\n' + failed.join('\n') : '') };
   }
 
   private async findRow(panel: Panel, ref: string, id: string): Promise<unknown> {
@@ -264,13 +324,14 @@ export class Resolver {
   }
 }
 
-function usesRow(v: Verb): boolean {
+function uses(v: Verb | SectionVerb, name: 'row' | 'rows'): boolean {
   const strings: string[] = [];
   const walk = (x: unknown): void => {
     if (typeof x === 'string') strings.push(x);
     else if (Array.isArray(x)) x.forEach(walk);
     else if (x !== null && typeof x === 'object') Object.values(x).forEach(walk);
   };
-  walk(typeof v.do === 'string' ? v.do : v.do.params);
-  return strings.some(s => scan(s).tokens.some(t => t.name === 'row'));
+  const d = v.do;
+  walk(typeof d === 'string' ? d : 'session' in d ? d.session : 'each' in d ? [] : d.params);
+  return strings.some(s => scan(s).tokens.some(t => t.name === name));
 }
