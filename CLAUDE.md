@@ -92,6 +92,8 @@ plugins/            — one directory per package, flat but for the frontend/pro
     frontend/
       web/         — HTTP+SSE server (node) + in-process (browser)
       telegram/    — Telegram bot frontend
+      control-ui/  — FrontendControlUI: a registry of JSON panel descriptions (list a tool's results, act on a
+                     row) that every frontend renders its own way; control_ui list/check (docs/PLUGIN-UI.md)
     providers/
       anthropic/   — Anthropic Messages API adapter
       openai-compat/— OpenAI-compatible adapter (+ opt-in `gemini` mode)

@@ -9,6 +9,18 @@ filled**, and **Bug fixes** cover `core` (the contract consumers depend on);
 **Optional** covers new or updated plugins, frontends, and apps — more likely to
 churn and less likely to affect a consumer who doesn't use them.
 
+## Unreleased
+
+### Optional
+
+- **`control-ui` (new): panels as JSON descriptions, for any frontend.** The `FrontendControlUI` service holds
+  descriptions of a panel beside the conversation: which tool call lists its rows, how each row's fields are
+  shown (`label`, `id`, `badge`, `date`, `size`, …), and what can be done to a row, as a tool call or a prompt
+  submitted to the session. A description registered later under the same name replaces the earlier one
+  until it is withdrawn. The `control_ui` tool lists them and checks one, its structure and, with tool-types
+  loaded, each call against the tool's contract. It describes plugins, permissions, triggers and files itself.
+  See docs/PLUGIN-UI.md.
+
 ## 0.6.1
 
 ### Breaking changes

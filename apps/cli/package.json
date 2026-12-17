@@ -53,6 +53,7 @@
   "devDependencies": {
     "@types/node": "catalog:",
     "@matatbread/matbot-caching-tool-types": "workspace:^",
+    "@matatbread/matbot-control-ui": "workspace:^",
     "@matatbread/matbot-function-runner-node": "workspace:^",
     "@matatbread/matbot-gate-fs-node": "workspace:^",
     "@matatbread/matbot-function-tools": "workspace:^",

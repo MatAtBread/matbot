@@ -54,6 +54,9 @@ importers:
       '@matatbread/matbot-caching-tool-types':
         specifier: workspace:^
         version: link:../../plugins/caching-tool-types
+      '@matatbread/matbot-control-ui':
+        specifier: workspace:^
+        version: link:../../plugins/frontend/control-ui
       '@matatbread/matbot-detach-hook':
         specifier: workspace:^
         version: link:../../plugins/detach-hook
@@ -298,6 +301,15 @@ importers:
       '@matatbread/matbot-plugin-api':
         specifier: workspace:^
         version: link:../../plugin-api
+      typescript:
+        specifier: 'catalog:'
+        version: 6.0.3
+
+  plugins/frontend/control-ui:
+    devDependencies:
+      '@matatbread/matbot-plugin-api':
+        specifier: workspace:^
+        version: link:../../../plugin-api
       typescript:
         specifier: 'catalog:'
         version: 6.0.3

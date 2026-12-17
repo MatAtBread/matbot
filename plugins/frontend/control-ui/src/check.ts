@@ -1,0 +1,196 @@
+import type { ToolTypeIndex } from '@matatbread/matbot-plugin-api';
+import type { CheckReport, Problem } from './types.js';
+import { parseCond, scan, validPath, wholeToken, type TokenName } from './syntax.js';
+
+const KINDS = new Set(['label', 'id', 'text', 'badge', 'date', 'size', 'number', 'code']);
+
+// Which placeholders a place may use: a panel verb has no row, an item verb has no $visible, a list call has
+// neither, and $input only where the verb declares that input.
+interface Scope { tokens: ReadonlySet<TokenName>; inputs: ReadonlySet<string> }
+const LIST:  Scope = { tokens: new Set(['session', 'profile']), inputs: new Set() };
+const PANEL: TokenName[] = ['session', 'profile', 'visible', 'input'];
+const ITEM:  TokenName[] = ['selected', 'row', 'session', 'profile', 'input'];
+const LINK:  Scope = { tokens: new Set(['selected', 'row', 'session', 'profile']), inputs: new Set() };
+
+type Rec = Record<string, unknown>;
+const isRec = (v: unknown): v is Rec => v !== null && typeof v === 'object' && !Array.isArray(v);
+
+class Checker {
+  readonly problems: Problem[] = [];
+  readonly calls: { at: string; tool: string; params: unknown }[] = [];
+
+  fail(at: string, message: string): void { this.problems.push({ at, message }); }
+
+  str(o: Rec, key: string, at: string, required: boolean): string | undefined {
+    const v = o[key];
+    if (v === undefined) { if (required) this.fail(at, `"${key}" is required`); return undefined; }
+    if (typeof v !== 'string') { this.fail(`${at}${at ? '.' : ''}${key}`, 'must be a string'); return undefined; }
+    return v;
+  }
+
+  path(o: Rec, key: string, at: string, required: boolean, allowRoot = false): void {
+    const v = this.str(o, key, at, required);
+    if (v === undefined) return;
+    if (!validPath(v) || (v === '' && !allowRoot)) this.fail(`${at}.${key}`, `${JSON.stringify(v)} is not a path: dot-separated keys, no [] or $`);
+  }
+
+  cond(o: Rec, at: string): void {
+    const v = this.str(o, 'when', at, false);
+    if (v !== undefined && !parseCond(v)) this.fail(`${at}.when`, `${JSON.stringify(v)} is not a condition: "path", "!path" or "path=value"`);
+  }
+
+  tokens(text: string, at: string, scope: Scope, whole: boolean): void {
+    const { tokens, stray } = whole
+      ? (() => { const t = wholeToken(text); return t ? { tokens: [t], stray: [] } : { tokens: [], stray: text.startsWith('$') && !text.startsWith('$$') ? [text] : [] }; })()
+      : scan(text);
+    for (const s of stray) this.fail(at, `${JSON.stringify(s)} is not a placeholder (write $$ for a literal $)`);
+    for (const t of tokens) {
+      if (!scope.tokens.has(t.name)) this.fail(at, `$${t.name} cannot be used here`);
+      else if (t.name === 'input' && !scope.inputs.has(t.path ?? '')) this.fail(at, `$input.${t.path} has no "input" named ${JSON.stringify(t.path)}`);
+    }
+  }
+
+  params(v: unknown, at: string, scope: Scope): void {
+    if (typeof v === 'string') this.tokens(v, at, scope, true);
+    else if (Array.isArray(v)) v.forEach((e, i) => this.params(e, `${at}.${i}`, scope));
+    else if (isRec(v)) for (const [k, e] of Object.entries(v)) this.params(e, `${at}.${k}`, scope);
+  }
+
+  call(v: unknown, at: string, scope: Scope): void {
+    if (!isRec(v)) { this.fail(at, 'must be { tool, params }'); return; }
+    const tool = this.str(v, 'tool', at, true);
+    if (v.params !== undefined && !isRec(v.params)) this.fail(`${at}.params`, 'must be an object');
+    else this.params(v.params, `${at}.params`, scope);
+    if (tool !== undefined) this.calls.push({ at, tool, params: v.params ?? {} });
+  }
+
+  verb(v: unknown, at: string, allowed: TokenName[]): void {
+    if (!isRec(v)) { this.fail(at, 'must be an object'); return; }
+    this.str(v, 'name', at, true);
+    this.str(v, 'icon', at, false);
+    this.cond(v, at);
+    const inputs = new Set<string>();
+    if (v.input !== undefined) {
+      if (!isRec(v.input)) this.fail(`${at}.input`, 'must be an object of named inputs');
+      else for (const [name, inp] of Object.entries(v.input)) {
+        inputs.add(name);
+        const ia = `${at}.input.${name}`;
+        if (!isRec(inp)) { this.fail(ia, 'must be { prompt, choices?, default? }'); continue; }
+        this.str(inp, 'prompt', ia, true);
+        this.str(inp, 'default', ia, false);
+        const c = inp.choices;
+        if (c !== undefined && !(Array.isArray(c) && c.every(x => typeof x === 'string')) && !(isRec(c) && typeof c.panel === 'string')) {
+          this.fail(`${ia}.choices`, 'must be a list of strings or { panel }');
+        }
+      }
+    }
+    const scope: Scope = { tokens: new Set(allowed), inputs };
+    if (typeof v.do === 'string') this.tokens(v.do, `${at}.do`, scope, false);
+    else if (v.do === undefined) this.fail(at, '"do" is required: a call or a prompt');
+    else this.call(v.do, `${at}.do`, scope);
+    this.path(v, 'result', at, false, true);
+    this.path(v, 'url', at, false, true);
+  }
+
+  item(v: unknown, at: string): void {
+    if (!isRec(v)) { this.fail(at, 'must be an object'); return; }
+    this.path(v, 'id', at, true);
+    if (!Array.isArray(v.fields) || v.fields.length === 0) this.fail(at, '"fields" must list at least one field');
+    else v.fields.forEach((f: unknown, i) => {
+      const fa = `${at}.fields.${i}`;
+      if (!isRec(f)) { this.fail(fa, 'must be { path, as }'); return; }
+      this.path(f, 'path', fa, true, true);
+      const as = this.str(f, 'as', fa, true);
+      if (as !== undefined && !KINDS.has(as)) this.fail(`${fa}.as`, `must be one of ${[...KINDS].join(', ')}`);
+      this.cond(f, fa);
+      this.str(f, 'title', fa, false);
+    });
+    if (v.children !== undefined) {
+      if (!isRec(v.children)) this.fail(`${at}.children`, 'must be { rows, item }');
+      else { this.path(v.children, 'rows', `${at}.children`, true, true); this.item(v.children.item, `${at}.children.item`); }
+    }
+    this.list(v.verbs, `${at}.verbs`, (x, a) => this.verb(x, a, ITEM));
+    if (v.open !== undefined) this.verb(v.open, `${at}.open`, ITEM);
+    this.list(v.links, `${at}.links`, (l, a) => {
+      if (!isRec(l)) { this.fail(a, 'must be { panel, text?, id?, where? }'); return; }
+      this.str(l, 'panel', a, true);
+      this.str(l, 'text', a, false);
+      const id = this.str(l, 'id', a, false);
+      if (id !== undefined) this.tokens(id, `${a}.id`, LINK, true);
+      if (l.where !== undefined) {
+        if (!isRec(l.where)) this.fail(`${a}.where`, 'must map target paths to placeholders');
+        else for (const [p, val] of Object.entries(l.where)) {
+          if (!validPath(p) || p === '') this.fail(`${a}.where`, `${JSON.stringify(p)} is not a path`);
+          if (typeof val !== 'string') this.fail(`${a}.where.${p}`, 'must be a string');
+          else this.tokens(val, `${a}.where.${p}`, LINK, true);
+        }
+      }
+    });
+  }
+
+  list(v: unknown, at: string, each: (x: unknown, at: string) => void): void {
+    if (v === undefined) return;
+    if (!Array.isArray(v)) this.fail(at, 'must be a list');
+    else v.forEach((x, i) => each(x, `${at}.${i}`));
+  }
+
+  panel(v: unknown): void {
+    if (!isRec(v)) { this.fail('', 'a panel must be an object'); return; }
+    const name = this.str(v, 'name', '', true);
+    if (name === '') this.fail('name', 'must not be empty');
+    this.str(v, 'title', '', false);
+    this.str(v, 'icon', '', false);
+    this.str(v, 'absent', '', false);
+    if (v.refresh !== undefined && !(Array.isArray(v.refresh) && v.refresh.every(r => typeof r === 'string'))) this.fail('refresh', 'must be a list of strings');
+    if (!Array.isArray(v.groups) || v.groups.length === 0) this.fail('groups', 'must list at least one group');
+    else v.groups.forEach((g: unknown, i) => {
+      const ga = `groups.${i}`;
+      if (!isRec(g)) { this.fail(ga, 'must be { list, rows, item }'); return; }
+      this.str(g, 'label', ga, false);
+      this.call(g.list, `${ga}.list`, LIST);
+      this.path(g, 'rows', ga, true, true);
+      this.item(g.item, `${ga}.item`);
+    });
+    this.list(v.verbs, 'verbs', (x, a) => this.verb(x, a, PANEL));
+  }
+}
+
+/** The structure alone: synchronous, so a registration is refused on the spot. */
+export function checkStructure(panel: unknown): { problems: Problem[]; calls: Checker['calls'] } {
+  const c = new Checker();
+  c.panel(panel);
+  return { problems: c.problems, calls: c.calls };
+}
+
+// Each call becomes one line of `await tool[name](params)`, every placeholder a declared `any`, so the
+// checker's line numbers lead back to the call. A cast would be refused by the checker's cast gate.
+function source(v: unknown): string {
+  if (typeof v === 'string') return wholeToken(v) ? '__placeholder' : JSON.stringify(v.startsWith('$$') ? v.slice(1) : v);
+  if (Array.isArray(v)) return `[${v.map(source).join(', ')}]`;
+  if (isRec(v)) return `{ ${Object.entries(v).map(([k, e]) => `${JSON.stringify(k)}: ${source(e)}`).join(', ')} }`;
+  return JSON.stringify(v);
+}
+
+async function checkTypes(index: ToolTypeIndex, calls: Checker['calls']): Promise<{ typed: boolean; errors: Problem[] }> {
+  if (calls.length === 0) return { typed: false, errors: [] };
+  const header = ['declare const __placeholder: any;', 'export async function __panel(): Promise<void> {'];
+  const lines = calls.map(c => `  await tool[${JSON.stringify(c.tool)}](${source(c.params)});`);
+  const report = await index.check([...header, ...lines, '}'].join('\n'));
+  const errors = report.diagnostics.map(d => {
+    const call = d.line !== undefined ? calls[d.line - header.length - 1] : undefined;
+    return { at: call?.at ?? '', message: `${d.label}: ${d.message}` };
+  });
+  if (report.omitted) errors.push({ at: '', message: `and ${report.omitted.count} more type errors` });
+  return { typed: report.checked, errors };
+}
+
+/** A call to a tool not registered now cannot be type-checked: it is reported, but does not fail the check,
+ *  since a panel may describe a plugin loaded later. */
+export async function checkPanel(panel: unknown, index: ToolTypeIndex | undefined, known: (tool: string) => boolean): Promise<CheckReport> {
+  const { problems, calls } = checkStructure(panel);
+  if (problems.length > 0 || !index) return { ok: problems.length === 0, typed: false, problems };
+  const unknown = calls.filter(c => !known(c.tool));
+  const { typed, errors } = await checkTypes(index, calls.filter(c => known(c.tool)));
+  const notes = unknown.map(c => ({ at: c.at, message: `tool ${JSON.stringify(c.tool)} is not registered now, so this call was not type-checked` }));
+  return { ok: errors.length === 0, typed, problems: [...errors, ...notes] };
+}
