@@ -5,7 +5,7 @@ import { HookRegistry } from '@matatbread/matbot-core';
 import type { MatbotMachine, Tool, ToolTypeIndex } from '@matatbread/matbot-core';
 import { createToolTypesPlugin } from '@matatbread/matbot-tool-types';
 import { plugin, checkStructure, bindParams, bindPrompt, holds, PanelError } from '@matatbread/matbot-control-ui';
-import type { FrontendControlUI, Panel } from '@matatbread/matbot-control-ui';
+import type { FrontendControlUI, Panel, PanelView } from '@matatbread/matbot-control-ui';
 
 function machine(extra: Record<string, unknown> = {}): { m: MatbotMachine; notes: unknown[]; reg: Map<string, Tool> } {
   const reg = new Map<string, Tool>();
@@ -45,6 +45,68 @@ test('control-ui: its own panels are well formed and registered, with the tool',
   const listed = (events.at(-1) as { value: { panels: Panel[]; registered: string[] } }).value;
   assert.equal(listed.panels.length, 5);
   assert.deepEqual(listed.registered, ['gate_action'], 'only the tools the panels call that are registered now');
+});
+
+test('control-ui: view resolves a panel where its tools are, and run runs a verb by its ref', async () => {
+  const { m, reg } = machine({ Vault: {} });
+  await plugin.setup!(m);
+  const ui = (m as unknown as { FrontendControlUI: FrontendControlUI }).FrontendControlUI;
+  const calls: unknown[] = [];
+  const tool = (name: string, run: (p: Record<string, unknown>) => unknown): void => reg.set(name, {
+    name, description: '', inputSchema: { type: 'object' },
+    executor: { async *execute(p) { calls.push([name, p]); yield { type: 'result', value: run(p as Record<string, unknown>) }; } },
+  });
+  const entries = [
+    { id: 'a', gate: 'fs.read', subject: '/x', effect: 'allow', tags: ['t1', 't2'] },
+    { id: 'b', gate: 'fs.read', subject: '/y', effect: 'deny',  tags: [] },
+    { id: 'c', gate: 'http',    subject: 'h',  effect: 'allow', tags: ['t1'], gone: true },
+  ];
+  tool('things', () => ({ entries }));
+  tool('act', p => ({ said: `did ${String(p.id)} as ${String(p.how)} in ${String(p.session)}` }));
+  ui.register({
+    name: 'things', title: 'Things',
+    groups: [{ list: { tool: 'things' }, rows: 'entries', by: 'gate', item: { id: 'id',
+      fields: [
+        { path: 'subject', as: 'label' }, { path: 'gate', as: 'id' }, { path: 'tags', as: 'badge' },
+        { path: 'gone', as: ['badge', 'strike'], title: 'gone' }, { path: 'effect', as: 'text', when: 'effect=deny' },
+      ],
+      verbs: [
+        { name: 'Only allowed', when: 'effect=allow', do: { tool: 'act', params: { id: '$selected', how: '$row.effect', session: '$session' } }, result: 'said' },
+        { name: 'Ask', do: 'Explain $row.subject' },
+        { name: 'Absent', do: { tool: 'missing' } },
+      ],
+      links: [{ panel: 'things', text: 'Same gate', where: { gate: '$row.gate' } }] } }],
+    verbs: [{ name: 'Choose', input: { which: { prompt: 'Which?', choices: { panel: 'things' } } }, do: 'Pick $input.which' }],
+  });
+  const exec = async (req: Record<string, unknown>): Promise<unknown> => {
+    let last: unknown;
+    for await (const e of reg.get('control_ui')!.executor.execute(req, { session: { id: 's1' }, signal: new AbortController().signal } as never)) last = e;
+    return (last as { value?: unknown; message?: string }).value ?? last;
+  };
+  const view = await exec({ action: 'view', panel: 'things', context: { session: 's1' } }) as PanelView;
+  assert.equal(calls.length, 1, 'the panel and its link counts share one listing');
+  const [g] = view.groups;
+  assert.deepEqual(g!.sections!.map(s => [s.key, s.rows.map(r => r.id)]), [['fs.read', ['a', 'b']], ['http', ['c']]]);
+  const [a, b] = g!.sections![0]!.rows;
+  assert.deepEqual(a!.fields, [
+    { kind: 'label', styles: [], value: '/x' }, { kind: 'badge', styles: [], value: 't1' }, { kind: 'badge', styles: [], value: 't2' },
+  ], 'the section\'s field is left out, and a badge array is one badge each');
+  assert.deepEqual(b!.fields.map(f => f.kind), ['label', 'text'], 'an empty array and a false condition show nothing');
+  assert.deepEqual(g!.sections![1]!.rows[0]!.fields.at(-1), { kind: 'badge', styles: ['strike'], value: 'gone', title: 'gone' });
+  assert.deepEqual(a!.verbs.map(v => v.ref), ['groups.0.item.verbs.0', 'groups.0.item.verbs.1'], 'an unregistered tool\'s verb is not offered');
+  assert.deepEqual(b!.verbs.map(v => v.ref), ['groups.0.item.verbs.1'], 'a verb\'s ref is its place in the description, not in the filtered list');
+  assert.deepEqual(a!.links, [{ panel: 'things', text: 'Same gate', where: { gate: 'fs.read' }, count: 2 }]);
+  assert.deepEqual(view.verbs[0]!.input!.which!.choices, [{ value: 'a', text: '/x' }, { value: 'b', text: '/y' }, { value: 'c', text: 'h' }]);
+
+  const filtered = await exec({ action: 'view', panel: 'things', where: { gate: 'http' } }) as PanelView;
+  assert.deepEqual(filtered.groups[0]!.sections!.map(s => s.key), ['http']);
+
+  assert.deepEqual(await exec({ action: 'run', panel: 'things', verb: 'groups.0.item.verbs.0', selected: 'a', context: { session: 's1' } }),
+    { kind: 'done', message: 'did a as allow in s1' }, '$row is read afresh by listing the verb\'s group');
+  assert.deepEqual(await exec({ action: 'run', panel: 'things', verb: 'groups.0.item.verbs.1', selected: 'c' }), { kind: 'prompt', text: 'Explain "h"' });
+  assert.deepEqual(await exec({ action: 'run', panel: 'things', verb: 'verbs.0', input: { which: 'b' } }), { kind: 'prompt', text: 'Pick "b"' });
+  const err = await exec({ action: 'run', panel: 'things', verb: 'groups.0.item.verbs.2', selected: 'a' }) as { message?: string };
+  assert.match(String(err.message ?? err), /not registered/);
 });
 
 test('control-ui: the structure check names each problem where it is', () => {

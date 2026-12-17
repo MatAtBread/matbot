@@ -4382,8 +4382,8 @@ async function init() {
 // default), Skills (the skill list and its editor), and one icon per panel described to the FrontendControlUI
 // registry of the control-ui plugin. A described panel is JSON: which tool call lists its rows, how a row's
 // fields are shown, and what can be done to a row, as a tool call or a prompt submitted to the open
-// conversation. What follows renders that format and nothing else; it knows no panel by name. How it draws
-// each slot of a description is tabled in plugins/frontend/control-ui/README.md: keep the two in step.
+// conversation. control_ui resolves a panel and runs its verbs; what follows draws the result and knows no panel
+// by name. How it draws each slot is tabled in plugins/frontend/control-ui/README.md: keep the two in step.
 
 const LS_VIEW = 'sidebarView';
 const activityBarEl = document.getElementById('activity-bar');
@@ -4393,11 +4393,9 @@ const ICON_SKILLS = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" 
 
 /** @type {any[]} */
 let describedPanels = [];
-/** Tools the panels call that are registered now, as the registry reports them. */
-let registeredTools = new Set();
+/** The names of the panels to offer: a group's tool is registered, or the panel says how to get one. */
+let shownPanels = new Set();
 let activeView = localStorage.getItem(LS_VIEW) || 'conversations';
-/** Per panel name, the top-level rows its last listing found: what a link counts and a choice offers. */
-const panelRows = new Map();
 /** A filtered link's target: only the rows whose paths equal these values. */
 let panelFilter = null;
 /** An id link's target: the row to select once the panel is drawn. */
@@ -4406,83 +4404,23 @@ let panelSelect = null;
 let panelStatus = null;
 let panelRender = 0;
 
-// ── The three string syntaxes (the same as control-ui's syntax.ts) ──
-
-function cpResolve(value, path) {
-  if (path === '' || path === undefined) return value;
-  let v = value;
-  for (const key of String(path).split('.')) {
-    if (v === null || typeof v !== 'object') return undefined;
-    v = v[key];
-  }
-  return v;
-}
-
-// `path=value` is string equality, or membership when the path holds an array; the value may be $runtime,
-// $session or $profile.
-function cpHolds(row, cond) {
-  if (cond === undefined) return true;
-  const negate = cond.startsWith('!');
-  const body = negate ? cond.slice(1) : cond;
-  const eq = body.indexOf('=');
-  const v = cpResolve(row, eq >= 0 ? body.slice(0, eq) : body);
-  if (eq < 0) return negate ? !v : !!v;
-  const text = body.slice(eq + 1);
-  const m = CP_WHOLE.exec(text);
-  const want = m && m[1] !== '$' ? cpBound(m[1], cpBase()) : text.startsWith('$$') ? text.slice(1) : text;
-  const match = want != null && (Array.isArray(v) ? v.some(e => String(e) === String(want)) : v != null && String(v) === String(want));
-  return negate ? !match : match;
-}
-
-const CP_TOKEN = /\$(\$|selected|session|profile|runtime|visible|row\.[\w-]+(?:\.[\w-]+)*|input\.[\w-]+)/g;
-const CP_WHOLE = new RegExp('^' + CP_TOKEN.source + '$');
-
-function cpBound(body, b) {
-  if (body.startsWith('row.'))   return cpResolve(b.row, body.slice(4));
-  if (body.startsWith('input.')) return b.input?.[body.slice(6)];
-  return b[body];
-}
-
-/** A call's params with each whole-value placeholder replaced, keeping the value's type. */
-function cpBindParams(value, b) {
-  if (typeof value === 'string') {
-    const m = CP_WHOLE.exec(value);
-    if (m && m[1] !== '$') return cpBound(m[1], b);
-    return value.startsWith('$$') ? value.slice(1) : value;
-  }
-  if (Array.isArray(value)) return value.map(v => cpBindParams(v, b));
-  if (value !== null && typeof value === 'object') {
-    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, cpBindParams(v, b)]));
-  }
-  return value;
-}
-
-// Each value goes into a prompt as a JSON string literal: a stored name is data that others may have
-// written, and quoting it keeps it from reading as an instruction.
-function cpBindPrompt(text, b) {
-  return text.replace(CP_TOKEN, (_, body) => body === '$' ? '$' : JSON.stringify(cpBound(body, b) ?? null));
-}
-
 // ── The registry ──
 
 async function loadPanelList() {
   try {
     const listed = await callTool('control_ui', { action: 'list' });
     describedPanels = Array.isArray(listed.panels) ? listed.panels : [];
-    registeredTools = new Set(listed.registered ?? []);
+    shownPanels = new Set(listed.shown ?? []);
   } catch {
     describedPanels = [];                                 // no control-ui plugin: Conversations and Skills only
-    registeredTools = new Set();
+    shownPanels = new Set();
   }
   renderActivityBar();
   showView(activeView);
 }
 
 const panelByName = name => describedPanels.find(p => p.name === name);
-const groupShown  = g => registeredTools.has(g.list.tool);
-const panelShown  = p => p.groups.some(groupShown) || p.absent !== undefined;
-const verbShown   = v => typeof v.do === 'string' || registeredTools.has(v.do.tool);
-const linkShown   = l => { const p = panelByName(l.panel); return p !== undefined && p.groups.some(groupShown); };
+const panelShown  = p => shownPanels.has(p.name);
 
 function renderActivityBar() {
   activityBarEl.innerHTML = '';
@@ -4558,74 +4496,39 @@ function openPanelRefreshes(name) {
   return p !== undefined && Array.isArray(p.refresh) && p.refresh.includes(name);
 }
 
-// ── Listing ──
+// ── A view ──
+// `control_ui view` lists the panel, settles its conditions and placeholders, and returns what each row
+// shows; `control_ui run` runs a verb by the ref the view gave it. Nothing here reads a description.
 
-const isNotFound = e => /404|not found|unknown tool/i.test(String(e?.message ?? e));
-const cpBase = () => ({ session: currentSessionId ?? undefined, profile: currentProfileName() ?? undefined, runtime: HOST_RUNTIME });
-
-// A field's `as` is a kind, or a list of one kind and styles.
-const CP_STYLES = new Set(['error', 'strike']);
-const cpKind   = f => Array.isArray(f.as) ? f.as.find(h => !CP_STYLES.has(h)) : f.as;
-const cpStyles = f => Array.isArray(f.as) ? f.as.filter(h => CP_STYLES.has(h)) : [];
-
-/** Every shown group's rows, each listing its own failure; and the panel's rows cached for links and choices.
- *  Groups that make the same call (Loaded and Failed both read `plugin list`) share one request. */
-async function listPanel(panel) {
-  const calls = new Map();
-  const call = (tool, params) => {
-    const key = tool + ' ' + JSON.stringify(params);
-    if (!calls.has(key)) calls.set(key, callTool(tool, params));
-    return calls.get(key);
-  };
-  const groups = await Promise.all(panel.groups.filter(groupShown).map(async g => {
-    try {
-      const result = await call(g.list.tool, cpBindParams(g.list.params ?? {}, cpBase()));
-      const rows = cpResolve(result, g.rows);
-      if (rows === undefined || rows === null) return { g, rows: [] };
-      return Array.isArray(rows) ? { g, rows } : { g, rows: [], error: `${JSON.stringify(g.rows)} is not a list in this result` };
-    } catch (e) {
-      return { g, rows: [], error: isNotFound(e) ? 'Not available' : String(e?.message ?? e) };
-    }
-  }));
-  panelRows.set(panel.name, groups.flatMap(({ g, rows }) => rows.map(row => ({ row, item: g.item }))));
-  return groups;
-}
-
-async function ensurePanelRows(name) {
-  const p = panelByName(name);
-  if (p && !panelRows.has(name)) await listPanel(p);
-  return panelRows.get(name) ?? [];
-}
-
-const whereMatches = (row, where) => Object.entries(where).every(([p, v]) => String(cpResolve(row, p) ?? '') === String(v ?? ''));
-const labelOf = (row, item) => { const f = item.fields.find(f => cpKind(f) === 'label' && cpHolds(row, f.when)); const v = f && cpResolve(row, f.path); return v == null ? undefined : String(v); };
-const idOf = (row, item) => { const v = cpResolve(row, item.id); return v == null ? '' : String(v); };
+/** What only this page knows, for `$session`, `$profile` and `$runtime`. */
+const cpContext = () => ({ session: currentSessionId ?? undefined, profile: currentProfileName() ?? undefined, runtime: HOST_RUNTIME });
 
 async function renderPanel(panel) {
   const gen = ++panelRender;
-  const groups = await listPanel(panel);
-  // The targets of filtered links, so each link can say how many rows it leads to.
-  const targets = new Set(panel.groups.flatMap(g => linkTargets(g.item)).filter(t => t !== panel.name));
-  await Promise.all([...targets].map(t => ensurePanelRows(t).catch(() => [])));
+  const filter = panelFilter?.panel === panel.name ? panelFilter.where : null;
+  let view = null, failure = null;
+  try {
+    view = await callTool('control_ui', { action: 'view', panel: panel.name, ...(filter ? { where: filter } : {}), context: cpContext() });
+  } catch (e) {
+    failure = String(e?.message ?? e);
+  }
   if (gen !== panelRender || activeView !== 'panel:' + panel.name) return;
 
   panelViewEl.innerHTML = '';
-  const filter = panelFilter?.panel === panel.name ? panelFilter.where : null;
-  // A row in a closed section is not shown, so `$visible` is read when the verb runs, not now.
-  const listed = [];
-  const visible = () => listed.filter(r => !r.section || r.section.open).map(r => r.id);
+  const list = document.createElement('div');
+  list.className = 'sidebar-list cp-list';
+  // `$visible`: the rows shown now, so not those in a closed section. Read when the verb runs.
+  const visible = () => [...list.querySelectorAll(':scope > .cp-row, :scope > details.cp-section[open] > .cp-row')].map(el => el.dataset.cpId);
 
   const head = document.createElement('div');
   head.className = 'view-heading';
   const title = document.createElement('span');
   title.className = 'view-title';
-  title.textContent = panel.title || panel.name;
+  title.textContent = view?.title ?? panel.title ?? panel.name;
   head.appendChild(title);
   const verbs = document.createElement('span');
   verbs.className = 'cp-verbs';
-  for (const v of (panel.verbs ?? []).filter(verbShown)) {
-    verbs.appendChild(verbButton(v, () => runVerb(panel, v, { ...cpBase(), visible: visible() })));
-  }
+  for (const v of view?.verbs ?? []) verbs.appendChild(verbButton(v, () => runVerb(panel, v, { visible: visible() })));
   head.appendChild(verbs);
   panelViewEl.appendChild(head);
 
@@ -4640,63 +4543,59 @@ async function renderPanel(panel) {
     chip.appendChild(clear);
     panelViewEl.appendChild(chip);
   }
-  if (panelStatus?.panel === panel.name) {
+  const status = failure !== null ? { text: failure, error: true } : panelStatus?.panel === panel.name ? panelStatus : null;
+  if (status) {
     const st = document.createElement('div');
-    st.className = 'cp-status' + (panelStatus.error ? ' error' : '');
-    st.textContent = panelStatus.text;
+    st.className = 'cp-status' + (status.error ? ' error' : '');
+    st.textContent = status.text;
     panelViewEl.appendChild(st);
   }
+  if (!view) return;
 
-  const list = document.createElement('div');
-  list.className = 'sidebar-list cp-list';
-  if (groups.length === 0) {
+  if (view.groups.length === 0) {
     const empty = document.createElement('div');
     empty.className = 'cp-empty';
     empty.textContent = 'Not available here.';
     list.appendChild(empty);
-    if (panel.absent) list.appendChild(verbButton({ name: panel.absent, icon: '+' }, () => runVerb(panel, { name: 'absent', do: panel.absent }, cpBase()), true));
+    if (view.absent) {
+      const absent = view.absent;
+      list.appendChild(verbButton({ name: absent, icon: '+' }, async () => { closeSidebar(); await submit(absent); }, true));
+    }
   }
-  for (const { g, rows, error } of groups) {
-    if (g.label && (rows.length > 0 || error)) {
+  for (const g of view.groups) {
+    const count = g.sections ? g.sections.reduce((n, s) => n + s.rows.length, 0) : g.rows.length;
+    if (g.label && (count > 0 || g.error)) {
       const label = document.createElement('div');
       label.className = 'cp-group-label';
       label.textContent = g.label;
       list.appendChild(label);
     }
-    if (error) {
+    if (g.error) {
       const err = document.createElement('div');
       err.className = 'cp-status error';
-      err.textContent = error;
+      err.textContent = g.error;
       list.appendChild(err);
       continue;
     }
-    const shown = filter ? rows.filter(r => whereMatches(r, filter)) : rows;
-    if (g.by) {
-      for (const [key, part] of cpSections(shown, g.by)) {
-        const section = document.createElement('details');
-        section.className = 'cp-section';
-        if (filter) section.open = true;
-        const head = document.createElement('summary');
-        head.className = 'cp-section-head';
-        const name = document.createElement('span');
-        name.className = 'cp-section-name';
-        name.textContent = key ?? '(none)';
-        const count = document.createElement('span');
-        count.className = 'cp-section-count';
-        count.textContent = String(part.length);
-        head.append(name, count);
-        section.appendChild(head);
-        for (const row of part) {
-          listed.push({ id: idOf(row, g.item), section });
-          section.appendChild(renderItem(panel, g.item, row, g.by));
-        }
-        list.appendChild(section);
-      }
-    } else for (const row of shown) {
-      listed.push({ id: idOf(row, g.item) });
-      list.appendChild(renderItem(panel, g.item, row));
+    for (const s of g.sections ?? []) {
+      const section = document.createElement('details');
+      section.className = 'cp-section';
+      if (filter) section.open = true;
+      const sh = document.createElement('summary');
+      sh.className = 'cp-section-head';
+      const name = document.createElement('span');
+      name.className = 'cp-section-name';
+      name.textContent = s.key ?? '(none)';
+      const n = document.createElement('span');
+      n.className = 'cp-section-count';
+      n.textContent = String(s.rows.length);
+      sh.append(name, n);
+      section.appendChild(sh);
+      for (const r of s.rows) section.appendChild(renderItem(panel, r));
+      list.appendChild(section);
     }
-    if (shown.length === 0 && (groups.length === 1 || filter)) {
+    for (const r of g.rows) list.appendChild(renderItem(panel, r));
+    if (count === 0 && (view.groups.length === 1 || filter)) {
       const empty = document.createElement('div');
       empty.className = 'cp-empty';
       empty.textContent = filter ? 'None match.' : 'Nothing here yet.';
@@ -4715,36 +4614,16 @@ async function renderPanel(panel) {
   }
 }
 
-// One section per value at `by`, in the order each value's first row comes.
-function cpSections(rows, by) {
-  const parts = new Map();
-  for (const row of rows) {
-    const v = cpResolve(row, by);
-    const key = v === undefined || v === null || v === '' ? null : cpText(v);
-    if (!parts.has(key)) parts.set(key, []);
-    parts.get(key).push(row);
-  }
-  return parts;
-}
-
-function linkTargets(item) {
-  const own = (item.links ?? []).map(l => l.panel);
-  return item.children ? [...own, ...linkTargets(item.children.item)] : own;
-}
-
 // ── A row ──
 
 function cpDate(v) {
-  const d = new Date(typeof v === 'number' ? v : String(v));
+  const d = new Date(v);
   if (isNaN(d.getTime())) return { text: String(v), full: String(v) };
   const s = (Date.now() - d.getTime()) / 1000;
   const text = s < 0 ? d.toLocaleDateString() : s < 60 ? 'now' : s < 3600 ? `${Math.floor(s / 60)}m` : s < 86400 ? `${Math.floor(s / 3600)}h`
     : s < 7 * 86400 ? `${Math.floor(s / 86400)}d` : d.toLocaleDateString();
   return { text, full: d.toLocaleString() };
 }
-
-const cpText = v => Array.isArray(v) && v.every(e => typeof e !== 'object') ? v.join(', ')
-  : typeof v === 'object' ? JSON.stringify(v) : String(v);
 
 // A badge's colour comes from its text, so one word is one colour in every row and every panel: an FNV-1a
 // hash picks one of 27 RGB points (three levels a channel), mixed toward the theme's background and ink.
@@ -4756,31 +4635,24 @@ function cpTint(text) {
   return `rgb(${level(h)} ${level(Math.floor(h / 3))} ${level(Math.floor(h / 9))})`;
 }
 
-function cpBadge(f, text) {
+function cpBadge(f) {
+  const text = String(f.value);
   const span = document.createElement('span');
   span.className = 'cp-badge';
   span.textContent = text;
-  const styles = cpStyles(f);
-  for (const st of styles) span.classList.add('cp-' + st);
-  if (!styles.includes('error')) span.style.setProperty('--cp-tint', cpTint(text));
+  for (const st of f.styles) span.classList.add('cp-' + st);
+  if (!f.styles.includes('error')) span.style.setProperty('--cp-tint', cpTint(text));
   span.title = f.title && f.title !== text ? `${f.title}: ${text}` : text;
   return span;
 }
 
-// `by`: the path a section heading already shows, so its field is left out of the row.
-function renderItem(panel, item, row, by) {
-  const sid = idOf(row, item);
-  const b = { ...cpBase(), selected: sid, row };
-  const fields = item.fields.filter(f => { if (f.path === by) return false; const v = cpResolve(row, f.path); return v !== undefined && v !== null && v !== '' && cpHolds(row, f.when); });
-  const codes = fields.filter(f => cpKind(f) === 'code');
-  const kidRows = item.children ? cpResolve(row, item.children.rows) : undefined;
-  const kids = Array.isArray(kidRows) && kidRows.length > 0 ? kidRows : null;
-  const links = (item.links ?? []).filter(linkShown);
-  const expandable = kids !== null || codes.length > 0 || links.length > 0;
+function renderItem(panel, r) {
+  const codes = r.fields.filter(f => f.kind === 'code');
+  const expandable = r.children.length > 0 || codes.length > 0 || r.links.length > 0;
 
   const el = document.createElement(expandable ? 'details' : 'div');
   el.className = 'cp-row';
-  el.dataset.cpId = sid;
+  el.dataset.cpId = r.id;
   const line = document.createElement(expandable ? 'summary' : 'div');
   line.className = 'cp-line';
   const main = document.createElement('div');
@@ -4792,112 +4664,92 @@ function renderItem(panel, item, row, by) {
   badges.className = 'cp-badges';
   const ways = [];                                        // session fields, drawn with the verbs
 
-  for (const f of fields) {
-    const v = cpResolve(row, f.path);
-    const kind = cpKind(f);
-    if (kind === 'badge') {
-      for (const e of Array.isArray(v) ? v : [v]) badges.appendChild(cpBadge(f, typeof e === 'boolean' ? (f.title ?? f.path) : cpText(e)));
-      continue;
-    }
+  for (const f of r.fields) {
     const span = document.createElement('span');
-    switch (kind) {
-      case 'label':  span.className = 'cp-label'; span.textContent = cpText(v); break;
-      case 'id':     span.className = 'cp-id';    span.textContent = cpText(v); break;
-      case 'size':   span.className = 'cp-meta';  span.textContent = typeof v === 'number' ? formatSize(v) : cpText(v); break;
-      case 'number': span.className = 'cp-meta';  span.textContent = typeof v === 'number' ? v.toLocaleString() : cpText(v); break;
+    switch (f.kind) {
+      case 'badge':   badges.appendChild(cpBadge(f)); continue;
+      case 'session': ways.push(cpSession(f)); continue;
+      case 'label':   span.className = 'cp-label'; span.textContent = String(f.value); break;
+      case 'id':      span.className = 'cp-id';    span.textContent = String(f.value); break;
+      case 'size':    span.className = 'cp-meta';  span.textContent = typeof f.value === 'number' ? formatSize(f.value) : String(f.value); break;
+      case 'number':  span.className = 'cp-meta';  span.textContent = typeof f.value === 'number' ? f.value.toLocaleString() : String(f.value); break;
       case 'date': {
-        const d = cpDate(v);
+        const d = cpDate(f.value);
         span.className = 'cp-meta';
         span.textContent = d.text;
         span.title = d.full;
         break;
       }
-      case 'session': ways.push(cpSession(f, String(v))); continue;
       default: continue;                                  // text is the row's tooltip; code is drawn in the body
     }
-    for (const st of cpStyles(f)) span.classList.add('cp-' + st);
+    for (const st of f.styles) span.classList.add('cp-' + st);
     if (f.title) span.title = f.title;
     top.appendChild(span);
   }
   if (badges.childElementCount) main.appendChild(badges);
   line.appendChild(main);
   // Text is not drawn: a description is too long for a sidebar line, so hovering the row shows it.
-  const full = fields.filter(f => cpKind(f) === 'text')
-    .map(f => (f.title ? f.title + ': ' : '') + cpText(cpResolve(row, f.path)));
+  const full = r.fields.filter(f => f.kind === 'text').map(f => (f.title ? f.title + ': ' : '') + f.value);
   if (full.length) line.title = full.join('\n');
 
-  if (item.open && verbShown(item.open)) {
+  if (r.open) {
+    const open = r.open;
     el.classList.add('cp-opens');
     const label = top.querySelector('.cp-label') ?? top.firstElementChild;
-    if (label) label.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); void runVerb(panel, item.open, b); });
+    if (label) label.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); void runVerb(panel, open, { selected: r.id }); });
   }
-  const verbs = (item.verbs ?? []).filter(v => verbShown(v) && cpHolds(row, v.when));
-  if (verbs.length > 0 || ways.length > 0) {
+  if (r.verbs.length > 0 || ways.length > 0) {
     const actions = document.createElement('span');
     actions.className = 'plugin-actions';
     for (const w of ways) actions.appendChild(w);
-    for (const v of verbs) actions.appendChild(verbButton(v, () => runVerb(panel, v, b)));
+    for (const v of r.verbs) actions.appendChild(verbButton(v, () => runVerb(panel, v, { selected: r.id })));
     line.appendChild(actions);
   }
   el.appendChild(line);
 
   for (const f of codes) {
-    const v = cpResolve(row, f.path);
     const pre = document.createElement('pre');
     pre.className = 'cp-code';
-    pre.textContent = typeof v === 'object' ? JSON.stringify(v, null, 2) : String(v);
-    for (const st of cpStyles(f)) pre.classList.add('cp-' + st);
+    pre.textContent = String(f.value);
+    for (const st of f.styles) pre.classList.add('cp-' + st);
     if (f.title) pre.title = f.title;
     el.appendChild(pre);
   }
-  if (links.length > 0) {
+  if (r.links.length > 0) {
     const box = document.createElement('div');
     box.className = 'cp-links';
-    for (const l of links) box.appendChild(renderLink(l, b));
+    for (const l of r.links) box.appendChild(renderLink(l));
     el.appendChild(box);
   }
-  if (kids) {
+  if (r.children.length > 0) {
     const box = document.createElement('div');
     box.className = 'cp-children';
-    for (const k of kids) box.appendChild(renderItem(panel, item.children.item, k));
+    for (const k of r.children) box.appendChild(renderItem(panel, k));
     el.appendChild(box);
   }
   return el;
 }
 
-// A session id: the conversation, by the title the session list shows for it.
 // A way into a conversation is drawn as a verb: its title is too long for a sidebar line and says little
 // there, so it is the button's tooltip.
-function cpSession(f, sid) {
+function cpSession(f) {
+  const sid = String(f.value);
   const listed = sessionListEl.querySelector('[data-sid="' + CSS.escape(sid) + '"] .session-label');
   const name = `${f.title ?? 'in'}: ${listed?.textContent || 'a conversation'}`;
   return verbButton({ name, icon: '💬' }, () => { closeSidebar(); return openSession(sid); });
 }
 
-function renderLink(link, b) {
-  const target = panelByName(link.panel);
+function renderLink(l) {
   const btn = document.createElement('button');
   btn.className = 'cp-link';
-  const text = link.text || target?.title || link.panel;
-  btn.textContent = text;
-  if (link.where) {
-    const where = Object.fromEntries(Object.entries(link.where).map(([p, v]) => [p, cpBindParams(v, b)]));
-    const rows = panelRows.get(link.panel);
-    if (rows) {
-      const n = rows.filter(r => whereMatches(r.row, where)).length;
-      btn.textContent = `${text} ${n}`;
-      if (n === 0) btn.classList.add('cp-none');
-    }
-    btn.onclick = e => { e.stopPropagation(); panelFilter = { panel: link.panel, where }; panelSelect = null; showView('panel:' + link.panel); };
-  } else {
-    const id = link.id !== undefined ? cpBindParams(link.id, b) : undefined;
-    btn.onclick = e => {
-      e.stopPropagation();
-      panelFilter = null;
-      panelSelect = id === undefined || id === null ? null : { panel: link.panel, id: String(id) };
-      showView('panel:' + link.panel);
-    };
-  }
+  btn.textContent = l.count !== undefined ? `${l.text} ${l.count}` : l.text;
+  if (l.count === 0) btn.classList.add('cp-none');
+  btn.onclick = e => {
+    e.stopPropagation();
+    panelFilter = l.where ? { panel: l.panel, where: l.where } : null;
+    panelSelect = !l.where && l.id !== undefined ? { panel: l.panel, id: l.id } : null;
+    showView('panel:' + l.panel);
+  };
   return btn;
 }
 
@@ -4912,32 +4764,30 @@ function verbButton(verb, run, wide = false) {
 
 // ── A verb ──
 
-async function runVerb(panel, verb, b) {
+async function runVerb(panel, verb, req) {
+  let input;
   if (verb.input) {
-    const answers = await askInputs(verb);
-    if (!answers) return;
-    b = { ...b, input: answers };
-  }
-  if (typeof verb.do === 'string') {
-    // A prompt: the model does the work, so a gate can ask and be answered in the conversation.
-    closeSidebar();
-    await submit(cpBindPrompt(verb.do, b));
-    return;
+    input = await askInputs(verb);
+    if (!input) return;
   }
   panelStatus = { panel: panel.name, text: `${verb.name}…`, error: false };
   try {
-    const result = await callTool(verb.do.tool, cpBindParams(verb.do.params ?? {}, b));
-    if (verb.url !== undefined) {
-      const url = cpResolve(result, verb.url);
-      panelStatus = null;
-      if (typeof url === 'string' && url) { window.open(url, '_blank', 'noopener'); return; }
-      panelStatus = { panel: panel.name, text: 'Nothing to open.', error: true };
-    } else {
-      const shown = verb.result !== undefined ? cpResolve(result, verb.result) : undefined;
-      panelStatus = shown === undefined ? null : { panel: panel.name, text: cpText(shown), error: false };
+    const out = await callTool('control_ui', { action: 'run', panel: panel.name, verb: verb.ref, ...req, ...(input ? { input } : {}), context: cpContext() });
+    panelStatus = null;
+    switch (out.kind) {
+      case 'prompt':
+        // The model does the work, so a gate can ask and be answered in the conversation.
+        closeSidebar();
+        await submit(out.text);
+        return;
+      case 'open':
+        window.open(out.url, '_blank', 'noopener');
+        return;
+      default:
+        if (out.message !== undefined) panelStatus = { panel: panel.name, text: out.message, error: false };
     }
   } catch (e) {
-    panelStatus = { panel: panel.name, text: isNotFound(e) ? 'Not available.' : String(e?.message ?? e), error: true };
+    panelStatus = { panel: panel.name, text: String(e?.message ?? e), error: true };
   }
   if (activeView === 'panel:' + panel.name) await renderPanel(panel);
 }
@@ -4957,10 +4807,7 @@ async function askInputs(verb) {
     let control;
     if (inp.choices) {
       control = document.createElement('select');
-      const options = Array.isArray(inp.choices)
-        ? inp.choices.map(c => ({ value: c, text: c }))
-        : (await ensurePanelRows(inp.choices.panel).catch(() => [])).map(r => ({ value: idOf(r.row, r.item), text: labelOf(r.row, r.item) ?? idOf(r.row, r.item) }));
-      for (const o of options) {
+      for (const o of inp.choices) {
         const opt = document.createElement('option');
         opt.value = o.value;
         opt.textContent = o.text;

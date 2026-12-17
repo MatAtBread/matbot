@@ -87,6 +87,56 @@ export interface Link {
   where?: Record<Path, string>;
 }
 
+// ── A view: a panel as `control_ui view` resolves it, for a frontend to draw without reading the description ──
+
+/** What only the frontend knows, for `$session`, `$profile` and `$runtime`. */
+export interface ViewContext { session?: string; profile?: string; runtime?: string }
+
+/** A shown field. `value` is text, but a date, size or number keeps a number to format; code is pretty-printed. */
+export interface FieldView { kind: FieldKind; styles: FieldStyle[]; value: string | number; title?: string }
+
+export interface InputView { prompt: string; choices?: { value: string; text: string }[]; default?: string }
+
+/** A verb whose tool is registered. `ref` is its place in the description: give it back to `run`. */
+export interface VerbView { ref: string; name: string; icon?: string; input?: Record<string, InputView> }
+
+/** A filtered link, with how many rows it leads to; or one leading to a row by id. */
+export interface LinkView { panel: string; text: string; where?: Record<string, string>; count?: number; id?: string }
+
+export interface RowView {
+  id:       string;
+  fields:   FieldView[];
+  verbs:    VerbView[];
+  open?:    VerbView;
+  links:    LinkView[];
+  children: RowView[];
+}
+
+/** A shown group. Its rows, or with `by` its sections (`rows` then empty); `error` when its listing failed. */
+export interface GroupView {
+  label?:    string;
+  error?:    string;
+  rows:      RowView[];
+  sections?: { key: string | null; rows: RowView[] }[];
+}
+
+export interface PanelView {
+  name:    string;
+  title:   string;
+  icon?:   string;
+  verbs:   VerbView[];
+  /** Only the shown groups; none, and `absent` is set, when no group's tool is registered. */
+  groups:  GroupView[];
+  absent?: string;
+  where?:  Record<string, string>;
+}
+
+/** What running a verb came to: a prompt for the frontend to submit, a URL to open, or done. */
+export type RunOutcome =
+  | { kind: 'prompt'; text: string }
+  | { kind: 'open'; url: string }
+  | { kind: 'done'; message?: string };
+
 /** One thing wrong with a description: where (`groups.0.item.verbs.1.do`), and what. */
 export interface Problem {
   at:      string;
@@ -136,7 +186,11 @@ declare module '@matatbread/matbot-plugin-api' {
     control_ui:
       // `registered`: which of the tools the panels call are registered now, so a frontend outside this process
       // can hide a group, verb or panel whose tool is absent without probing for it.
-      | ToolContract<{ panels: Panel[]; registered: string[] }, { action: 'list' }>
-      | ToolContract<CheckReport,         { action: 'check'; panel: unknown }>;
+      // `shown`: the names of panels with a group whose tool is registered, or an `absent` prompt.
+      | ToolContract<{ panels: Panel[]; registered: string[]; shown: string[] }, { action: 'list' }>
+      | ToolContract<CheckReport, { action: 'check'; panel: unknown }>
+      | ToolContract<PanelView,   { action: 'view'; panel: string; where?: Record<string, string>; context?: ViewContext }>
+      | ToolContract<RunOutcome,  { action: 'run'; panel: string; verb: string; selected?: string; input?: Record<string, string>;
+                                    visible?: string[]; context?: ViewContext }>;
   }
 }

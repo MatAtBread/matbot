@@ -21,16 +21,22 @@ services.mounted.observe({ key: 'FrontendControlUI', replay: true }, m => {
 A registration under a name already registered replaces it; withdrawing it restores the earlier one. Each
 change is a `RegistryChange` notification with `registry: 'panels'`.
 
-The `control_ui` tool has two actions:
+The `control_ui` tool has four actions:
 
-- `list`: every panel, and `registered`, the tools those panels call that are registered now.
+- `list`: every panel; `registered`, the tools those panels call that are registered now; and `shown`, the
+  panels a frontend offers (rule 1).
 - `check`: checks a description's structure, and each tool call against the live tool types when
   tool-types is loaded.
+- `view`: one panel resolved for drawing (see [Views](#views-what-a-frontend-draws)).
+- `run`: runs one of a view's verbs.
+
+A frontend needs only `list`, `view` and `run`: it draws views and never reads a description.
 
 Contents:
 
 - [Why descriptions](#why-descriptions)
 - [The grammar](#the-grammar)
+- [Views: what a frontend draws](#views-what-a-frontend-draws)
 - [Slots, and how frontend-web draws them](#slots-and-how-frontend-web-draws-them)
 - [Writing and checking a description](#writing-and-checking-a-description)
 - [Limits](#limits)
@@ -178,17 +184,50 @@ fields with opposite conditions, one with the style and one without.
   data from storage that others may have written, and quoting keeps it from reading as an instruction.
 - **In `Link`** placeholders resolve against the source row; `where` keys are paths in the target's rows.
 
-### Rules every frontend follows
+### Rules a view follows
+
+`view` and `run` apply these, so a frontend gets them without implementing them.
 
 1. A group is shown only if its `list.tool` is registered. A panel is shown if any group is; if none is
    and `absent` is set, it shows only the `absent` prompt, as a verb.
 2. A verb on an item is an item verb, one on the panel a panel verb: placement is the only distinction. A
    verb whose call names an unregistered tool is hidden; a prompt verb always shows.
-3. After a verb's call succeeds the panel re-queries. `refresh` is for changes made elsewhere.
-4. A link to an unregistered panel is hidden. A `where` link shows its match count when the target's rows
-   are loaded. An `id` link searches every level of the target.
+3. After a verb's call succeeds the frontend asks for the view again. `refresh` is for changes made elsewhere.
+4. A link to an unregistered panel is hidden. A `where` link carries its match count. An `id` link leads to
+   a row at any level of the target.
 5. A field whose value is missing, `null` or `""`, or whose `when` does not hold, is not shown.
 6. A failure is shown with its text; a missing tool is "not available". Nothing is retried.
+
+## Views: what a frontend draws
+
+`control_ui view` takes `{ panel, where?, context? }`. `context` is what only the frontend knows:
+`{ session, profile, runtime }`, for those placeholders. The tool lists the panel where its tools are, as the
+caller (each call goes through the tool's own gates), making each distinct call once however many groups
+and links share it. It returns:
+
+```ts
+interface PanelView { name; title; icon?; verbs: VerbView[]; groups: GroupView[]; absent?; where? }
+interface GroupView { label?; error?; rows: RowView[]; sections?: { key: string | null; rows: RowView[] }[] }
+interface RowView   { id; fields: FieldView[]; verbs: VerbView[]; open?: VerbView; links: LinkView[]; children: RowView[] }
+interface FieldView { kind: FieldKind; styles: FieldStyle[]; value: string | number; title? }
+interface VerbView  { ref; name; icon?; input?: Record<string, { prompt; choices?: { value; text }[]; default? }> }
+interface LinkView  { panel; text; where?: Record<string, string>; count?: number; id? }
+```
+
+Only shown things are in it: groups and verbs whose tools are registered, fields that are present and whose
+`when` holds (without the field a section heading shows), verbs whose `when` holds. A badge array is one
+field each. A date, size or number keeps a number for the frontend to format; code comes pretty-printed;
+everything else is text. A `choices: { panel }` input comes with that panel's rows as its choices.
+
+`control_ui run` takes `{ panel, verb, selected?, input?, visible?, context? }`, where `verb` is the
+`ref` the view gave, `selected` the row's id, and `visible` the ids of the rows the frontend shows now. A
+verb using `$row` gets the row afresh, by listing its group. It returns one of:
+
+- `{ kind: 'prompt', text }`: the prompt with its placeholders bound, for the frontend to submit.
+- `{ kind: 'open', url }`: the value at the verb's `url`, to open.
+- `{ kind: 'done', message? }`: the value at the verb's `result`, if any, to show.
+
+A failure of either is an error with its text.
 
 ## Slots, and how frontend-web draws them
 
@@ -271,9 +310,10 @@ links can be expanded (a `<details>` with a ▸): those are drawn only when it i
 | Slot | frontend-web |
 |---|---|
 | `input` | A modal form, one field per input: a select for `choices`, otherwise a required text box; `default` fills it. Cancel abandons the verb. |
-| `choices: { panel }` | The other panel's rows: each row's `id` as the value, its first shown `label` as the text. |
-| `do` as a prompt | Closes the drawer on a narrow screen and submits the prompt to the open conversation, creating one if none is open. |
-| `do` as a call | Calls the tool, showing "*name*…" in the status line, then redraws the panel. |
+| `choices: { panel }` | The other panel's rows: each row's `id` as the value, its first shown `label` as the text (resolved by `view`). |
+| any verb | Shows "*name*…" in the status line and asks `control_ui run`. |
+| `do` as a prompt | Closes the drawer on a narrow screen and submits the prompt `run` returns to the open conversation, creating one if none is open. |
+| `do` as a call | When `run` returns, redraws the panel. |
 | `result` | The value at that path, as the status line. Without `result`, the status clears. |
 | `url` | Opens the value at that path in a new tab; "Nothing to open." if there is none. |
 
@@ -350,9 +390,14 @@ type-only import of another plugin's package would break the type-check of anyon
 An arm's params type is also a pattern, not the whole input, so the compiler holds `tool` and `action` and
 little more. `check` does the rest against the live contracts.
 
-**Why `control_ui list` reports `registered`.** A page outside the process cannot see the tool registry,
-and probing an absent tool can hang during boot. With `registered` it hides an absent group, verb or link
-without probing.
+**Why `control_ui list` reports `registered` and `shown`.** A page outside the process cannot see the tool
+registry, and probing an absent tool can hang during boot. With `shown` it offers only the panels it can
+draw, without probing.
+
+**Why views are resolved in the tool.** Every frontend would otherwise carry its own copy of path
+resolution, conditions, placeholder binding, sections and link counts, and the copies would drift. A link's
+count means listing another panel, which is cheaper where the tools are, and a panel is one call to trace.
+The view says what each thing is and never where it goes: that stays the frontend's.
 
 **Why media needed no hint of its own.** `url_for_resource` finds a name as a file id in any namespace, so
 an attachment's id gets its `/files/session-media/` path like any workspace file.
