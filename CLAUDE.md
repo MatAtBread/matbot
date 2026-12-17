@@ -236,7 +236,7 @@ The reasoning behind the rules, moved here from this file unchanged. A reference
 ## Changelog
 
 `CHANGELOG.md` records **functional** changes only. Omit stylistic, refactoring, docs-only merges.
-It holds the current minor series; the previous ones are in `docs/CHANGELOG-v0.4.md`, linked from its
+It holds the current minor series; the previous ones are in `docs/CHANGELOG-v0.<minor>.md`, linked from its
 foot.
 
 **Sections:** one `## <version>` per release, newest first; work not yet versioned goes under

@@ -1,6 +1,6 @@
 {
   "name": "@matatbread/matbot-web-bundle",
-  "version": "0.5.5",
+  "version": "0.6.0",
   "engines": {
     "node": ">=24.0.0"
   },
