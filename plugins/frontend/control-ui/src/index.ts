@@ -60,12 +60,13 @@ class Registry implements FrontendControlUI {
   }
 }
 
-function controlUiTool(registry: FrontendControlUI): Tool<ToolResultOf<'control_ui'>> {
+function controlUiTool(registry: FrontendControlUI, tools: MatbotMachine['tools']): Tool<ToolResultOf<'control_ui'>> {
   return {
     name: 'control_ui',
     description:
       'The panels a frontend shows beside the conversation, each a JSON description of how to list some ' +
-      'tool\'s results and what can be done to a row. list: every registered panel. check: whether a panel ' +
+      'tool\'s results and what can be done to a row. list: every registered panel, and which of the tools they ' +
+      'call are registered now. check: whether a panel ' +
       'description is valid, its structure and, where the tool types are loaded, each tool call it makes.',
     inputSchema: {
       type: 'object',
@@ -79,7 +80,12 @@ function controlUiTool(registry: FrontendControlUI): Tool<ToolResultOf<'control_
       async *execute(input) {
         const req = input as { action: 'list' } | { action: 'check'; panel: unknown };
         switch (req.action) {
-          case 'list':  yield { type: 'result', value: { panels: registry.list() } }; return;
+          case 'list': {
+            const panels = registry.list();
+            const named = new Set(panels.flatMap(p => checkStructure(p).calls.map(c => c.tool)));
+            yield { type: 'result', value: { panels, registered: [...named].filter(t => tools.resolve(t) !== null) } };
+            return;
+          }
           case 'check': yield { type: 'result', value: await registry.check(req.panel) }; return;
           default:      yield { type: 'error', message: `Unknown action ${JSON.stringify((req as { action: unknown }).action)}: use list or check` };
         }
@@ -94,6 +100,6 @@ export const plugin: MatbotPluginSpec = {
     const registry = new Registry(services);
     for (const panel of OWN_PANELS) registry.register(panel);
     await services.register('FrontendControlUI', registry);
-    services.tools.register(controlUiTool(registry));
+    services.tools.register(controlUiTool(registry, services.tools));
   },
 };

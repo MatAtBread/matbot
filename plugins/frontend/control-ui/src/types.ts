@@ -51,11 +51,14 @@ export interface Item<C extends Call = Call> {
   open?:     Verb<C>;
 }
 
-export type FieldKind = 'label' | 'id' | 'text' | 'badge' | 'date' | 'size' | 'number' | 'code';
+// `session` is a session id, which a frontend shows as a way into that conversation: no tool opens one.
+export type FieldKind = 'label' | 'id' | 'text' | 'badge' | 'date' | 'size' | 'number' | 'code' | 'session';
+export type FieldStyle = 'error' | 'strike';
 
 export interface Field {
   path:   Path;
-  as:     FieldKind;
+  // One kind, alone or in a list with styles: ['label', 'strike'].
+  as:     FieldKind | (FieldKind | FieldStyle)[];
   when?:  Cond;
   title?: string;
 }
@@ -130,7 +133,9 @@ declare module '@matatbread/matbot-plugin-api' {
   }
   interface ToolContracts {
     control_ui:
-      | ToolContract<{ panels: Panel[] }, { action: 'list' }>
+      // `registered`: which of the tools the panels call are registered now, so a frontend outside this process
+      // can hide a group, verb or panel whose tool is absent without probing for it.
+      | ToolContract<{ panels: Panel[]; registered: string[] }, { action: 'list' }>
       | ToolContract<CheckReport,         { action: 'check'; panel: unknown }>;
   }
 }

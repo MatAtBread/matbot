@@ -15,11 +15,21 @@ churn and less likely to affect a consumer who doesn't use them.
 
 - **`control-ui` (new): panels as JSON descriptions, for any frontend.** The `FrontendControlUI` service holds
   descriptions of a panel beside the conversation: which tool call lists its rows, how each row's fields are
-  shown (`label`, `id`, `badge`, `date`, `size`, …), and what can be done to a row, as a tool call or a prompt
+  shown (`label`, `id`, `badge`, `date`, `size`, …, with the styles `error` and `strike`), and what can be done to a row, as a tool call or a prompt
   submitted to the session. A description registered later under the same name replaces the earlier one
   until it is withdrawn. The `control_ui` tool lists them and checks one, its structure and, with tool-types
-  loaded, each call against the tool's contract. It describes plugins, permissions, triggers and files itself.
+  loaded, each call against the tool's contract. It describes plugins, permissions, triggers, files and
+  attachments itself; an attachment's row links to the conversation it was attached in.
   See docs/PLUGIN-UI.md.
+- **`frontend-web`: an icon strip beside the sidebar, as VS Code's.** Conversations is the first icon and the
+  default; Skills has its own, with the skill list and editor; and each panel the control-ui plugin describes
+  has one, drawn from its description: rows with their fields, the row's verbs on hover, inputs in a form,
+  and links that open another panel filtered to the rows they count, or with one row selected. Without
+  control-ui the strip holds Conversations and Skills.
+- **`frontend-web`: the built-in Workspace and Plugins sections are removed**, with the per-tool trigger
+  modal, in favour of control-ui's Files, Plugins and Triggers panels. The page no longer re-lists the
+  workspace after every turn, or lists plugins and triggers at boot. Uploading to the workspace from the
+  sidebar and sharing a file with another profile go with them, for now (docs/PLUGIN-UI.md).
 
 ## 0.6.1
 

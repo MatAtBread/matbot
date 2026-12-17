@@ -5,7 +5,7 @@ This is a [matbot](https://github.com/MatAtBread/matbot) plugin.
 It offers `FrontendControlUI`, a registry of JSON panel descriptions: how to list some tool's results, how
 each row's fields are shown, and what can be done to a row (a tool call, or a prompt submitted to the
 session, so a gate can ask). A frontend renders them however suits it; a plugin, or a supplementary one,
-registers them. It registers four of its own: plugins, permissions, triggers and files.
+registers them. It registers five of its own: plugins, permissions, triggers, files and attachments.
 
 ```ts
 services.mounted.observe({ key: 'FrontendControlUI', replay: true }, m => {

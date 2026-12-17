@@ -2,15 +2,16 @@ import type { ToolTypeIndex } from '@matatbread/matbot-plugin-api';
 import type { CheckReport, Problem } from './types.js';
 import { parseCond, scan, validPath, wholeToken, type TokenName } from './syntax.js';
 
-const KINDS = new Set(['label', 'id', 'text', 'badge', 'date', 'size', 'number', 'code']);
+const KINDS  = new Set(['label', 'id', 'text', 'badge', 'date', 'size', 'number', 'code', 'session']);
+const STYLES = new Set(['error', 'strike']);
 
 // Which placeholders a place may use: a panel verb has no row, an item verb has no $visible, a list call has
 // neither, and $input only where the verb declares that input.
 interface Scope { tokens: ReadonlySet<TokenName>; inputs: ReadonlySet<string> }
-const LIST:  Scope = { tokens: new Set(['session', 'profile']), inputs: new Set() };
-const PANEL: TokenName[] = ['session', 'profile', 'visible', 'input'];
-const ITEM:  TokenName[] = ['selected', 'row', 'session', 'profile', 'input'];
-const LINK:  Scope = { tokens: new Set(['selected', 'row', 'session', 'profile']), inputs: new Set() };
+const LIST:  Scope = { tokens: new Set(['session', 'profile', 'runtime']), inputs: new Set() };
+const PANEL: TokenName[] = ['session', 'profile', 'runtime', 'visible', 'input'];
+const ITEM:  TokenName[] = ['selected', 'row', 'session', 'profile', 'runtime', 'input'];
+const LINK:  Scope = { tokens: new Set(['selected', 'row', 'session', 'profile', 'runtime']), inputs: new Set() };
 
 type Rec = Record<string, unknown>;
 const isRec = (v: unknown): v is Rec => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -36,7 +37,7 @@ class Checker {
 
   cond(o: Rec, at: string): void {
     const v = this.str(o, 'when', at, false);
-    if (v !== undefined && !parseCond(v)) this.fail(`${at}.when`, `${JSON.stringify(v)} is not a condition: "path", "!path" or "path=value"`);
+    if (v !== undefined && !parseCond(v)) this.fail(`${at}.when`, `${JSON.stringify(v)} is not a condition: "path", "!path", "path=value" or "!path=value", where value may be $runtime, $session or $profile`);
   }
 
   tokens(text: string, at: string, scope: Scope, whole: boolean): void {
@@ -100,8 +101,7 @@ class Checker {
       const fa = `${at}.fields.${i}`;
       if (!isRec(f)) { this.fail(fa, 'must be { path, as }'); return; }
       this.path(f, 'path', fa, true, true);
-      const as = this.str(f, 'as', fa, true);
-      if (as !== undefined && !KINDS.has(as)) this.fail(`${fa}.as`, `must be one of ${[...KINDS].join(', ')}`);
+      this.hints(f.as, `${fa}.as`);
       this.cond(f, fa);
       this.str(f, 'title', fa, false);
     });
@@ -126,6 +126,16 @@ class Checker {
         }
       }
     });
+  }
+
+  hints(v: unknown, at: string): void {
+    const kinds = `one of ${[...KINDS].join(', ')}`;
+    if (v === undefined) { this.fail(at, '"as" is required'); return; }
+    if (typeof v === 'string') { if (!KINDS.has(v)) this.fail(at, `must be ${kinds}`); return; }
+    if (!Array.isArray(v)) { this.fail(at, `must be ${kinds}, or a list of one of them and styles`); return; }
+    const bad = v.filter(h => typeof h !== 'string' || (!KINDS.has(h) && !STYLES.has(h)));
+    if (bad.length) this.fail(at, `${bad.map(h => JSON.stringify(h)).join(', ')}: each must be ${kinds}, or a style: ${[...STYLES].join(', ')}`);
+    else if (v.filter(h => KINDS.has(h as string)).length !== 1) this.fail(at, `must hold exactly one kind: ${[...KINDS].join(', ')}`);
   }
 
   list(v: unknown, at: string, each: (x: unknown, at: string) => void): void {

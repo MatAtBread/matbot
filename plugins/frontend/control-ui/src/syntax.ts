@@ -16,24 +16,36 @@ export function validPath(path: string): boolean {
 
 export interface ParsedCond { path: string; negate: boolean; equals?: string }
 
+// A condition's value may be one of these: what the frontend knows without a row.
+export const COND_TOKENS: ReadonlySet<TokenName> = new Set(['runtime', 'session', 'profile']);
+
 export function parseCond(cond: string): ParsedCond | undefined {
-  const eq = cond.indexOf('=');
-  if (eq >= 0) {
-    const path = cond.slice(0, eq);
-    return path !== '' && validPath(path) ? { path, negate: false, equals: cond.slice(eq + 1) } : undefined;
-  }
   const negate = cond.startsWith('!');
-  const path = negate ? cond.slice(1) : cond;
-  return path !== '' && validPath(path) ? { path, negate } : undefined;
+  const body = negate ? cond.slice(1) : cond;
+  const eq = body.indexOf('=');
+  const path = eq >= 0 ? body.slice(0, eq) : body;
+  if (path === '' || !validPath(path)) return undefined;
+  if (eq < 0) return { path, negate };
+  const equals = body.slice(eq + 1);
+  if (equals.startsWith('$') && !equals.startsWith('$$')) {
+    const t = wholeToken(equals);
+    if (!t || !COND_TOKENS.has(t.name)) return undefined;
+  }
+  return { path, negate, equals };
 }
 
-export function holds(row: unknown, cond: string | undefined): boolean {
+/** `path=value` is string equality, or membership when the path holds an array. */
+export function holds(row: unknown, cond: string | undefined, b: Bindings = {}): boolean {
   if (cond === undefined) return true;
   const c = parseCond(cond);
   if (!c) return false;
   const v = resolve(row, c.path);
-  if (c.equals !== undefined) return v !== undefined && v !== null && String(v) === c.equals;
-  return c.negate ? !v : !!v;
+  if (c.equals === undefined) return c.negate ? !v : !!v;
+  const t = wholeToken(c.equals);
+  const want = t ? bound(t, b) : c.equals.startsWith('$$') ? c.equals.slice(1) : c.equals;
+  const match = want !== undefined && want !== null
+    && (Array.isArray(v) ? v.some(e => String(e) === String(want)) : v !== undefined && v !== null && String(v) === String(want));
+  return c.negate ? !match : match;
 }
 
 export interface Bindings {
@@ -43,13 +55,14 @@ export interface Bindings {
   profile?:  string;
   visible?:  string[];
   input?:    Record<string, string>;
+  runtime?:  string;
 }
 
-export type TokenName = 'selected' | 'row' | 'session' | 'profile' | 'visible' | 'input';
+export type TokenName = 'selected' | 'row' | 'session' | 'profile' | 'runtime' | 'visible' | 'input';
 
 export interface Token { name: TokenName; path?: string }
 
-const TOKEN = /\$(\$|selected|session|profile|visible|row\.[\w-]+(?:\.[\w-]+)*|input\.[\w-]+)/g;
+const TOKEN = /\$(\$|selected|session|profile|runtime|visible|row\.[\w-]+(?:\.[\w-]+)*|input\.[\w-]+)/g;
 const WHOLE = new RegExp(`^${TOKEN.source}$`);
 
 function token(body: string): Token {
@@ -81,6 +94,7 @@ function bound(t: Token, b: Bindings): unknown {
     case 'row':      return resolve(b.row, t.path ?? '');
     case 'session':  return b.session;
     case 'profile':  return b.profile;
+    case 'runtime':  return b.runtime;
     case 'visible':  return b.visible;
     case 'input':    return b.input?.[t.path ?? ''];
     default:         return undefined;

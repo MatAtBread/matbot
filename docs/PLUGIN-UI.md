@@ -124,7 +124,7 @@ interface Item {
 
 interface Field {
   path:   Path;
-  as:     FieldKind;
+  as:     FieldKind | (FieldKind | FieldStyle)[];   // one kind, alone or listed with styles
   when?:  Cond;                  // shown only when this holds
   title?: string;                // a badge's text when the value is a boolean; a tooltip otherwise
 }
@@ -137,7 +137,12 @@ type FieldKind =
   | 'date'                       // ISO string or epoch ms, shown relative or local
   | 'size'                       // bytes, shown as KB / MB
   | 'number'
-  | 'code';                      // preformatted
+  | 'code'                       // preformatted
+  | 'session';                   // a session id: a way into that conversation, which no tool can open
+
+type FieldStyle =
+  | 'error'                      // something went wrong: a plugin that failed to load
+  | 'strike';                    // present but unusable: a plugin for another runtime
 
 interface Verb {
   name:    string;
@@ -184,8 +189,13 @@ resolves to undefined, and a field that resolves to undefined is not shown. Arra
 
 ### Cond
 
-`"path"` (truthy), `"!path"` (falsy), or `"path=value"` (string-equal). No `&&`: a verb that needs two
-conditions is a sign the panel is outgrowing the format.
+`"path"` (truthy), `"!path"` (falsy), `"path=value"` (string-equal, or contains when the path holds an
+array) and `"!path=value"`. The value may be `$runtime`, `$session` or `$profile`, the placeholders known
+without a row: `"!matbotRuntime=$runtime"` holds for a plugin that cannot run here. No `&&`: a verb that
+needs two conditions is a sign the panel is outgrowing the format.
+
+A style that depends on the row is two fields with opposite conditions, one with the style and one
+without.
 
 ### Placeholders
 
@@ -195,6 +205,7 @@ conditions is a sign the panel is outgrowing the format.
 | `$row.<path>` | any value in the row |
 | `$session` | the current session id (the chat, in telegram) |
 | `$profile` | the current profile name |
+| `$runtime` | the host's runtime, `node` or `browser` |
 | `$visible` | the ids of the rows shown now; panel verbs only |
 | `$input.<name>` | the answer to that input |
 | `$$` | a literal `$` |
@@ -297,13 +308,28 @@ The easy route first; removing the existing hand-built panels from frontend-web 
 
 1. **One new plugin**, `@matatbread/matbot-control-ui` in `plugins/frontend/control-ui` (a bridge between
    frontends rather than a frontend), offers `FrontendControlUI` (`register` → `withdraw`, `list`, `get`,
-   `check`) and the `control_ui` tool (`list`, `check`), and registers four descriptions of its own: plugins,
-   gates, triggers, files. A change is a `RegistryChange` with `registry: 'panels'`. *Done.*
-2. **frontend-web** gains the icon strip, defaulting to Conversations, plus one icon per described panel,
-   rendered from the description. It reads the registry through the `control_ui` tool, over the `/tools`
-   route it already has, and re-reads on a `panels` `RegistryChange`: no route of its own.
-3. **Skills is a special case**: an icon that lists the skills and opens the existing skill editor.
-4. The existing sidebar sections stay until the described panels replace them.
+   `check`) and the `control_ui` tool (`list`, `check`), and registers five descriptions of its own: plugins,
+   gates, triggers, files, media (attachments, opened through `url_for_resource`, which finds a media id too). A change is a `RegistryChange` with `registry: 'panels'`. *Done.*
+2. **frontend-web** has the icon strip inside its sidebar, so the narrow-screen drawer and the resizer are
+   unchanged: Conversations first and the default, then Skills, then one icon per described panel whose tools
+   are registered (or which has an `absent` prompt). The renderer in app.js knows no panel by name. It reads
+   the registry through `control_ui list`, over the `/tools` route it already has; `list` also reports
+   which of the tools the panels call are registered now, so a page outside the process hides an absent
+   group, verb or link without probing for it. It re-reads on a `panels` or `tools` `RegistryChange`, and
+   redraws the open panel on an `ItemChange` or `RegistryChange` its `refresh` names. A filtered link shows
+   its count and opens the target filtered, with a chip to clear it; an id link opens the target with that
+   row selected and its parents expanded. Inputs are a modal form. *Done.*
+3. **Skills is a special case**: its own icon, holding the existing skill list and editor. *Done.*
+4. *Done.* The built-in Workspace and Plugins sections are gone from frontend-web, and the per-tool
+   trigger modal with them: the Files, Plugins and Triggers panels replace them. What they did that no
+   description can yet say:
+   - **Upload.** The Workspace heading's button and the drop onto the section wrote files with
+     `workspace_action write`. An input that takes a file, not text, would bring it back. Attaching to the
+     conversation still works.
+   - **Sharing a file with another profile, and marking one shared in as read-only.** Both are the
+     profiles plugin's, so they are a supplementary description's to add, as for sessions.
+   - **The dot on a file changed since it was opened.** That is state the frontend kept, not a field of a row.
+   - **A structured trigger editor.** The Triggers panel changes a trigger by prompt.
 
 ## Open questions
 

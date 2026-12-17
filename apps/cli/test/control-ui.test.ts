@@ -35,9 +35,16 @@ test('control-ui: its own panels are well formed and registered, with the tool',
   const { m, reg } = machine();
   await plugin.setup!(m);
   const ui = (m as unknown as { FrontendControlUI: FrontendControlUI }).FrontendControlUI;
-  assert.deepEqual(ui.list().map(p => p.name), ['plugins', 'gates', 'triggers', 'files']);
+  assert.deepEqual(ui.list().map(p => p.name), ['plugins', 'gates', 'triggers', 'files', 'media']);
   for (const p of ui.list()) assert.deepEqual(checkStructure(p).problems, [], p.name);
   assert.ok(reg.has('control_ui'));
+
+  reg.set('gate_action', { name: 'gate_action', description: '', inputSchema: { type: 'object' }, executor: { async *execute() {} } });
+  const events = [];
+  for await (const e of reg.get('control_ui')!.executor.execute({ action: 'list' }, {} as never)) events.push(e);
+  const listed = (events.at(-1) as { value: { panels: Panel[]; registered: string[] } }).value;
+  assert.equal(listed.panels.length, 5);
+  assert.deepEqual(listed.registered, ['gate_action'], 'only the tools the panels call that are registered now');
 });
 
 test('control-ui: the structure check names each problem where it is', () => {
@@ -54,6 +61,13 @@ test('control-ui: the structure check names each problem where it is', () => {
     ['groups.0.rows', 'groups.0.item.fields.0.as']);
   assert.deepEqual(at(panel({ groups: [{ list: { tool: 't' }, rows: '', item: { ...item, fields: [{ path: 'x', as: 'badge', when: '!' }] } }] })),
     ['groups.0.item.fields.0.when']);
+  const fields = (...fs: unknown[]): Record<string, unknown> => panel({ groups: [{ list: { tool: 't' }, rows: '', item: { ...item, fields: fs } }] });
+  assert.deepEqual(at(fields({ path: 'x', as: ['label', 'strike', 'error'] }, { path: 'y', as: ['text'] })), []);
+  assert.deepEqual(at(fields({ path: 'x', as: ['strike'] }, { path: 'y', as: ['label', 'id'] }, { path: 'z', as: ['label', 'bold'] }, { path: 'w', as: 'strike' })),
+    ['groups.0.item.fields.0.as', 'groups.0.item.fields.1.as', 'groups.0.item.fields.2.as', 'groups.0.item.fields.3.as'],
+    'exactly one kind, and only known styles');
+  assert.deepEqual(at(fields({ path: 'x', as: 'label', when: '!rt=$runtime' }, { path: 'y', as: 'label', when: 'rt=$selected' })),
+    ['groups.0.item.fields.1.when'], 'a condition compares with what is known without a row');
 });
 
 test('control-ui: a later registration replaces, and withdrawing it restores the earlier', async () => {
@@ -61,10 +75,11 @@ test('control-ui: a later registration replaces, and withdrawing it restores the
   await plugin.setup!(m);
   const ui = (m as unknown as { FrontendControlUI: FrontendControlUI }).FrontendControlUI;
   notes.length = 0;
+  const shield = ui.get('gates')!.icon;
   const theme = ui.register({ ...ui.get('gates')!, icon: '🔒' });
   assert.equal(ui.get('gates')?.icon, '🔒');
   theme.withdraw();
-  assert.equal(ui.get('gates')?.icon, '🛡');
+  assert.equal(ui.get('gates')?.icon, shield);
   const own = ui.register(panel() as unknown as Panel);
   own.withdraw();
   own.withdraw();
@@ -82,6 +97,11 @@ test('control-ui: placeholders keep their type in params and are quoted in promp
   assert.equal(holds({ effect: 'deny' }, 'effect=deny'), true);
   assert.equal(holds({ enabled: false }, '!enabled'), true);
   assert.equal(holds({}, 'enabled'), false);
+  assert.equal(holds({ effect: 'deny' }, '!effect=deny'), false);
+  assert.equal(holds({ rt: ['node', 'browser'] }, 'rt=browser'), true, 'membership in an array');
+  assert.equal(holds({ rt: ['browser'] }, '!rt=$runtime', { runtime: 'node' }), true);
+  assert.equal(holds({ rt: ['node'] }, '!rt=$runtime', { runtime: 'node' }), false);
+  assert.equal(holds({ price: '$5' }, 'price=$$5'), true);
 });
 
 test('control-ui: check type-checks each call against the live tool types', { timeout: 120000 }, async () => {

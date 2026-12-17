@@ -25,7 +25,11 @@ const plugins: Panel<TypedCall> = {
           links: [{ panel: 'triggers', text: 'Triggers', where: { 'invoke.tool': '$selected' } }] } } } },
     { label: 'Failed', list: { tool: 'plugin', params: { action: 'list' } }, rows: 'failed',
       item: { id: 'specifier',
-        fields: [{ path: 'name', as: 'label' }, { path: 'specifier', as: 'id' }, { path: 'error', as: 'text' }],
+        fields: [
+          { path: 'name', as: ['label', 'error'] },
+          { path: 'specifier', as: 'id' },
+          { path: 'error', as: ['text', 'error'] },
+        ],
         verbs: [
           { name: 'Retry', icon: '↻', do: 'Reload the plugin $selected' },
           { name: 'Remove', icon: '×', do: 'Remove the plugin $selected' },
@@ -33,9 +37,11 @@ const plugins: Panel<TypedCall> = {
     { label: 'Available', list: { tool: 'plugin', params: { action: 'discover_local' } }, rows: '',
       item: { id: 'specifier',
         fields: [
-          { path: 'name', as: 'label' },
+          { path: 'name', as: 'label', when: 'matbotRuntime=$runtime' },
+          { path: 'name', as: ['label', 'strike'], when: '!matbotRuntime=$runtime', title: 'cannot run here' },
           { path: 'version', as: 'badge' },
           { path: 'configuredVia', as: 'badge', when: 'configuredVia', title: 'configured' },
+          { path: 'matbotRuntime', as: 'badge', when: '!matbotRuntime=$runtime' },
           { path: 'description', as: 'text' },
         ],
         verbs: [{ name: 'Add', icon: '+', when: '!configuredVia', do: 'Add the plugin $selected' }] } },
@@ -45,7 +51,7 @@ const plugins: Panel<TypedCall> = {
 };
 
 const gates: Panel = {
-  name: 'gates', title: 'Permissions', icon: '🛡',
+  name: 'gates', title: 'Permissions', icon: '🛡️',
   groups: [{ list: { tool: 'gate_action', params: { action: 'list' } }, rows: 'entries',
     item: { id: 'id',
       fields: [
@@ -60,7 +66,7 @@ const gates: Panel = {
     { name: 'Clear shown', icon: '×', do: { tool: 'gate_action', params: { action: 'clear', ids: '$visible' } }, result: 'message' },
     { name: 'Session answers', icon: '⚙',
       input: { store: { prompt: 'Keep "for this session" answers in', choices: ['memory', 'settings'] } },
-      do: { tool: 'gate_action', params: { action: 'session-store', store: '$input.store' } } },
+      do: { tool: 'gate_action', params: { action: 'session-store', store: '$input.store' } }, result: 'message' },
   ],
 };
 
@@ -98,10 +104,10 @@ const files: Panel = {
     item: { id: 'name',
       fields: [
         { path: 'name', as: 'label' },
-        { path: 'mimeType', as: 'badge' },
         { path: 'size', as: 'size' },
         { path: 'createdAt', as: 'date' },
-        { path: 'originalName', as: 'text', when: 'originalName' },
+        { path: 'mimeType', as: 'text' },
+        { path: 'originalName', as: 'text', when: 'originalName', title: 'uploaded as' },
       ],
       open: { name: 'Open', do: { tool: 'url_for_resource', params: { name: '$selected' } }, url: 'url' },
       verbs: [
@@ -110,4 +116,25 @@ const files: Panel = {
       ] } }],
 };
 
-export const OWN_PANELS: Panel[] = [plugins, gates, triggers, files];
+const media: Panel = {
+  name: 'media', title: 'Attachments', icon: '📎',
+  absent: 'Install the media plugin, @matatbread/matbot-media-query',
+  refresh: ['files'],
+  groups: [{ list: { tool: 'media_action', params: { action: 'query' } }, rows: 'items',
+    item: { id: 'id',
+      fields: [
+        { path: 'originalName', as: 'label', when: 'originalName' },
+        { path: 'id', as: 'label', when: '!originalName' },
+        { path: 'size', as: 'size' },
+        { path: 'createdAt', as: 'date' },
+        { path: 'mimeType', as: 'text' },
+        { path: 'sessionId', as: 'session', title: 'attached in' },
+      ],
+      // url_for_resource finds a name in any namespace, so a media id gets its /files/session-media/ path.
+      open: { name: 'Open', do: { tool: 'url_for_resource', params: { name: '$selected' } }, url: 'url' },
+      verbs: [
+        { name: 'Delete', icon: '×', do: { tool: 'media_action', params: { action: 'delete', id: '$selected' } } },
+      ] } }],
+};
+
+export const OWN_PANELS: Panel[] = [plugins, gates, triggers, files, media];

@@ -27,6 +27,7 @@ import '@matatbread/matbot-triggers';                 // trigger_action
 import '@matatbread/matbot-tool-workspace';           // workspace_action
 import '@matatbread/matbot-storage-profiles';         // profile_action, share
 import '@matatbread/matbot-media-query';              // media_action
+import '@matatbread/matbot-control-ui';               // control_ui
 import type {} from '../src/contracts.js';            // url_for_resource (this package's own; plugin.ts is Node)
 
 import type { ToolContracts, ToolProxy, ToolResultFor } from '@matatbread/matbot-plugin-api';

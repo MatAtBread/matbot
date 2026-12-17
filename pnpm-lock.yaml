@@ -328,6 +328,9 @@ importers:
 
   plugins/frontend/web:
     devDependencies:
+      '@matatbread/matbot-control-ui':
+        specifier: workspace:^
+        version: link:../control-ui
       '@matatbread/matbot-core':
         specifier: workspace:^
         version: link:../../../core
