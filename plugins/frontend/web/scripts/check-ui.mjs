@@ -9,7 +9,7 @@
 // check that is not about them. Each of those packages is graded properly by its own `typecheck`
 // script, under its own options. This gate's business is `static/`, so that is what it reports.
 import { spawnSync } from 'node:child_process';
-import { dirname, resolve } from 'node:path';
+import { dirname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here      = dirname(fileURLToPath(import.meta.url));
@@ -36,7 +36,7 @@ const mine = [];
 let keeping = true;
 for (const l of lines) {
   const m = diagnostic.exec(l);
-  if (m !== null)            keeping = resolve(staticDir, m[1]).startsWith(`${staticDir}/`);
+  if (m !== null)            keeping = resolve(staticDir, m[1]).startsWith(`${staticDir}${sep}`);
   else if (/^\s/.test(l))    { if (keeping) mine.push(l); continue; }
   else                       keeping = true;
   if (keeping) mine.push(l);

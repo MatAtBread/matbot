@@ -4468,7 +4468,7 @@ function showView(key) {
     b.setAttribute('aria-selected', String(on));
   }
   const view = panel ? 'panel' : key;
-  for (const v of document.querySelectorAll('#sidebar-body > .sidebar-view')) v.hidden = v.dataset.view !== view;
+  for (const v of /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('#sidebar-body > .sidebar-view'))) v.hidden = v.dataset.view !== view;
   if (panel) void renderPanel(panel);
 }
 
@@ -4804,6 +4804,7 @@ function verbButton(verb, run, wide = false) {
 
 // ── A verb ──
 
+/** @param {{ selected?: string, visible?: string[], key?: string | null, where?: Record<string, string> }} req */
 async function runVerb(panel, verb, req) {
   let input;
   if (verb.input) {
