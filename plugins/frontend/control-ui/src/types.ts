@@ -1,6 +1,6 @@
 import type { ToolContract, ToolContracts } from '@matatbread/matbot-plugin-api';
 
-// The grammar of docs/PLUGIN-UI.md. Plain JSON: a model writes most of these, and every frontend parses them.
+// The grammar of this plugin's README. Plain JSON: a model writes most of these, and every frontend parses them.
 
 /** Dot-separated keys into a value; `""` is the value itself. */
 export type Path = string;

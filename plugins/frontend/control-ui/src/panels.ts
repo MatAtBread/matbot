@@ -12,9 +12,10 @@ const plugins: Panel<TypedCall> = {
       item: { id: 'name',
         fields: [
           { path: 'name', as: 'label' },
-          { path: 'version', as: 'badge' },
+          { path: 'version', as: 'id' },
+          { path: 'types', as: 'badge' },
+          { path: 'displaced', as: ['badge', 'strike'], title: 'another plugin now provides' },
           { path: 'description', as: 'text' },
-          { path: 'specifier', as: 'id' },
         ],
         verbs: [
           { name: 'Reload', icon: '↻', do: 'Reload the plugin $selected' },
@@ -106,7 +107,7 @@ const files: Panel = {
         { path: 'name', as: 'label' },
         { path: 'size', as: 'size' },
         { path: 'createdAt', as: 'date' },
-        { path: 'mimeType', as: 'text' },
+        { path: 'mimeType', as: 'badge' },
         { path: 'originalName', as: 'text', when: 'originalName', title: 'uploaded as' },
       ],
       open: { name: 'Open', do: { tool: 'url_for_resource', params: { name: '$selected' } }, url: 'url' },
@@ -127,7 +128,7 @@ const media: Panel = {
         { path: 'id', as: 'label', when: '!originalName' },
         { path: 'size', as: 'size' },
         { path: 'createdAt', as: 'date' },
-        { path: 'mimeType', as: 'text' },
+        { path: 'mimeType', as: 'badge' },
         { path: 'sessionId', as: 'session', title: 'attached in' },
       ],
       // url_for_resource finds a name in any namespace, so a media id gets its /files/session-media/ path.

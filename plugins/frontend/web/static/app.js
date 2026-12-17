@@ -4378,11 +4378,12 @@ async function init() {
 
 // ── Activity bar and described panels ───────────────────────────────────────────
 //
-// The icon strip chooses what the column beside it shows: Conversations (the sections above, and the
+// The icon strip chooses what the column beside it shows: Conversations (the session list, and the
 // default), Skills (the skill list and its editor), and one icon per panel described to the FrontendControlUI
-// registry of the control-ui plugin (docs/PLUGIN-UI.md). A described panel is JSON: which tool call lists its
-// rows, how a row's fields are shown, and what can be done to a row, as a tool call or a prompt submitted to
-// the open conversation. What follows renders that format and nothing else; it knows no panel by name.
+// registry of the control-ui plugin. A described panel is JSON: which tool call lists its rows, how a row's
+// fields are shown, and what can be done to a row, as a tool call or a prompt submitted to the open
+// conversation. What follows renders that format and nothing else; it knows no panel by name. How it draws
+// each slot of a description is tabled in plugins/frontend/control-ui/README.md: keep the two in step.
 
 const LS_VIEW = 'sidebarView';
 const activityBarEl = document.getElementById('activity-bar');
@@ -4710,6 +4711,27 @@ function cpDate(v) {
 const cpText = v => Array.isArray(v) && v.every(e => typeof e !== 'object') ? v.join(', ')
   : typeof v === 'object' ? JSON.stringify(v) : String(v);
 
+// A badge's colour comes from its text, so one word is one colour in every row and every panel: an FNV-1a
+// hash picks one of 27 RGB points (three levels a channel), mixed toward the theme's background and ink.
+function cpTint(text) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
+  h >>>= 0;
+  const level = n => [0, 128, 255][n % 3];
+  return `rgb(${level(h)} ${level(Math.floor(h / 3))} ${level(Math.floor(h / 9))})`;
+}
+
+function cpBadge(f, text) {
+  const span = document.createElement('span');
+  span.className = 'cp-badge';
+  span.textContent = text;
+  const styles = cpStyles(f);
+  for (const st of styles) span.classList.add('cp-' + st);
+  if (!styles.includes('error')) span.style.setProperty('--cp-tint', cpTint(text));
+  span.title = f.title && f.title !== text ? `${f.title}: ${text}` : text;
+  return span;
+}
+
 function renderItem(panel, item, row) {
   const sid = idOf(row, item);
   const b = { ...cpBase(), selected: sid, row };
@@ -4730,16 +4752,21 @@ function renderItem(panel, item, row) {
   const top = document.createElement('div');
   top.className = 'cp-top';
   main.appendChild(top);
+  const badges = document.createElement('div');
+  badges.className = 'cp-badges';
+  const ways = [];                                        // session fields, drawn with the verbs
 
   for (const f of fields) {
     const v = cpResolve(row, f.path);
     const kind = cpKind(f);
-    const span = document.createElement(kind === 'text' ? 'div' : 'span');
+    if (kind === 'badge') {
+      for (const e of Array.isArray(v) ? v : [v]) badges.appendChild(cpBadge(f, typeof e === 'boolean' ? (f.title ?? f.path) : cpText(e)));
+      continue;
+    }
+    const span = document.createElement('span');
     switch (kind) {
       case 'label':  span.className = 'cp-label'; span.textContent = cpText(v); break;
       case 'id':     span.className = 'cp-id';    span.textContent = cpText(v); break;
-      case 'badge':  span.className = 'cp-badge'; span.textContent = typeof v === 'boolean' ? (f.title ?? f.path) : cpText(v); break;
-      case 'text':   span.className = 'cp-text';  span.textContent = cpText(v); break;
       case 'size':   span.className = 'cp-meta';  span.textContent = typeof v === 'number' ? formatSize(v) : cpText(v); break;
       case 'number': span.className = 'cp-meta';  span.textContent = typeof v === 'number' ? v.toLocaleString() : cpText(v); break;
       case 'date': {
@@ -4749,15 +4776,16 @@ function renderItem(panel, item, row) {
         span.title = d.full;
         break;
       }
-      case 'session': cpSession(span, String(v)); break;
-      default: continue;                                  // code is drawn in the body, below
+      case 'session': ways.push(cpSession(f, String(v))); continue;
+      default: continue;                                  // text is the row's tooltip; code is drawn in the body
     }
     for (const st of cpStyles(f)) span.classList.add('cp-' + st);
-    if (f.title && kind !== 'badge' && kind !== 'text') span.title = f.title;
-    (kind === 'text' ? main : top).appendChild(span);
+    if (f.title) span.title = f.title;
+    top.appendChild(span);
   }
+  if (badges.childElementCount) main.appendChild(badges);
   line.appendChild(main);
-  // A secondary line is cut to the width of the list; hovering the row shows it whole.
+  // Text is not drawn: a description is too long for a sidebar line, so hovering the row shows it.
   const full = fields.filter(f => cpKind(f) === 'text')
     .map(f => (f.title ? f.title + ': ' : '') + cpText(cpResolve(row, f.path)));
   if (full.length) line.title = full.join('\n');
@@ -4768,9 +4796,10 @@ function renderItem(panel, item, row) {
     if (label) label.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); void runVerb(panel, item.open, b); });
   }
   const verbs = (item.verbs ?? []).filter(v => verbShown(v) && cpHolds(row, v.when));
-  if (verbs.length > 0) {
+  if (verbs.length > 0 || ways.length > 0) {
     const actions = document.createElement('span');
     actions.className = 'plugin-actions';
+    for (const w of ways) actions.appendChild(w);
     for (const v of verbs) actions.appendChild(verbButton(v, () => runVerb(panel, v, b)));
     line.appendChild(actions);
   }
@@ -4801,15 +4830,12 @@ function renderItem(panel, item, row) {
 }
 
 // A session id: the conversation, by the title the session list shows for it.
-function cpSession(span, sid) {
-  span.className = 'cp-session';
+// A way into a conversation is drawn as a verb: its title is too long for a sidebar line and says little
+// there, so it is the button's tooltip.
+function cpSession(f, sid) {
   const listed = sessionListEl.querySelector('[data-sid="' + CSS.escape(sid) + '"] .session-label');
-  span.textContent = listed?.textContent || 'conversation';
-  span.addEventListener('click', e => {
-    e.preventDefault(); e.stopPropagation();
-    closeSidebar();
-    void openSession(sid);
-  });
+  const name = `${f.title ?? 'in'}: ${listed?.textContent || 'a conversation'}`;
+  return verbButton({ name, icon: '💬' }, () => { closeSidebar(); return openSession(sid); });
 }
 
 function renderLink(link, b) {
