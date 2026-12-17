@@ -443,9 +443,10 @@ export function assembleMachine(opts: AssembleOptions): AssembledMachine {
   };
 
   // Services a plugin registers after boot are resolved live, per turn.
-  const makeRunner = (store: Store<Session>, extra?: { appender?: SessionAppender }): SessionRunner => createSessionRunner({
+  const makeRunner = (store: Store<Session>, extra?: { appender?: SessionAppender; announce?: true }): SessionRunner => createSessionRunner({
     store,
     ...(extra?.appender !== undefined ? { appender: extra.appender } : {}),
+    ...(extra?.announce !== undefined ? { notifier: () => services.Notifier } : {}),
     resolveProvider,
     tools,
     hooks,
@@ -461,7 +462,8 @@ export function assembleMachine(opts: AssembleOptions): AssembledMachine {
     loadPlugin:     services.loadPlugin.bind(services),
     unloadPlugin:   services.unloadPlugin.bind(services),
   });
-  runner = makeRunner(sessions);
+  // Only the machine's runner tells of its sessions' busy edges: an ephemeral run's are in a store nobody shows.
+  runner = makeRunner(sessions, { announce: true });
 
   // Seeded rather than carried by configured plugins: `gate_action` because a minimal install's first act
   // (adding a plugin or provider) is gated, so inspecting an answer cannot depend on a config line.

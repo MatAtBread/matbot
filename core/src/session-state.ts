@@ -127,7 +127,15 @@ export interface SessionState {
   wake:        (() => void) | undefined;
   // Writes from outside the turns (`SessionRunner.write`), waiting for a moment no turn holds the session.
   writes:      Array<() => Promise<void>>;
+  // What the last `SessionBusy` announced, so an edge is told once.
+  announced:   boolean;
 }
+
+// A turn's work: one running, waiting, beside the session, or its reply still to place. Not `running`: the
+// pump also runs to apply a write from outside the turns (a session marked read, a rename), which is no
+// turn and nothing a Stop could stop. A reader that caught one mid-write read busy.
+export const isBusy = (s: SessionState): boolean =>
+  s.current !== undefined || s.queue.length > 0 || s.parallel.size > 0 || s.merges.length > 0;
 
 export interface Sink {
   push(ev: PipelineEvent): void;

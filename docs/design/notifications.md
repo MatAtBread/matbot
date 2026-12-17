@@ -97,7 +97,9 @@ that yields nothing, making "cannot watch" indistinguishable from "nothing chang
 what it likes and publishes onto the bus, which `MatbotServices` already makes easy.
 
 The one exception is `session-busy`: it replays current state on connect, which the bus refuses to
-carry, so the frontend keeps it as its own SSE event.
+carry, so the frontend keeps it as its own SSE event. What drives it is on the bus: the runner announces
+each session's busy↔idle edge as a `SessionBusy` (identity only), and the frontend re-reads `status()` and
+pushes the value.
 
 **Distributed is left open, not built.** A registered `Notifier` may forward off-box; it stamps
 `instance` on ingress and must not re-forward a foreign `instance` — that is the loop break.

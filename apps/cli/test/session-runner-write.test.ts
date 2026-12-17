@@ -261,3 +261,35 @@ test('a write that arrives while the pump writes another is not left behind', { 
   assert.equal(runner.status(session.id).busy, false, 'and the pump went idle with nothing left');
 });
 
+
+// A write is no turn, and a Stop has nothing to stop in one. A page marking the session it shows as read
+// asked whether that session was busy at the same moment, read `busy` mid-write, and was never told
+// otherwise: nothing announces the end of a write.
+test('a session is not busy while a write of it is applied', { timeout: 10000 }, async () => {
+  const session = createSession();
+  const { store, runner } = setup(session);
+  const entered = gate();
+  const release = gate();
+  const write = runner.write(session.id, async () => {
+    entered.open();
+    await release.wait;
+    return appendMarker(store, session.id, 'w1')();
+  }, 'lost');
+  await entered.wait;
+  assert.deepEqual(runner.status(session.id), { busy: false, running: false, queued: 0, parallel: 0, prompting: false });
+  release.open();
+  await write.done;
+});
+
+test('a turn is busy, and stays busy while a write queued behind it waits', { timeout: 10000 }, async () => {
+  const session = createSession();
+  const { store, runner, holdTurn } = setup(session);
+  const turn = await holdTurn(session.id, 'first');
+  const write = runner.write(session.id, appendMarker(store, session.id, 'w1'), 'lost');
+  assert.equal(runner.status(session.id).busy, true);
+  assert.equal(runner.status(session.id).running, true);
+  turn.release();
+  await turn.idle;
+  await write.done;
+  assert.equal(runner.status(session.id).busy, false);
+});

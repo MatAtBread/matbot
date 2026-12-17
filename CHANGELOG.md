@@ -52,6 +52,9 @@ churn and less likely to affect a consumer who doesn't use them.
   final reply (whole, its thinking included) as messages, with the rest of the span wrapped in one
   `matbot-trail` marker that no model is sent; markers in the span are placed in their own right. `full`
   (the default) is unchanged.
+- **`SessionBusy` notification: the runner announces each session's busy↔idle edge.** Identity only
+  (`sessionId`); a consumer re-reads `status()`. Raised by the machine's runner wherever busy can change, so
+  every change is told, whatever caused it.
 - **`SessionRunner.stop`** ends the running turn and the queue and leaves parallel turns running, where
   `abort` ends those too.
 - **A permission can be given "for this turn"** (#127). `PermissionContext.turn` names the turn an act is
@@ -77,6 +80,9 @@ churn and less likely to affect a consumer who doesn't use them.
 
 ### Bug fixes
 
+- A write of a session from outside its turns (`SessionRunner.write`: a session marked read, a rename) no
+  longer makes `status()` report it busy or running. It is no turn and nothing a Stop could stop, and a
+  reader that caught one mid-way read busy.
 - A parallel turn whose reply is followed by a marker (one a `followup` hook returned, say) is no longer
   placed with a "(No reply — …)" note after its answer: the reply is the span's last assistant message, not
   its last message. The same search keeps a `conclusion` reply out of the trail it would otherwise be
@@ -117,10 +123,14 @@ churn and less likely to affect a consumer who doesn't use them.
   shows "Detaching…" until it lands, and a click meanwhile stops the turn instead. Not while a prompt is
   showing. The detached turn moves into a parallel pane with its own ■, and when it settles the
   conversation is redrawn from the store, its work folded into a collapsed "Working" block.
-- **`frontend-web`: the busy flag (Stop) of the session in view is the server's, read back on every change.**
-  A status from the stream, opening a session and redrawing it each read `GET /sessions/:id`, and only the
-  answer to the latest read is applied, so an earlier answer arriving late cannot put back a busy the
-  session has left. Stop stayed up on an idle session when a detached turn landed with nothing else running.
+- **`frontend-web`: busy is pushed at every change the runner announces, and the page never asks.** The
+  server broadcasts `session-busy` from each `SessionBusy` rather than from the turns it submitted, so a turn
+  started any other way (a robo-submit, a job's append, a detached turn landing) is shown busy and then idle.
+  `/events` opens with one `{ snapshot: [...] }` frame of every busy session, which a page puts in place of
+  what it held, so a reconnect clears what went idle meanwhile. The page applies each push as it comes; it no
+  longer reads `GET /sessions/:id`, and the session list's busy and waiting dots follow the stream rather
+  than the list's `state`. The transports lose `sessionBusy`. Stop stayed up on an idle session when a page
+  read busy back mid-change.
 - **`gate-fs-node`: a directory's own answer says it covers nothing in it** (#127). Asked about a directory,
   the choices for the path itself read "…the directory /home/me itself, not anything in it": "read /home/me"
   read as the files in it, so an answer meant for a walk allowed only the listing of its top, and every

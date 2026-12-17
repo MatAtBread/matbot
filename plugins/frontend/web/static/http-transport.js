@@ -8,14 +8,14 @@
 //   hostRuntime                                    -> 'node' | 'browser'  which runtime the UI is on
 //   callTool(name, input)                          -> Promise<any>     buffered tool call (throws on error)
 //   createSession({ status }?)                     -> Promise<{ id }>   status 'archived' creates it hidden
-//   sessionBusy(id)                                -> Promise<boolean>
 //   submit(sid, { content, provider, concatQueue, mode }) -> Promise<{ queued, traceId }>  (throws on failure)
 //   sessionEvents(sid, signal)                     -> AsyncIterable<PipelineEvent>   all turn output for the session
 //   answerPrompt(sid, body)                        -> Promise<void>    body = { answer } | { cancel: true }
 //   answerEnv(sid, body)                           -> Promise<void>    body = { callId, ok, value } | { callId, ok:false, error }
 //   abort(sid, traceId?)                           -> Promise<void>  (traceId: that parallel turn only; else everything)
 //   stop(sid)                                      -> Promise<void>  the running turn and the queue, not parallel turns
-//   statusEvents(signal)                           -> AsyncIterable<{ sessionId, busy, prompting }>
+//   statusEvents(signal)                           -> AsyncIterable<{ snapshot: [{ sessionId, busy, prompting }] } | { sessionId, busy, prompting }>
+//                                                     a snapshot of every busy session on (re)connect, then each change
 //   notifications(signal)                          -> AsyncIterable<Notification>
 //   openFile(namespace, path)                      -> void
 
@@ -95,13 +95,6 @@
       body: JSON.stringify(opts?.status === undefined ? {} : { status: opts.status }),
     });
     return r.json();
-  }
-
-  async function sessionBusy(id) {
-    try {
-      const r = await apiFetch('/sessions/' + id);
-      return r.ok ? (await r.json()).busy : false;
-    } catch { return false; }
   }
 
   // Fire-and-forget enqueue: the turn's output arrives over sessionEvents(), not here. Throws on a
@@ -334,7 +327,7 @@
 
   window.matbotTransport = {
     hostRuntime: 'node',
-    callTool, createSession, sessionBusy, submit,
+    callTool, createSession, submit,
     sessionEvents, answerPrompt, answerEnv, abort, stop, statusEvents, notifications, openFile, mediaUrl,
   };
 })();

@@ -183,7 +183,11 @@ There is no cursor — the server does not yet emit `id:` lines or honour `Last-
 must reconcile:
 
 1. Render from committed history **before** subscribing. `session_action { action: 'get' }` for the
-   messages, `GET /sessions/:id` for the authoritative busy flag.
+   messages. The busy flag comes from the global stream: `session-busy` opens with a snapshot of every busy
+   session (`{ snapshot: [...] }`), which replaces what you held, then pushes each change as the runner
+   announces it, in order. Apply each as it comes and never ask: a read races the pushes, and its answer can
+   describe a moment already past with nothing after it to correct it. (`GET /sessions/:id` still answers
+   `{ busy }`, for a client with no stream.)
 2. Tag rendered turns with their `traceId`, and make the replayed `queued` **adopt** an existing element
    rather than drawing a second one. History and the stream both carry the running turn's user message;
    whichever arrives first should win, and the other should be a no-op.
@@ -360,8 +364,10 @@ five are the load-bearing ones:
    hung turn, because it is indistinguishable from a decision.
 4. **Replay the running turn on subscribe** — the in-flight delta, in order, after committed history ends.
    Without it a client that reconnects mid-turn has a gap it cannot even see.
-5. **Expose committed history and an authoritative busy flag.** Reconciliation is a re-read; if there is
-   nothing to re-read, the client's only recovery is a full page reload.
+5. **Expose committed history, and push busy as it changes.** Reconciliation of history is a re-read; if
+   there is nothing to re-read, the client's only recovery is a full page reload. Busy is the opposite: it is
+   pushed at every edge the runner announces (`SessionBusy`), with a snapshot on connect, so the client never
+   reads it back.
 
 matbot's own answers are in `plugins/frontend/web/src/server.ts`, and the reasoning for each is in the
 comments beside them.

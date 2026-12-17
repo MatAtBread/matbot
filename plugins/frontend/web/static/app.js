@@ -672,18 +672,6 @@ async function apiGetSession(id)  {
 }
 function markShown(id) { if (shownNow(id)) void apiGetSession(id); }
 document.addEventListener('visibilitychange', () => { if (currentSessionId) markShown(currentSessionId); });
-async function apiSessionBusy(id) { return T.sessionBusy(id); }
-// The busy flag of the session in view is the runner's, read from the server, and never inferred from what
-// the page has seen: turns, detached turns, jobs and tools all change it. Whatever may have changed it (a
-// status from the stream, the session opened or redrawn) asks again, and only the answer to the latest
-// asking is applied. Each answer is the server's state at or after it was asked, so the last one asked after
-// the last change is right, in whatever order the answers arrive.
-let busyAsked = 0;
-async function refreshBusy(sid) {
-  const asked = ++busyAsked;
-  const busy = await apiSessionBusy(sid);
-  if (asked === busyAsked && sid === currentSessionId) setBusyState(busy);
-}
 async function apiListProviders() { try { return (await callTool('provider', { action: 'list' })).providers.filter(p => p.alias === undefined).map(p => p.name); } catch { return []; } }
 
 async function refreshProviderSelect() {
@@ -2351,10 +2339,10 @@ function renderSessions(sessions) {
   for (const s of sessions) {
     const label = (s.title || s.preview || s.id.slice(0, 8)).slice(0, 44);
     const el = document.createElement('div');
-    // `state` is the server's at the time of the list; the status stream keeps busy/prompting live between
-    // lists. Unread is the server's alone: it is stored, so it holds across reloads and devices.
-    const prompting = promptingSessions.has(s.id) || s.state === 'prompting';
-    const busy      = busySessions.has(s.id) || prompting || s.state === 'running';
+    // Busy and prompting are the status stream's, which is never behind; the list's `state` can be, being
+    // read when the list was. Unread is the server's alone: it is stored, so it holds across reloads and devices.
+    const prompting = promptingSessions.has(s.id);
+    const busy      = busySessions.has(s.id) || prompting;
     el.className = 'session-item' +
       (s.id === currentSessionId ? ' active' : '') +
       (busy ? ' busy' : '') +
@@ -3438,14 +3426,13 @@ async function openSession(id, scrollTarget, origin = 'user') {
   void refreshSessions();
   // The owner is needed before rendering, not just for the badge: a shared-in session's markers link to
   // its forks and splits, which were not necessarily shared with it.
-  const busyRead = refreshBusy(id);
+  setBusyState(busySessions.has(id));
   const [session, owner] = await Promise.all([apiGetSession(id), ownerOf]);
   currentSessionSharedIn = owner !== null;
   if (session) {
     renderSession(session, undefined, scrollTarget);
     if (chatHeaderEl) chatTitleEl.textContent = session.title ?? '';
   }
-  await busyRead;
   // One persistent stream for this session; it replays any in-progress turn and carries all future
   // turns. Renders happen via renderTurn() keyed by traceId.
   connectSessionStream(id);
@@ -3599,11 +3586,9 @@ async function* turnEvents(traceId) {
 // `queued` event adopts the bubble history just drew rather than adding a second one.
 async function resyncSession(sid) {
   if (sid !== currentSessionId) return;
-  const busyRead = refreshBusy(sid);
   const session = await apiGetSession(sid);
   if (sid !== currentSessionId) return;          // navigated away while we were asking
   if (session) renderSession(session);
-  await busyRead;
   connectSessionStream(sid);                     // aborts the stream this was called from
 }
 
@@ -4909,24 +4894,32 @@ async function init() {
     localStorage.setItem(LS_PROVIDER, providerSel.value);
   });
 
-  // Subscribe to session busy/idle transitions (the transport owns the wire + reconnect).
+  // Session busy/idle/prompting, pushed by the server as the runner announces each change, in order: the
+  // last one applied is the state now, so nothing here asks. Each (re)connect opens with a snapshot of
+  // every busy session, which replaces what the page held — a session that went idle while the stream was
+  // down is told so by its absence. The transport owns the wire and the reconnect.
+  function applyStatus(sessionId, busy, prompting) {
+    const item = sessionListEl.querySelector('[data-sid="' + sessionId + '"]');
+    if (prompting) promptingSessions.add(sessionId); else promptingSessions.delete(sessionId);
+    item?.classList.toggle('prompting', !!prompting);
+    if (busy) {
+      busySessions.add(sessionId);
+      if (item) { item.classList.add('busy'); item.classList.remove('unread'); }
+    } else {
+      busySessions.delete(sessionId);
+      // Shown at once; the list the turn's write refreshes then says whether it is still unread.
+      if (sessionId !== currentSessionId) item?.classList.add('unread');
+      else markShown(sessionId);
+      item?.classList.remove('busy');
+    }
+    if (sessionId === currentSessionId) setBusyState(busy);
+  }
   (async function connectStatusStream() {
-    for await (const { sessionId, busy, prompting } of T.statusEvents(new AbortController().signal)) {
-      const item = sessionListEl.querySelector('[data-sid="' + sessionId + '"]');
-      if (prompting) promptingSessions.add(sessionId); else promptingSessions.delete(sessionId);
-      item?.classList.toggle('prompting', !!prompting);
-      if (busy) {
-        busySessions.add(sessionId);
-        if (item) { item.classList.add('busy'); item.classList.remove('unread'); }
-      } else {
-        busySessions.delete(sessionId);
-        // Shown at once; the list the turn's write refreshes then says whether it is still unread.
-        if (sessionId !== currentSessionId) item?.classList.add('unread');
-        else markShown(sessionId);
-        item?.classList.remove('busy');
-      }
-      // Drive the Stop button + the busy flag for the session currently in view: shown at once, then read back.
-      if (sessionId === currentSessionId) { setBusyState(busy); void refreshBusy(sessionId); }
+    for await (const ev of T.statusEvents(new AbortController().signal)) {
+      if (!('snapshot' in ev)) { applyStatus(ev.sessionId, ev.busy, ev.prompting); continue; }
+      const now = new Set(ev.snapshot.map(e => e.sessionId));
+      for (const sid of new Set([...busySessions, ...promptingSessions])) if (!now.has(sid)) applyStatus(sid, false, false);
+      for (const e of ev.snapshot) applyStatus(e.sessionId, e.busy, e.prompting);
     }
   })();
 

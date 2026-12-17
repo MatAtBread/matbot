@@ -159,7 +159,8 @@ export interface SessionPrompter {
 export interface SessionStatusReport {
   /** Any of the three below, or a parallel reply still to be placed. */
   busy:      boolean;
-  /** A turn is running, or the pump is still settling the one that ran. */
+  /** A turn is running, or the pump is still settling the one that ran. A write from outside the turns
+   *  ({@link SessionRunner.write}) is neither: the session is not busy while one is applied. */
   running:   boolean;
   /** Submissions waiting behind the running turn. */
   queued:    number;
@@ -219,7 +220,8 @@ export interface SessionRunner {
    *  queued submission, or idles. The "give up on this turn" path (a prompt cancel); contrast
    *  `abort`, which also clears the queue. A no-op if nothing is running. */
   cancelTurn(sessionId: string): void;
-  /** Snapshot of a session's live state. See {@link SessionStatusReport}. */
+  /** Snapshot of a session's live state. See {@link SessionStatusReport}. Each change of its `busy` is
+   *  announced as a `SessionBusy` notification, so a consumer re-reads this then, rather than asking in hope. */
   status(sessionId: string): SessionStatusReport;
   /**
    * Write session `sessionId` from outside its turns — an append, a rename, an edit of its history.

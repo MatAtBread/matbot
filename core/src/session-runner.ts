@@ -3,18 +3,18 @@ import type {
   Store, ToolRegistry, SystemContextRegistry, Vault, FileStore, MediaStore, UserContent, Tool,
   ProviderAdapter, ProviderConfig, SessionRunner, SessionView, SubmittedView, OpenOpts, SubmitOpenOpts,
   SteeringPolicy, SteeringDecision, PermissionGate, FormField, SessionStatusReport, TurnEntry,
-  ResultDetail, DetachOpts, DetachRequest,
+  ResultDetail, DetachOpts, DetachRequest, Notifier,
 } from './types.js';
 import type { MatbotPlugin } from './plugin.js';
 import type { HookRegistry } from './hooks.js';
 import type { ToolTypeIndex, ToolPresenter, SessionAppender, SessionWrite } from '@matatbread/matbot-plugin-api';
 import { appendMessage, createMessage } from './session.js';
-import { failureOf, withFailure, foldOntoUserTurn, lastUserIndex, runAs, tryCurrentPrincipal, isRequest, isRoboSubmit } from '@matatbread/matbot-plugin-api';
+import { failureOf, withFailure, foldOntoUserTurn, lastUserIndex, runAs, tryCurrentPrincipal, isRequest, isRoboSubmit, SessionBusyKind } from '@matatbread/matbot-plugin-api';
 import { machineBusy, withUsageScope, askPermissionGate } from '@matatbread/matbot-plugin-api/host';
 import { runSession, errorText, type TurnCarry } from './runner.js';
 import { ingestMedia } from './media.js';
 import { MemoryStore } from './storage-base/memory-store.js';
-import { createSink, emit, notify, aheadOf, type ParallelReply, type ParallelRun, type QueuedItem, type SessionState } from './session-state.js';
+import { createSink, emit, notify, aheadOf, isBusy, type ParallelReply, type ParallelRun, type QueuedItem, type SessionState } from './session-state.js';
 import {
   WRITE_ATTEMPTS, LATE_USAGE_FLUSH_MS, forwardingEntries, parallelFraming, closedSpan, concluded, replyAt, flushUsage, drainMerges, drainWrites, interjectInto, rewrite, placeNow,
 } from './session-merges.js';
@@ -46,6 +46,9 @@ export interface SessionRunnerDeps {
   // is what the host boots with anyway.
   permissionGate?: () => PermissionGate | undefined;
   hooks?:          HookRegistry;
+  // Resolved live (the Notifier is swappable): told of each session's busy↔idle edge (`SessionBusy`).
+  // Absent ⇒ nothing is announced; a runner whose sessions nobody shows (a parallel turn's) passes none.
+  notifier?:       () => Notifier | undefined;
   systemContext?:  SystemContextRegistry;
   vault?:          Vault;
   files?:          FileStore;
@@ -144,10 +147,20 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
     if (s === undefined) {
       s = { queue: [], running: false, runningTraceId: undefined, current: undefined, ac: undefined, subscribers: new Set(), replay: [],
             parallel: new Map(), detach: undefined, detachWake: undefined, detachedHeads: new Set(), merges: [], turnHead: undefined, interjected: [],
-            wake: undefined, writes: [] };
+            wake: undefined, writes: [], announced: false };
       states.set(id, s);
     }
     return s;
+  };
+
+  // Called wherever busy can change, and silent unless it did. It can only start where an item is queued and
+  // only end where the queue is dropped or the pump finishes: between those, something else keeps it on.
+  const announce = (id: string, s: SessionState): void => {
+    const busy = isBusy(s);
+    if (busy === s.announced) return;
+    s.announced = busy;
+    const principal = tryCurrentPrincipal();
+    deps.notifier?.()?.notify({ kind: SessionBusyKind, source: 'runner', sessionId: id, ...(principal !== undefined ? { principal } : {}) });
   };
 
   // Spend recorded for a session's turns and not yet written onto their heads, by session. Beside `states`,
@@ -641,6 +654,7 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
         s.turnHead = undefined;
         s.ac = undefined;
         s.replay  = [];
+        announce(id, s);
         try {
           // Accounting is flushed HERE — at the drained queue, not at a turn boundary. "The end of a turn"
           // is not a well-defined moment to total anything at: steers terminate and resume, a retract
@@ -733,7 +747,9 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
 
       const store = new MemoryStore<Session>();
       await store.set(id, copy);
-      const sub = createSessionRunner({ ...deps, store, heldByCreator: true, turnStarted: t => { rec.traces.add(t); } });
+      // Its session is a private copy under the same id; the real one's edges are this runner's to tell.
+      const { notifier: _ownSession, ...inner } = deps;
+      const sub = createSessionRunner({ ...inner, store, heldByCreator: true, turnStarted: t => { rec.traces.add(t); } });
       if (rec.stop.signal.aborted) {
         // Stopped before it started: nothing runs, but the submission is still the person's and is recorded,
         // with a note where the reply would have been — as it is when the stop lands a moment later, inside
@@ -1076,6 +1092,7 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
     // Nothing is awaited from here on: if `open()` has not thrown by now, the submission is in, and if it
     // threw, nothing was queued. The session is not read back for the caller — a read after the queueing
     // that failed told the caller a running submission had failed, and one sent again ran twice.
+    announce(opts.sessionId, s);
     startPump(opts.sessionId, s);
     return withEvents(opts, { queued: ahead, traceId });
   }
@@ -1086,6 +1103,7 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
       emit(s, { type: 'cancelled', sessionId, traceId: item.traceId });
     }
     s.ac?.abort('user-abort');
+    announce(sessionId, s);
   };
 
   const runner: SessionRunner = {
@@ -1161,10 +1179,7 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
 
     status(sessionId: string): SessionStatusReport {
       const s = states.get(sessionId);
-      const running  = s?.running ?? false;
-      const queued   = s?.queue.length ?? 0;
-      const parallel = s?.parallel.size ?? 0;
-      return { busy: running || queued > 0 || parallel > 0 || (s?.merges.length ?? 0) > 0, running, queued, parallel, prompting: asking.has(sessionId) };
+      return { busy: s !== undefined && isBusy(s), running: s?.current !== undefined, queued: s?.queue.length ?? 0, parallel: s?.parallel.size ?? 0, prompting: asking.has(sessionId) };
     },
 
     write(sessionId: string, attempt: () => Promise<boolean>, lost: string): SessionWrite {
@@ -1200,6 +1215,7 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
   continuations.set(runner, (id, item) => {
     const s = stateFor(id);
     s.queue.push(item);
+    announce(id, s);
     startPump(id, s);
   });
   return runner;

@@ -9,10 +9,10 @@
 // file — not server.ts — is what enters the browser graph. Never served raw by Node.
 //
 // The in-process transport is server.ts re-expressed without HTTP: per-session subscribe, the busy
-// tracker, prompt parking, and the buffered tool-call ctx, all ported faithfully.
+// push, prompt parking, and the buffered tool-call ctx, all ported faithfully.
 
 import { createSession, currentPrincipal, promptCancelledError } from '@matatbread/matbot-core';
-import { PLUGIN_API_VERSION } from '@matatbread/matbot-plugin-api';
+import { PLUGIN_API_VERSION, SessionBusyKind } from '@matatbread/matbot-plugin-api';
 // The SAME tool definition the Node frontend registers (server.ts/plugin.ts) — identical name,
 // description, and schema in both UIs; only the evalInBrowser transport differs (hub vs HTTP SSE).
 import { makeWebEnvTool } from '../src/web-env.js';
@@ -50,8 +50,8 @@ function makeInProcessTransport(services) {
     return h;
   }
 
-  // Authoritative busy from the runner (running || queued > 0), deduped + broadcast to statusEvents
-  // subscribers (mirror server.ts updateBusy / statusListeners / busyState).
+  // Busy read from the runner at each edge it announces, prompting as a prompt is parked or settled,
+  // deduped + pushed to statusEvents subscribers (mirror server.ts updateBusy / busyState).
   const statusListeners = new Set();
   // sid → 'busy' | 'prompting'; absent = idle.
   const busyState = new Map();
@@ -63,6 +63,7 @@ function makeInProcessTransport(services) {
     if (state !== undefined) busyState.set(sid, state); else busyState.delete(sid);
     for (const l of statusListeners) l({ sessionId: sid, busy, prompting: state === 'prompting' });
   }
+  services.Notifier.consume(n => { if (n.kind === SessionBusyKind) updateBusy(n.sessionId); });
 
   // The single interactive prompt implementation for direct tool calls has no answer channel, so it
   // can't prompt — take the offered default or fail loudly (mirror server.ts nonInteractivePrompt).
@@ -116,10 +117,6 @@ function makeInProcessTransport(services) {
     const session = createSession(opts?.status === undefined ? {} : { status: opts.status });
     await services.sessions.set(session.id, session);
     return { id: session.id };
-  }
-
-  async function sessionBusy(id) {
-    return run.status(id).busy;
   }
 
   function makePromptFn(sid, traceId) {
@@ -198,8 +195,7 @@ function makeInProcessTransport(services) {
 
   // Fire-and-forget enqueue: the turn's output reaches the UI over the separate sessionEvents()
   // subscription, not here (mirror the server's submit handler). The first submit of a busy period
-  // owns a tracker that drains its own view to idle, so statusEvents() emits the off transition even
-  // when no sessionEvents consumer is attached.
+  // owns a tracker that drains its own view to idle, releasing the prompts its turns leave behind.
   async function submit(sid, body) {
     // Three shapes, because the UI sends all three: a bare string (a typed message), an array (a
     // submission carrying attachments), or a single block (a form response). No validation here,
@@ -225,7 +221,6 @@ function makeInProcessTransport(services) {
         concatQueue: body.concatQueue ?? false,
         mode:        body.mode ?? 'auto',
       });
-      updateBusy(sid);
 
       if (isTracker) {
         (async () => {
@@ -240,7 +235,6 @@ function makeInProcessTransport(services) {
               if (ev.type === 'parallel' || (ev.type === 'detach' && ev.state === 'detached')) {
                 lanes.set(sid, (lanes.get(sid) ?? new Set()).add(ev.traceId));
               }
-              updateBusy(sid);
               if (ev.type === 'idle' && !run.status(sid).busy) {
                 for (const parked of parkedIn(sid)) parked.cancel();
                 break;
@@ -286,9 +280,8 @@ function makeInProcessTransport(services) {
     const feed = (async () => {
       try {
         for await (const ev of view.events) {
-          if (ev.type === 'idle') { updateBusy(sid); continue; }
+          if (ev.type === 'idle') continue;
           queue.push(ev); pump();
-          updateBusy(sid);
         }
       } catch { /* torn down */ }
       finally { done = true; pump(); }
@@ -335,14 +328,13 @@ function makeInProcessTransport(services) {
     // A traceId names ONE parallel turn: stop that and nothing else, its prompts included.
     if (traceId !== undefined) {
       for (const parked of parkedIn(sid, traceId)) parked.cancel();
-      run.abortParallel(sid, traceId); updateBusy(sid); return;
+      run.abortParallel(sid, traceId); return;
     }
     // Release any pending prompt first so a turn parked on ctx.prompt() observes the abort rather
     // than hangs, then drop the queue + abort the running turn (mirror server.ts). Cancel, not
     // resolve(''): that hands the tool the field's default as though it had been chosen.
     for (const parked of parkedIn(sid)) parked.cancel();
     run.abort(sid);
-    updateBusy(sid);
   }
 
   async function stop(sid) {
@@ -350,7 +342,6 @@ function makeInProcessTransport(services) {
     const lane = lanes.get(sid);
     for (const parked of parkedIn(sid)) if (!lane?.has(parked.traceId)) parked.cancel();
     run.stop(sid);
-    updateBusy(sid);
   }
 
   async function* statusEvents(signal) {
@@ -360,11 +351,8 @@ function makeInProcessTransport(services) {
     const pump = () => { if (wake) { const w = wake; wake = null; w(); } };
     const l = ev => { queue.push(ev); pump(); };
     statusListeners.add(l);
-    // Send current busy state so the client is up-to-date immediately (mirror server.ts).
-    for (const [sid, state] of [...busyState]) {
-      if (run.status(sid).busy) queue.push({ sessionId: sid, busy: true, prompting: state === 'prompting' });
-      else updateBusy(sid);
-    }
+    // Every busy session as one snapshot, which a page puts in place of what it holds (mirror server.ts).
+    queue.push({ snapshot: [...busyState].map(([sessionId, state]) => ({ sessionId, busy: true, prompting: state === 'prompting' })) });
     if (signal) signal.addEventListener('abort', () => { closed = true; pump(); });
     try {
       while (!closed) {
@@ -460,7 +448,7 @@ function makeInProcessTransport(services) {
 
   return {
     hostRuntime: 'browser',
-    callTool, createSession: createSessionFn, sessionBusy, submit,
+    callTool, createSession: createSessionFn, submit,
     sessionEvents, answerPrompt, answerEnv, abort, stop, statusEvents, notifications, openFile, mediaUrl,
   };
 }
