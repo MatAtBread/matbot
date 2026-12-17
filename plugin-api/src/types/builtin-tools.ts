@@ -162,6 +162,8 @@ export interface ProviderSummary {
   /** Present on an alias: the profile it runs on. The other fields are then that profile's, for
    *  information — `update` changes the profile under its own name, and a picker skips these rows. */
   alias?:         string;
+  /** On a profile: the aliases that run on it. Absent ⇒ none. */
+  aliases?:       string[];
 }
 
 /** An adapter a `provider add` could name, offered by runtimes that can enumerate them. */

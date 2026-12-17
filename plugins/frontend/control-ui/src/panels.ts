@@ -51,6 +51,29 @@ const plugins: Panel<TypedCall> = {
             do: 'Install the plugin $input.spec' }],
 };
 
+// Grouped by adapter, the one long field. An alias's row is its target's, under its own name: it shows the
+// target's model and names the target; a profile names its aliases.
+const providers: Panel<TypedCall> = {
+  name: 'providers', title: 'Providers', icon: '🤖',
+  groups: [{ list: { tool: 'provider', params: { action: 'list' } }, rows: 'providers', by: 'module',
+    item: { id: 'name',
+      fields: [
+        { path: 'name', as: 'label' },
+        { path: 'model', as: 'id' },
+        { path: 'aliases', as: 'badge', title: 'alias' },
+        { path: 'alias', as: 'badge', when: 'module', title: 'alias of' },
+        { path: 'alias', as: ['badge', 'error'], when: '!module', title: 'alias of a missing profile' },
+        { path: 'hasCredentials', as: 'badge', when: '!hasCredentials', title: 'no key' },
+        { path: 'endpoint', as: 'text', title: 'endpoint' },
+        { path: 'parameters', as: 'code', title: 'parameters' },
+      ],
+      verbs: [
+        { name: 'Alias', icon: '⌜', input: { name: { prompt: 'Alias name' } }, do: 'Make $input.name an alias of the provider $selected' },
+        { name: 'Remove', icon: '×', do: 'Remove the provider $selected' },
+      ] } }],
+  verbs: [{ name: 'Add a provider', icon: '+', do: 'Help me add a provider profile' }],
+};
+
 const gates: Panel = {
   name: 'gates', title: 'Permissions', icon: '🛡️',
   groups: [{ list: { tool: 'gate_action', params: { action: 'list' } }, rows: 'entries', by: 'gate',
@@ -110,8 +133,8 @@ const files: Panel = {
         { path: 'mimeType', as: 'badge' },
         { path: 'originalName', as: 'text', when: 'originalName', title: 'uploaded as' },
       ],
-      open: { name: 'Open', do: { tool: 'url_for_resource', params: { name: '$selected' } }, url: 'url' },
       verbs: [
+        { name: 'Open', icon: '↗', do: { tool: 'url_for_resource', params: { name: '$selected' } }, url: 'url' },
         { name: 'Delete', icon: '×', do: { tool: 'workspace_action', params: { action: 'delete', name: '$selected' } } },
         { name: 'Describe', icon: '?', do: 'Look at the workspace file $selected and tell me what it is' },
       ] } }],
@@ -132,10 +155,10 @@ const media: Panel = {
         { path: 'sessionId', as: 'session', title: 'attached in' },
       ],
       // url_for_resource finds a name in any namespace, so a media id gets its /files/session-media/ path.
-      open: { name: 'Open', do: { tool: 'url_for_resource', params: { name: '$selected' } }, url: 'url' },
       verbs: [
+        { name: 'Open', icon: '↗', do: { tool: 'url_for_resource', params: { name: '$selected' } }, url: 'url' },
         { name: 'Delete', icon: '×', do: { tool: 'media_action', params: { action: 'delete', id: '$selected' } } },
       ] } }],
 };
 
-export const OWN_PANELS: Panel[] = [plugins, gates, triggers, files, media];
+export const OWN_PANELS: Panel[] = [plugins, providers, gates, triggers, files, media];

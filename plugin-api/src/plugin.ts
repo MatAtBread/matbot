@@ -95,6 +95,11 @@ export type PluginSource = 'local' | 'npm' | 'cdn' | 'github';
 /** The execution environments a plugin can run in, as declared by `matbotRuntime` in package.json. */
 export type Runtime = 'node' | 'browser';
 
+/** The runtime this process is executing in: what a plugin's `matbotRuntime` is compared with. */
+// Through `globalThis`, because this ships as source and is compiled by its embedder, whose `lib` need not
+// include the DOM.
+export const CURRENT_RUNTIME: Runtime = typeof (globalThis as { window?: unknown }).window !== 'undefined' ? 'browser' : 'node';
+
 /**
  * Host-provided mapping from a load specifier to a plugin's canonical name.
  *

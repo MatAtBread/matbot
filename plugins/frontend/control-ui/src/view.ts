@@ -1,4 +1,4 @@
-import { invokeTool, toolResult } from '@matatbread/matbot-plugin-api';
+import { CURRENT_RUNTIME, invokeTool, toolResult } from '@matatbread/matbot-plugin-api';
 import type { MatbotMachine, ToolContext } from '@matatbread/matbot-plugin-api';
 import { bindParams, bindPrompt, holds, resolve, scan, type Bindings } from './syntax.js';
 import type {
@@ -35,9 +35,9 @@ export class Resolver {
     this.ctx = ctx;
     this.panels = panels;
     this.base = {
+      runtime: CURRENT_RUNTIME,                           // the machine's, where plugins load: this process
       ...(context.session !== undefined ? { session: context.session } : {}),
       ...(context.profile !== undefined ? { profile: context.profile } : {}),
-      ...(context.runtime !== undefined ? { runtime: context.runtime } : {}),
     };
   }
 
@@ -136,7 +136,6 @@ export class Resolver {
       }
     }
     const verbs = await this.verbs((item.verbs ?? []).map((v, i) => ({ v, ref: `${at}.verbs.${i}` })).filter(({ v }) => holds(row, v.when, this.base)));
-    const open = item.open ? (await this.verbs([{ v: item.open, ref: `${at}.open` }]))[0] : undefined;
     const links: LinkView[] = [];
     for (const l of item.links ?? []) {
       const target = this.panels(l.panel);
@@ -155,7 +154,7 @@ export class Resolver {
     const children = item.children && Array.isArray(kids)
       ? await Promise.all(kids.map(k => this.row(item.children!.item, k, `${at}.children.item`)))
       : [];
-    return { id, fields, verbs, ...(open ? { open } : {}), links, children };
+    return { id, fields, verbs, links, children };
   }
 
   // `ref`: the verb's place in the description, which `run` is given back.
@@ -168,6 +167,7 @@ export class Resolver {
         ref,
         name: v.name,
         ...(v.icon !== undefined ? { icon: v.icon } : {}),
+        ...(v.url !== undefined ? { opens: true as const } : {}),
         ...(input ? { input } : {}),
       });
     }

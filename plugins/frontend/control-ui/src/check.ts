@@ -110,7 +110,6 @@ class Checker {
       else { this.path(v.children, 'rows', `${at}.children`, true, true); this.item(v.children.item, `${at}.children.item`); }
     }
     this.list(v.verbs, `${at}.verbs`, (x, a) => this.verb(x, a, ITEM));
-    if (v.open !== undefined) this.verb(v.open, `${at}.open`, ITEM);
     this.list(v.links, `${at}.links`, (l, a) => {
       if (!isRec(l)) { this.fail(a, 'must be { panel, text?, id?, where? }'); return; }
       this.str(l, 'panel', a, true);

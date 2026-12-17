@@ -743,17 +743,13 @@ async function apiNewSession() {
   return T.createSession();
 }
 
-// ── Formatting and host ───────────────────────────────────────────────────────
+// ── Formatting ────────────────────────────────────────────────────────────────
 
 function formatSize(bytes) {
   if (bytes < 1024) return bytes + ' B';
   if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
   return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
 }
-
-// The runtime the machine runs on, as the transport reports it: 'node' when served over HTTP, 'browser'
-// for the in-process bundle. A panel's conditions compare with it as $runtime.
-const HOST_RUNTIME = T.hostRuntime || 'node';
 
 // ── Skills ──────────────────────────────────────────────────────────────────
 
@@ -4500,8 +4496,8 @@ function openPanelRefreshes(name) {
 // `control_ui view` lists the panel, settles its conditions and placeholders, and returns what each row
 // shows; `control_ui run` runs a verb by the ref the view gave it. Nothing here reads a description.
 
-/** What only this page knows, for `$session`, `$profile` and `$runtime`. */
-const cpContext = () => ({ session: currentSessionId ?? undefined, profile: currentProfileName() ?? undefined, runtime: HOST_RUNTIME });
+/** What only this page knows, for `$session` and `$profile`. */
+const cpContext = () => ({ session: currentSessionId ?? undefined, profile: currentProfileName() ?? undefined });
 
 async function renderPanel(panel) {
   const gen = ++panelRender;
@@ -4692,11 +4688,13 @@ function renderItem(panel, r) {
   const full = r.fields.filter(f => f.kind === 'text').map(f => (f.title ? f.title + ': ' : '') + f.value);
   if (full.length) line.title = full.join('\n');
 
-  if (r.open) {
-    const open = r.open;
+  // Verbs come in order of preference. The first is also a click on the label, but only when it opens
+  // something: a label is clicked casually, and must not delete or reload.
+  const first = r.verbs[0];
+  if (first?.opens) {
     el.classList.add('cp-opens');
     const label = top.querySelector('.cp-label') ?? top.firstElementChild;
-    if (label) label.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); void runVerb(panel, open, { selected: r.id }); });
+    if (label) label.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); void runVerb(panel, first, { selected: r.id }); });
   }
   if (r.verbs.length > 0 || ways.length > 0) {
     const actions = document.createElement('span');

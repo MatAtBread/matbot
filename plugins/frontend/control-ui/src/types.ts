@@ -47,9 +47,8 @@ export interface Item<C extends Call = Call> {
   id:        Path;
   fields:    Field[];
   children?: { rows: Path; item: Item<C> };
-  verbs?:    Verb<C>[];
+  verbs?:    Verb<C>[];  // in order of preference: a frontend may make the first the row's default
   links?:    Link[];
-  open?:     Verb<C>;
 }
 
 // `session` is a session id, which a frontend shows as a way into that conversation: no tool opens one.
@@ -89,16 +88,17 @@ export interface Link {
 
 // ── A view: a panel as `control_ui view` resolves it, for a frontend to draw without reading the description ──
 
-/** What only the frontend knows, for `$session`, `$profile` and `$runtime`. */
-export interface ViewContext { session?: string; profile?: string; runtime?: string }
+/** What only the frontend knows, for `$session` and `$profile`. `$runtime` is this process's. */
+export interface ViewContext { session?: string; profile?: string }
 
 /** A shown field. `value` is text, but a date, size or number keeps a number to format; code is pretty-printed. */
 export interface FieldView { kind: FieldKind; styles: FieldStyle[]; value: string | number; title?: string }
 
 export interface InputView { prompt: string; choices?: { value: string; text: string }[]; default?: string }
 
-/** A verb whose tool is registered. `ref` is its place in the description: give it back to `run`. */
-export interface VerbView { ref: string; name: string; icon?: string; input?: Record<string, InputView> }
+/** A verb whose tool is registered. `ref` is its place in the description: give it back to `run`. `opens`: it
+ *  has a `url`, so running it opens something and changes nothing a description shows. */
+export interface VerbView { ref: string; name: string; icon?: string; opens?: true; input?: Record<string, InputView> }
 
 /** A filtered link, with how many rows it leads to; or one leading to a row by id. */
 export interface LinkView { panel: string; text: string; where?: Record<string, string>; count?: number; id?: string }
@@ -107,7 +107,6 @@ export interface RowView {
   id:       string;
   fields:   FieldView[];
   verbs:    VerbView[];
-  open?:    VerbView;
   links:    LinkView[];
   children: RowView[];
 }

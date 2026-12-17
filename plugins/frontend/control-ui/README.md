@@ -8,7 +8,7 @@ frontend draws it its own way: frontend-web as a list beside the conversation, a
 a message with buttons.
 
 A plugin can describe its own tools, or a supplementary plugin can describe another's, almost as a theme.
-This plugin registers five of its own: plugins, permissions, triggers, files and attachments
+This plugin registers six of its own: plugins, providers, permissions, triggers, files and attachments
 ([src/panels.ts](src/panels.ts)).
 
 ```ts
@@ -92,9 +92,8 @@ interface Item {
   id:        Path;               // machine identity: becomes $selected; unique within the panel
   fields:    Field[];            // what to show, each with a display hint
   children?: { rows: Path; item: Item };
-  verbs?:    Verb[];
+  verbs?:    Verb[];             // in order of preference: a frontend may make the first the row's default
   links?:    Link[];
-  open?:     Verb;               // what choosing the row does
 }
 
 interface Field {
@@ -169,8 +168,8 @@ fields with opposite conditions, one with the style and one without.
 
 | Token | Value | Where |
 |---|---|---|
-| `$selected` | the row's `id` | item verbs, `open`, links |
-| `$row.<path>` | any value in the row | item verbs, `open`, links |
+| `$selected` | the row's `id` | item verbs, links |
+| `$row.<path>` | any value in the row | item verbs, links |
 | `$session` | the current session id (the chat, in a chat frontend) | anywhere |
 | `$profile` | the current profile name | anywhere |
 | `$runtime` | the host's runtime, `node` or `browser` | anywhere |
@@ -201,16 +200,17 @@ fields with opposite conditions, one with the style and one without.
 ## Views: what a frontend draws
 
 `control_ui view` takes `{ panel, where?, context? }`. `context` is what only the frontend knows:
-`{ session, profile, runtime }`, for those placeholders. The tool lists the panel where its tools are, as the
+`{ session, profile }`, for those placeholders. `$runtime` is the runtime the tool runs in, which is the
+machine's. The tool lists the panel where its tools are, as the
 caller (each call goes through the tool's own gates), making each distinct call once however many groups
 and links share it. It returns:
 
 ```ts
 interface PanelView { name; title; icon?; verbs: VerbView[]; groups: GroupView[]; absent?; where? }
 interface GroupView { label?; error?; rows: RowView[]; sections?: { key: string | null; rows: RowView[] }[] }
-interface RowView   { id; fields: FieldView[]; verbs: VerbView[]; open?: VerbView; links: LinkView[]; children: RowView[] }
+interface RowView   { id; fields: FieldView[]; verbs: VerbView[]; links: LinkView[]; children: RowView[] }
 interface FieldView { kind: FieldKind; styles: FieldStyle[]; value: string | number; title? }
-interface VerbView  { ref; name; icon?; input?: Record<string, { prompt; choices?: { value; text }[]; default? }> }
+interface VerbView  { ref; name; icon?; opens?: true; input?: Record<string, { prompt; choices?: { value; text }[]; default? }> }
 interface LinkView  { panel; text; where?: Record<string, string>; count?: number; id? }
 ```
 
@@ -299,8 +299,8 @@ links can be expanded (a `<details>` with a ▸): those are drawn only when it i
 | style `strike` | Struck through and dimmed. | `.cp-strike` |
 | `title` | A tooltip on the field, except for `text` (in the row's tooltip). | |
 | `when` | Rule 5. | |
-| `open` | The label becomes clickable (underlined on hover) and runs the verb; with `url`, the result opens in a new tab. | `.cp-opens` |
-| `verbs` (item) | Icon buttons at the line's right, shown while the pointer is over the line. The icon, or the name without one; the name is the tooltip. | `.plugin-actions`, `.cp-verb` |
+| `verbs` (item) | Icon buttons at the line's right, in order, shown while the pointer is over the line. The icon, or the name without one; the name is the tooltip. | `.plugin-actions`, `.cp-verb` |
+| the first item verb, when it has `url` | Also a click on the label (underlined on hover). Only a verb that opens something: a label is clicked casually, so one that changes things stays a button. | `.cp-opens` |
 | `links` | Buttons when expanded. A `where` link reads "text N", greyed when N is 0, and opens the target filtered, with a chip to clear the filter. An `id` link opens the target with that row selected, its parents expanded. | `.cp-links`, `.cp-link`, `.cp-none` |
 | `children` | Indented rows, drawn the same way, when expanded. | `.cp-children` |
 | a selected row | Highlighted, scrolled into view. | `.cp-selected` |

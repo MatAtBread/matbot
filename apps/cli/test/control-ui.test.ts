@@ -35,7 +35,7 @@ test('control-ui: its own panels are well formed and registered, with the tool',
   const { m, reg } = machine();
   await plugin.setup!(m);
   const ui = (m as unknown as { FrontendControlUI: FrontendControlUI }).FrontendControlUI;
-  assert.deepEqual(ui.list().map(p => p.name), ['plugins', 'gates', 'triggers', 'files', 'media']);
+  assert.deepEqual(ui.list().map(p => p.name), ['plugins', 'providers', 'gates', 'triggers', 'files', 'media']);
   for (const p of ui.list()) assert.deepEqual(checkStructure(p).problems, [], p.name);
   assert.ok(reg.has('control_ui'));
 
@@ -43,7 +43,7 @@ test('control-ui: its own panels are well formed and registered, with the tool',
   const events = [];
   for await (const e of reg.get('control_ui')!.executor.execute({ action: 'list' }, {} as never)) events.push(e);
   const listed = (events.at(-1) as { value: { panels: Panel[]; registered: string[] } }).value;
-  assert.equal(listed.panels.length, 5);
+  assert.equal(listed.panels.length, 6);
   assert.deepEqual(listed.registered, ['gate_action'], 'only the tools the panels call that are registered now');
 });
 

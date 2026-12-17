@@ -11,6 +11,12 @@ churn and less likely to affect a consumer who doesn't use them.
 
 ## Unreleased
 
+### API gaps filled
+
+- **`provider list` names each profile's aliases.** A profile's row carries `aliases`, the aliases that run on
+  it, so a reader sees what removing it would break without pairing rows up. Every host gets it from
+  `providerRows`.
+
 ### Optional
 
 - **`control-ui` (new): panels as JSON descriptions, for any frontend.** The `FrontendControlUI` service holds
@@ -22,7 +28,7 @@ churn and less likely to affect a consumer who doesn't use them.
   until it is withdrawn. The `control_ui` tool lists them and checks one, its structure and, with tool-types
   loaded, each call against the tool's contract. `view` resolves a panel where its tools are (every call made
   once, conditions and placeholders settled, each row reduced to what is shown) and `run` runs one of its
-  verbs, so a frontend draws views and implements none of the format. It describes plugins, permissions, triggers, files and
+  verbs, so a frontend draws views and implements none of the format. It describes plugins, providers, permissions, triggers, files and
   attachments itself; an attachment's row links to the conversation it was attached in.
   See plugins/frontend/control-ui/README.md.
 - **`frontend-web`: an icon strip beside the sidebar, as VS Code's.** Conversations is the first icon and the

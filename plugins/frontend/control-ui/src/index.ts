@@ -88,7 +88,7 @@ function controlUiTool(registry: FrontendControlUI, machine: MatbotMachine): Too
         selected: { type: 'string', description: 'run: the row\'s id, for a row\'s verb' },
         input:    { type: 'object', description: 'run: the answers to the verb\'s inputs' },
         visible:  { type: 'array', items: { type: 'string' }, description: 'run: the ids of the rows shown, for $visible' },
-        context:  { type: 'object', description: 'view, run: { session, profile, runtime } as the frontend knows them' },
+        context:  { type: 'object', description: 'view, run: { session, profile } as the frontend knows them' },
       },
     },
     executor: {
