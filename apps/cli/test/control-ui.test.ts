@@ -65,10 +65,10 @@ test('control-ui: view resolves a panel where its tools are, and run runs a verb
   tool('act', p => ({ said: `did ${String(p.id)} as ${String(p.how)} in ${String(p.session)}` }));
   ui.register({
     name: 'things', title: 'Things',
-    groups: [{ list: { tool: 'things' }, rows: 'entries', by: 'gate', item: { id: 'id',
+    groups: [{ list: { tool: 'things' }, rows: 'entries', by: ['gate', 'effect'], item: { id: 'id',
       fields: [
         { path: 'subject', as: 'label' }, { path: 'gate', as: 'id' }, { path: 'tags', as: 'badge' },
-        { path: 'gone', as: ['badge', 'strike'], title: 'gone' }, { path: 'effect', as: 'text', when: 'effect=deny' },
+        { path: 'gone', as: ['badge', 'strike'], title: 'gone' }, { path: 'effect', as: 'text', when: 'effect=deny', title: 'effect' },
       ],
       verbs: [
         { name: 'Only allowed', when: 'effect=allow', do: { tool: 'act', params: { id: '$selected', how: '$row.effect', session: '$session' } }, result: 'said' },
@@ -101,6 +101,19 @@ test('control-ui: view resolves a panel where its tools are, and run runs a verb
   const filtered = await exec({ action: 'view', panel: 'things', where: { gate: 'http' } }) as PanelView;
   assert.deepEqual(filtered.groups[0]!.sections!.map(s => s.key), ['http']);
 
+  assert.deepEqual(view.grouping, { options: [{ path: 'gate', label: 'gate' }, { path: 'effect', label: 'effect' }], current: 'gate' },
+    'the first offered is the default, each named by its field\'s title or its path');
+  assert.equal(g!.sections![0]!.kind, 'id', 'a section carries the kind of the field it groups by');
+  const byEffect = await exec({ action: 'view', panel: 'things', group: 'effect' }) as PanelView;
+  assert.deepEqual(byEffect.groups[0]!.sections!.map(s => [s.key, s.rows.map(r => r.id)]), [['allow', ['a', 'c']], ['deny', ['b']]]);
+  assert.equal(byEffect.grouping!.current, 'effect');
+  const flat = await exec({ action: 'view', panel: 'things', group: '' }) as PanelView;
+  assert.deepEqual([flat.groups[0]!.sections, flat.groups[0]!.rows.map(r => r.id), flat.grouping!.current], [undefined, ['a', 'b', 'c'], null]);
+  assert.ok(flat.groups[0]!.rows[0]!.fields.some(f => f.kind === 'id'), 'ungrouped, the gate field is drawn again');
+  const stale = await exec({ action: 'view', panel: 'things', group: 'subject' }) as PanelView;
+  assert.deepEqual([stale.grouping!.current, stale.groups[0]!.sections!.map(s => s.key)], ['gate', ['fs.read', 'http']],
+    'a grouping not offered gets the default, with the data, not a refusal');
+
   assert.deepEqual(await exec({ action: 'run', panel: 'things', verb: 'groups.0.item.verbs.0', selected: 'a', context: { session: 's1' } }),
     { kind: 'done', message: 'did a as allow in s1' }, '$row is read afresh by listing the verb\'s group');
   assert.deepEqual(await exec({ action: 'run', panel: 'things', verb: 'groups.0.item.verbs.1', selected: 'c' }), { kind: 'prompt', text: 'Explain "h"' });
@@ -121,8 +134,9 @@ test('control-ui: the structure check names each problem where it is', () => {
   assert.deepEqual(at(panel({ verbs: [{ name: 'v', do: 'Pay $amount' }] })), ['verbs.0.do'], 'a stray $');
   assert.deepEqual(at(panel({ groups: [{ list: { tool: 't' }, rows: 'a[0]', item: { ...item, fields: [{ path: 'x', as: 'fancy', when: 'a=' }] } }] })),
     ['groups.0.rows', 'groups.0.item.fields.0.as']);
-  assert.deepEqual(at(panel({ groups: [{ list: { tool: 't' }, rows: '', by: 'gate', item }, { list: { tool: 't' }, rows: '', by: '', item }] })),
-    ['groups.1.by'], 'sections by a path, never the row itself');
+  assert.deepEqual(at(panel({ groups: [{ list: { tool: 't' }, rows: '', by: ['gate', 'a.b'], item }, { list: { tool: 't' }, rows: '', by: [''], item },
+    { list: { tool: 't' }, rows: '', by: 'gate', item }, { list: { tool: 't' }, rows: '', by: [], item }] })),
+    ['groups.1.by', 'groups.2.by', 'groups.3.by'], 'a list of paths, never the row itself');
   assert.deepEqual(at(panel({ groups: [{ list: { tool: 't' }, rows: '', item: { ...item, fields: [{ path: 'x', as: 'badge', when: '!' }] } }] })),
     ['groups.0.item.fields.0.when']);
   const fields = (...fs: unknown[]): Record<string, unknown> => panel({ groups: [{ list: { tool: 't' }, rows: '', item: { ...item, fields: fs } }] });

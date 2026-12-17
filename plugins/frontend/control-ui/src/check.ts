@@ -158,7 +158,8 @@ class Checker {
       this.str(g, 'label', ga, false);
       this.call(g.list, `${ga}.list`, LIST);
       this.path(g, 'rows', ga, true, true);
-      this.path(g, 'by', ga, false);
+      if (g.by !== undefined && !(Array.isArray(g.by) && g.by.length > 0 && g.by.every(b => typeof b === 'string' && b !== '' && validPath(b))))
+        this.fail(`${ga}.by`, 'must be a list of paths to group by, the first the default');
       this.item(g.item, `${ga}.item`);
     });
     this.list(v.verbs, 'verbs', (x, a) => this.verb(x, a, PANEL));

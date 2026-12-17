@@ -73,8 +73,16 @@ export class Resolver {
     return each.flat();
   }
 
-  async view(panel: Panel, where?: Record<string, string>): Promise<PanelView> {
+  // `group`: the path to section rows by, `''` for none. Absent, or one no shown group offers (the panel
+  // changed since it was chosen), the first offered: the view always comes back, saying which it used.
+  async view(panel: Panel, where?: Record<string, string>, group?: string): Promise<PanelView> {
     const groups = panel.groups.map((g, i) => ({ g, i })).filter(({ g }) => this.groupShown(g));
+    const options: { path: string; label: string }[] = [];
+    for (const { g } of groups) for (const path of g.by ?? []) {
+      if (options.some(o => o.path === path)) continue;
+      options.push({ path, label: g.item.fields.find(f => f.path === path)?.title ?? path });
+    }
+    const current = group === '' ? null : options.some(o => o.path === group) ? group! : options[0]?.path ?? null;
     const view: PanelView = {
       name:   panel.name,
       title:  panel.title ?? panel.name,
@@ -82,6 +90,7 @@ export class Resolver {
       verbs:  await this.verbs((panel.verbs ?? []).map((v, i) => ({ v, ref: `verbs.${i}` }))),
       groups: [],
       ...(where !== undefined ? { where } : {}),
+      ...(options.length > 0 ? { grouping: { options, current } } : {}),
     };
     if (groups.length === 0 && panel.absent !== undefined) view.absent = panel.absent;
     view.groups = await Promise.all(groups.map(async ({ g, i }): Promise<GroupView> => {
@@ -91,18 +100,20 @@ export class Resolver {
       catch (e) { return { ...label, rows: [], error: e instanceof Error ? e.message : String(e) }; }
       const shown = where ? rows.filter(r => matches(r, where)) : rows;
       const at = `groups.${i}.item`;
-      if (g.by === undefined) return { ...label, rows: await Promise.all(shown.map(r => this.row(g.item, r, at))) };
+      const by = current !== null && g.by?.includes(current) ? current : undefined;
+      if (by === undefined) return { ...label, rows: await Promise.all(shown.map(r => this.row(g.item, r, at))) };
+      const field = g.item.fields.find(f => f.path === by);
+      const kind = field ? { kind: kindOf(field.as) } : {};
       const parts = new Map<string | null, unknown[]>();
       for (const r of shown) {
-        const v = resolve(r, g.by);
+        const v = resolve(r, by);
         const key = present(v) ? text(v) : null;
         let part = parts.get(key);
         if (!part) { part = []; parts.set(key, part); }
         part.push(r);
       }
-      const by = g.by;
       const sections = await Promise.all([...parts].map(async ([key, part]) =>
-        ({ key, rows: await Promise.all(part.map(r => this.row(g.item, r, at, by))) })));
+        ({ key, ...kind, rows: await Promise.all(part.map(r => this.row(g.item, r, at, by))) })));
       return { ...label, rows: [], sections };
     }));
     return view;

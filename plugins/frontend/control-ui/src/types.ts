@@ -39,7 +39,7 @@ export interface Group<C extends Call = Call> {
   label?: string;
   list:   C;
   rows:   Path;
-  by?:    Path;      // the rows in sections, one per value here
+  by?:    Path[];    // what the rows can be grouped by, a section per value; the first is the default
   item:   Item<C>;
 }
 
@@ -111,12 +111,13 @@ export interface RowView {
   children: RowView[];
 }
 
-/** A shown group. Its rows, or with `by` its sections (`rows` then empty); `error` when its listing failed. */
+/** A shown group. Its rows, or when grouped its sections (`rows` then empty); `error` when its listing failed.
+ *  A section's `kind` is that of the field it groups by, when there is one, for drawing its heading. */
 export interface GroupView {
   label?:    string;
   error?:    string;
   rows:      RowView[];
-  sections?: { key: string | null; rows: RowView[] }[];
+  sections?: { key: string | null; kind?: FieldKind; rows: RowView[] }[];
 }
 
 export interface PanelView {
@@ -128,6 +129,9 @@ export interface PanelView {
   groups:  GroupView[];
   absent?: string;
   where?:  Record<string, string>;
+  /** What the rows can be grouped by, each named by its field's `title` or its path, and the grouping in
+   *  force (`null`: none). Absent when no shown group offers any. */
+  grouping?: { options: { path: string; label: string }[]; current: string | null };
 }
 
 /** What running a verb came to: a prompt for the frontend to submit, a URL to open, or done. */
@@ -188,7 +192,7 @@ declare module '@matatbread/matbot-plugin-api' {
       // `shown`: the names of panels with a group whose tool is registered, or an `absent` prompt.
       | ToolContract<{ panels: Panel[]; registered: string[]; shown: string[] }, { action: 'list' }>
       | ToolContract<CheckReport, { action: 'check'; panel: unknown }>
-      | ToolContract<PanelView,   { action: 'view'; panel: string; where?: Record<string, string>; context?: ViewContext }>
+      | ToolContract<PanelView,   { action: 'view'; panel: string; where?: Record<string, string>; group?: string; context?: ViewContext }>
       | ToolContract<RunOutcome,  { action: 'run'; panel: string; verb: string; selected?: string; input?: Record<string, string>;
                                     visible?: string[]; context?: ViewContext }>;
   }

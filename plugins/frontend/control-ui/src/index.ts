@@ -64,7 +64,7 @@ class Registry implements FrontendControlUI {
 type Request =
   | { action: 'list' }
   | { action: 'check'; panel: unknown }
-  | { action: 'view'; panel: string; where?: Record<string, string>; context?: ViewContext }
+  | { action: 'view'; panel: string; where?: Record<string, string>; group?: string; context?: ViewContext }
   | { action: 'run'; panel: string; verb: string; selected?: string; input?: Record<string, string>; visible?: string[]; context?: ViewContext };
 
 function controlUiTool(registry: FrontendControlUI, machine: MatbotMachine): Tool<ToolResultOf<'control_ui'>> {
@@ -84,6 +84,7 @@ function controlUiTool(registry: FrontendControlUI, machine: MatbotMachine): Too
         action:   { type: 'string', enum: ['list', 'check', 'view', 'run'] },
         panel:    { description: 'check: the panel description; view, run: the panel\'s name' },
         where:    { type: 'object', description: 'view: only the rows whose paths equal these values' },
+        group:    { type: 'string', description: 'view: the path to group rows by, one of the view\'s grouping options; "" for none' },
         verb:     { type: 'string', description: 'run: the verb\'s ref, as the view gave it' },
         selected: { type: 'string', description: 'run: the row\'s id, for a row\'s verb' },
         input:    { type: 'object', description: 'run: the answers to the verb\'s inputs' },
@@ -112,7 +113,7 @@ function controlUiTool(registry: FrontendControlUI, machine: MatbotMachine): Too
           case 'view': case 'run': {
             const r = new Resolver(machine, ctx, n => registry.get(n), req.context);
             try {
-              yield { type: 'result', value: req.action === 'view' ? await r.view(named(req.panel), req.where) : await r.run(named(req.panel), req.verb, req) };
+              yield { type: 'result', value: req.action === 'view' ? await r.view(named(req.panel), req.where, req.group) : await r.run(named(req.panel), req.verb, req) };
             } catch (e) {
               yield { type: 'error', message: e instanceof Error ? e.message : String(e) };
             }

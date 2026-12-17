@@ -20,15 +20,16 @@ churn and less likely to affect a consumer who doesn't use them.
 ### Optional
 
 - **`control-ui` (new): panels as JSON descriptions, for any frontend.** The `FrontendControlUI` service holds
-  descriptions of a panel beside the conversation: which tool call lists its rows (in sections by a field, if
-  wanted), how each row's fields are
+  descriptions of a panel beside the conversation: which tool call lists its rows (with the fields they can be
+  grouped by), how each row's fields are
   shown (`label`, `id`, `badge` — one per element of an array —, `date`, `size`, …, with the styles `error` and
   `strike`), and what can be done to a row, as a tool call or a prompt
   submitted to the session. A description registered later under the same name replaces the earlier one
   until it is withdrawn. The `control_ui` tool lists them and checks one, its structure and, with tool-types
   loaded, each call against the tool's contract. `view` resolves a panel where its tools are (every call made
   once, conditions and placeholders settled, each row reduced to what is shown) and `run` runs one of its
-  verbs, so a frontend draws views and implements none of the format. It describes plugins, providers, permissions, triggers, files and
+  verbs, so a frontend draws views and implements none of the format. A view is grouped as asked, and
+  lists the groupings the panel offers. It describes plugins, providers, permissions, triggers, files and
   attachments itself; an attachment's row links to the conversation it was attached in.
   See plugins/frontend/control-ui/README.md.
 - **`frontend-web`: an icon strip beside the sidebar, as VS Code's.** Conversations is the first icon and the

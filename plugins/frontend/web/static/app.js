@@ -4398,6 +4398,10 @@ let panelFilter = null;
 let panelSelect = null;
 /** The outcome of the last verb, shown until the view changes. */
 let panelStatus = null;
+/** Per panel, the grouping chosen from its view's options ('' for none), kept across visits. */
+const LS_GROUP = 'panelGroup:';
+const panelGroup = name => { try { return localStorage.getItem(LS_GROUP + name) ?? undefined; } catch { return undefined; } };
+const setPanelGroup = (name, path) => { try { if (path === undefined) localStorage.removeItem(LS_GROUP + name); else localStorage.setItem(LS_GROUP + name, path); } catch { /* private mode */ } };
 let panelRender = 0;
 
 // ── The registry ──
@@ -4502,12 +4506,15 @@ const cpContext = () => ({ session: currentSessionId ?? undefined, profile: curr
 async function renderPanel(panel) {
   const gen = ++panelRender;
   const filter = panelFilter?.panel === panel.name ? panelFilter.where : null;
+  const group = panelGroup(panel.name);
   let view = null, failure = null;
   try {
-    view = await callTool('control_ui', { action: 'view', panel: panel.name, ...(filter ? { where: filter } : {}), context: cpContext() });
+    view = await callTool('control_ui', { action: 'view', panel: panel.name, ...(filter ? { where: filter } : {}), ...(group !== undefined ? { group } : {}), context: cpContext() });
   } catch (e) {
     failure = String(e?.message ?? e);
   }
+  // A grouping kept from before the panel changed comes back as the default: keep the one used.
+  if (view && group !== undefined && (view.grouping?.current ?? '') !== group) setPanelGroup(panel.name, undefined);
   if (gen !== panelRender || activeView !== 'panel:' + panel.name) return;
 
   panelViewEl.innerHTML = '';
@@ -4525,6 +4532,20 @@ async function renderPanel(panel) {
   const verbs = document.createElement('span');
   verbs.className = 'cp-verbs';
   for (const v of view?.verbs ?? []) verbs.appendChild(verbButton(v, () => runVerb(panel, v, { visible: visible() })));
+  if (view?.grouping) {
+    const pick = document.createElement('select');
+    pick.className = 'cp-group-by';
+    pick.title = 'Group by';
+    for (const o of [...view.grouping.options, { path: '', label: 'no groups' }]) {
+      const opt = document.createElement('option');
+      opt.value = o.path;
+      opt.textContent = o.path === '' ? o.label : 'by ' + o.label;
+      pick.appendChild(opt);
+    }
+    pick.value = view.grouping.current ?? '';
+    pick.onchange = () => { setPanelGroup(panel.name, pick.value); void renderPanel(panel); };
+    head.appendChild(pick);
+  }
   head.appendChild(verbs);
   panelViewEl.appendChild(head);
 
@@ -4581,7 +4602,8 @@ async function renderPanel(panel) {
       sh.className = 'cp-section-head';
       const name = document.createElement('span');
       name.className = 'cp-section-name';
-      name.textContent = s.key ?? '(none)';
+      name.textContent = s.key === null ? '(none)' : s.kind === 'session' ? cpSessionTitle(s.key) : s.key;
+      if (s.key !== null) name.title = s.key;
       const n = document.createElement('span');
       n.className = 'cp-section-count';
       n.textContent = String(s.rows.length);
@@ -4730,10 +4752,11 @@ function renderItem(panel, r) {
 
 // A way into a conversation is drawn as a verb: its title is too long for a sidebar line and says little
 // there, so it is the button's tooltip.
+const cpSessionTitle = sid => sessionListEl.querySelector('[data-sid="' + CSS.escape(sid) + '"] .session-label')?.textContent || 'a conversation';
+
 function cpSession(f) {
   const sid = String(f.value);
-  const listed = sessionListEl.querySelector('[data-sid="' + CSS.escape(sid) + '"] .session-label');
-  const name = `${f.title ?? 'in'}: ${listed?.textContent || 'a conversation'}`;
+  const name = `${f.title ?? 'in'}: ${cpSessionTitle(sid)}`;
   return verbButton({ name, icon: '💬' }, () => { closeSidebar(); return openSession(sid); });
 }
 

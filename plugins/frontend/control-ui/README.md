@@ -84,7 +84,7 @@ interface Group {
   label?: string;
   list:   Call;                  // always a tool call: its result is parsed
   rows:   Path;                  // the array in the result ("" = the result itself)
-  by?:    Path;                  // the rows in sections, one per value here (a row without one: "(none)")
+  by?:    Path[];                // what the rows can be grouped by, a section per value; the first is the default
   item:   Item;
 }
 
@@ -199,15 +199,18 @@ fields with opposite conditions, one with the style and one without.
 
 ## Views: what a frontend draws
 
-`control_ui view` takes `{ panel, where?, context? }`. `context` is what only the frontend knows:
+`control_ui view` takes `{ panel, where?, group?, context? }`. `group` is the path to group rows by, one of
+the view's options, or `''` for none; without it, or naming one no longer offered, the first offered is used,
+so the data always comes back, saying which grouping it has. `context` is what only the frontend knows:
 `{ session, profile }`, for those placeholders. `$runtime` is the runtime the tool runs in, which is the
 machine's. The tool lists the panel where its tools are, as the
 caller (each call goes through the tool's own gates), making each distinct call once however many groups
 and links share it. It returns:
 
 ```ts
-interface PanelView { name; title; icon?; verbs: VerbView[]; groups: GroupView[]; absent?; where? }
-interface GroupView { label?; error?; rows: RowView[]; sections?: { key: string | null; rows: RowView[] }[] }
+interface PanelView { name; title; icon?; verbs: VerbView[]; groups: GroupView[]; absent?; where?;
+                      grouping?: { options: { path; label }[]; current: string | null } }
+interface GroupView { label?; error?; rows: RowView[]; sections?: { key: string | null; kind?: FieldKind; rows: RowView[] }[] }
 interface RowView   { id; fields: FieldView[]; verbs: VerbView[]; links: LinkView[]; children: RowView[] }
 interface FieldView { kind: FieldKind; styles: FieldStyle[]; value: string | number; title? }
 interface VerbView  { ref; name; icon?; opens?: true; input?: Record<string, { prompt; choices?: { value; text }[]; default? }> }
@@ -218,6 +221,9 @@ Only shown things are in it: groups and verbs whose tools are registered, fields
 `when` holds (without the field a section heading shows), verbs whose `when` holds. A badge array is one
 field each. A date, size or number keeps a number for the frontend to format; code comes pretty-printed;
 everything else is text. A `choices: { panel }` input comes with that panel's rows as its choices.
+`grouping` lists every path a shown group offers, each named by its field's `title` or else its path; a group
+that does not offer the current one is not sectioned. A section carries the kind of the field it groups by,
+when the path is a field, so its heading can be drawn as that field would be.
 
 `control_ui run` takes `{ panel, verb, selected?, input?, visible?, context? }`, where `verb` is the
 `ref` the view gave, `selected` the row's id, and `visible` the ids of the rows the frontend shows now. A
@@ -259,7 +265,8 @@ the class names are what to restyle.
 | `title` | The heading, upper case. | `.view-heading`, `.view-title` |
 | `verbs` (panel) | Buttons at the heading's right, always visible. | `.cp-verbs`, `.cp-verb` |
 | `groups[].label` | A small upper-case heading over the group's rows, shown only when the group has rows or failed. | `.cp-group-label` |
-| `groups[].by` | Collapsible sections, closed (open under a filter, or when they hold the selected row), in the order each value's first row comes: a ▸, the value in monospace and the number of rows at the right. Rows are indented under it, without the field whose `path` is `by`, which the heading shows. | `.cp-section`, `.cp-section-head`, `.cp-section-name`, `.cp-section-count` |
+| `grouping` | A select in the heading: "by *label*" for each option, and "no groups". The choice is kept per panel in the browser, and sent as `group`. | `.cp-group-by` |
+| `groups[].by` | Collapsible sections, closed (open under a filter, or when they hold the selected row), in the order each value's first row comes: a ▸, the value in monospace (a session's: its conversation's title) and the number of rows at the right. Rows are indented under it, without the field whose `path` is `by`, which the heading shows. | `.cp-section`, `.cp-section-head`, `.cp-section-name`, `.cp-section-count` |
 | `absent` | When no group is shown: "Not available here." and a button with the prompt. | `.cp-empty` |
 | *no rows* | "Nothing here yet." for a single group; "None match." under a filter. | `.cp-empty` |
 | a group's failure | Its message in red, in place of its rows. | `.cp-status.error` |

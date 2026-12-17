@@ -55,7 +55,7 @@ const plugins: Panel<TypedCall> = {
 // target's model and names the target; a profile names its aliases.
 const providers: Panel<TypedCall> = {
   name: 'providers', title: 'Providers', icon: '🤖',
-  groups: [{ list: { tool: 'provider', params: { action: 'list' } }, rows: 'providers', by: 'module',
+  groups: [{ list: { tool: 'provider', params: { action: 'list' } }, rows: 'providers', by: ['module'],
     item: { id: 'name',
       fields: [
         { path: 'name', as: 'label' },
@@ -76,7 +76,7 @@ const providers: Panel<TypedCall> = {
 
 const gates: Panel = {
   name: 'gates', title: 'Permissions', icon: '🛡️',
-  groups: [{ list: { tool: 'gate_action', params: { action: 'list' } }, rows: 'entries', by: 'gate',
+  groups: [{ list: { tool: 'gate_action', params: { action: 'list' } }, rows: 'entries', by: ['gate', 'effect'],
     item: { id: 'id',
       fields: [
         { path: 'subject', as: 'label' },
@@ -144,14 +144,14 @@ const media: Panel = {
   name: 'media', title: 'Attachments', icon: '📎',
   absent: 'Install the media plugin, @matatbread/matbot-media-query',
   refresh: ['files'],
-  groups: [{ list: { tool: 'media_action', params: { action: 'query' } }, rows: 'items',
+  groups: [{ list: { tool: 'media_action', params: { action: 'query' } }, rows: 'items', by: ['sessionId', 'mimeType'],
     item: { id: 'id',
       fields: [
         { path: 'originalName', as: 'label', when: 'originalName' },
         { path: 'id', as: 'label', when: '!originalName' },
         { path: 'size', as: 'size' },
         { path: 'createdAt', as: 'date' },
-        { path: 'mimeType', as: 'badge' },
+        { path: 'mimeType', as: 'badge', title: 'type' },
         { path: 'sessionId', as: 'session', title: 'attached in' },
       ],
       // url_for_resource finds a name in any namespace, so a media id gets its /files/session-media/ path.
