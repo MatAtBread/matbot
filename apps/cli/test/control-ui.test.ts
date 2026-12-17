@@ -57,18 +57,20 @@ test('control-ui: view resolves a panel where its tools are, and run runs a verb
     executor: { async *execute(p) { calls.push([name, p]); yield { type: 'result', value: run(p as Record<string, unknown>) }; } },
   });
   const entries = [
-    { id: 'a', gate: 'fs.read', subject: '/x', effect: 'allow', tags: ['t1', 't2'] },
-    { id: 'b', gate: 'fs.read', subject: '/y', effect: 'deny',  tags: [] },
+    { id: 'a', gate: 'fs.read', subject: '/x', effect: 'allow', tags: ['t1', 't2'], n: 2 },
+    { id: 'b', gate: 'fs.read', subject: '/y', effect: 'deny',  tags: [], n: 30 },
     { id: 'c', gate: 'http',    subject: 'h',  effect: 'allow', tags: ['t1'], gone: true },
+    { id: 'd', subject: 'nameless', n: 5 },
   ];
   tool('things', () => ({ entries }));
   tool('act', p => ({ said: `did ${String(p.id)} as ${String(p.how)} in ${String(p.session)}` }));
   ui.register({
     name: 'things', title: 'Things',
-    groups: [{ list: { tool: 'things' }, rows: 'entries', by: ['gate', 'effect'], item: { id: 'id',
+    groups: [{ list: { tool: 'things' }, rows: 'entries', by: ['gate', 'effect', 'n'], item: { id: 'id',
       fields: [
         { path: 'subject', as: 'label' }, { path: 'gate', as: 'id' }, { path: 'tags', as: 'badge' },
         { path: 'gone', as: ['badge', 'strike'], title: 'gone' }, { path: 'effect', as: 'text', when: 'effect=deny', title: 'effect' },
+        { path: 'n', as: 'number', title: 'count' },
       ],
       verbs: [
         { name: 'Only allowed', when: 'effect=allow', do: { tool: 'act', params: { id: '$selected', how: '$row.effect', session: '$session' } }, result: 'said' },
@@ -86,32 +88,39 @@ test('control-ui: view resolves a panel where its tools are, and run runs a verb
   const view = await exec({ action: 'view', panel: 'things', context: { session: 's1' } }) as PanelView;
   assert.equal(calls.length, 1, 'the panel and its link counts share one listing');
   const [g] = view.groups;
-  assert.deepEqual(g!.sections!.map(s => [s.key, s.rows.map(r => r.id)]), [['fs.read', ['a', 'b']], ['http', ['c']]]);
+  assert.deepEqual(g!.sections!.map(s => [s.key, s.rows.map(r => r.id)]), [['fs.read', ['a', 'b']], ['http', ['c']], [null, ['d']]],
+    'rows without the value come last');
   const [a, b] = g!.sections![0]!.rows;
   assert.deepEqual(a!.fields, [
     { kind: 'label', styles: [], value: '/x' }, { kind: 'badge', styles: [], value: 't1' }, { kind: 'badge', styles: [], value: 't2' },
+    { kind: 'number', styles: [], value: 2, title: 'count' },
   ], 'the section\'s field is left out, and a badge array is one badge each');
-  assert.deepEqual(b!.fields.map(f => f.kind), ['label', 'text'], 'an empty array and a false condition show nothing');
+  assert.deepEqual(b!.fields.map(f => f.kind), ['label', 'text', 'number'], 'an empty array and a false condition show nothing');
   assert.deepEqual(g!.sections![1]!.rows[0]!.fields.at(-1), { kind: 'badge', styles: ['strike'], value: 'gone', title: 'gone' });
   assert.deepEqual(a!.verbs.map(v => v.ref), ['groups.0.item.verbs.0', 'groups.0.item.verbs.1'], 'an unregistered tool\'s verb is not offered');
   assert.deepEqual(b!.verbs.map(v => v.ref), ['groups.0.item.verbs.1'], 'a verb\'s ref is its place in the description, not in the filtered list');
   assert.deepEqual(a!.links, [{ panel: 'things', text: 'Same gate', where: { gate: 'fs.read' }, count: 2 }]);
-  assert.deepEqual(view.verbs[0]!.input!.which!.choices, [{ value: 'a', text: '/x' }, { value: 'b', text: '/y' }, { value: 'c', text: 'h' }]);
+  assert.deepEqual(view.verbs[0]!.input!.which!.choices, [{ value: 'a', text: '/x' }, { value: 'b', text: '/y' }, { value: 'c', text: 'h' }, { value: 'd', text: 'nameless' }]);
 
   const filtered = await exec({ action: 'view', panel: 'things', where: { gate: 'http' } }) as PanelView;
   assert.deepEqual(filtered.groups[0]!.sections!.map(s => s.key), ['http']);
 
-  assert.deepEqual(view.grouping, { options: [{ path: 'gate', label: 'gate' }, { path: 'effect', label: 'effect' }], current: 'gate' },
+  assert.deepEqual(view.grouping, { options: [{ path: 'gate', label: 'gate', kind: 'id' }, { path: 'effect', label: 'effect', kind: 'text' },
+    { path: 'n', label: 'count', kind: 'number' }], current: 'gate' },
     'the first offered is the default, each named by its field\'s title or its path');
   assert.equal(g!.sections![0]!.kind, 'id', 'a section carries the kind of the field it groups by');
   const byEffect = await exec({ action: 'view', panel: 'things', group: 'effect' }) as PanelView;
-  assert.deepEqual(byEffect.groups[0]!.sections!.map(s => [s.key, s.rows.map(r => r.id)]), [['allow', ['a', 'c']], ['deny', ['b']]]);
+  assert.deepEqual(byEffect.groups[0]!.sections!.map(s => [s.key, s.rows.map(r => r.id)]), [['allow', ['a', 'c']], ['deny', ['b']], [null, ['d']]]);
+  const byN = await exec({ action: 'view', panel: 'things', group: 'n' }) as PanelView;
+  assert.deepEqual([byN.groups[0]!.sections, byN.groups[0]!.rows.map(r => r.id)], [undefined, ['b', 'd', 'a', 'c']],
+    'a number orders the rows, largest first and those without one last, in no sections');
+  assert.ok(byN.groups[0]!.rows[0]!.fields.some(f => f.kind === 'number'), 'and the rows keep it');
   assert.equal(byEffect.grouping!.current, 'effect');
   const flat = await exec({ action: 'view', panel: 'things', group: '' }) as PanelView;
-  assert.deepEqual([flat.groups[0]!.sections, flat.groups[0]!.rows.map(r => r.id), flat.grouping!.current], [undefined, ['a', 'b', 'c'], null]);
+  assert.deepEqual([flat.groups[0]!.sections, flat.groups[0]!.rows.map(r => r.id), flat.grouping!.current], [undefined, ['a', 'b', 'c', 'd'], null]);
   assert.ok(flat.groups[0]!.rows[0]!.fields.some(f => f.kind === 'id'), 'ungrouped, the gate field is drawn again');
   const stale = await exec({ action: 'view', panel: 'things', group: 'subject' }) as PanelView;
-  assert.deepEqual([stale.grouping!.current, stale.groups[0]!.sections!.map(s => s.key)], ['gate', ['fs.read', 'http']],
+  assert.deepEqual([stale.grouping!.current, stale.groups[0]!.sections!.map(s => s.key)], ['gate', ['fs.read', 'http', null]],
     'a grouping not offered gets the default, with the data, not a refusal');
 
   assert.deepEqual(await exec({ action: 'run', panel: 'things', verb: 'groups.0.item.verbs.0', selected: 'a', context: { session: 's1' } }),

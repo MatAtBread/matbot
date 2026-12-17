@@ -84,7 +84,8 @@ interface Group {
   label?: string;
   list:   Call;                  // always a tool call: its result is parsed
   rows:   Path;                  // the array in the result ("" = the result itself)
-  by?:    Path[];                // what the rows can be grouped by, a section per value; the first is the default
+  by?:    Path[];                // what the rows can be grouped by, a section per value (a date, size or number
+                                 // field orders them instead, largest first); the first is the default
   item:   Item;
 }
 
@@ -209,7 +210,7 @@ and links share it. It returns:
 
 ```ts
 interface PanelView { name; title; icon?; verbs: VerbView[]; groups: GroupView[]; absent?; where?;
-                      grouping?: { options: { path; label }[]; current: string | null } }
+                      grouping?: { options: { path; label; kind? }[]; current: string | null } }
 interface GroupView { label?; error?; rows: RowView[]; sections?: { key: string | null; kind?: FieldKind; rows: RowView[] }[] }
 interface RowView   { id; fields: FieldView[]; verbs: VerbView[]; links: LinkView[]; children: RowView[] }
 interface FieldView { kind: FieldKind; styles: FieldStyle[]; value: string | number; title? }
@@ -221,8 +222,11 @@ Only shown things are in it: groups and verbs whose tools are registered, fields
 `when` holds (without the field a section heading shows), verbs whose `when` holds. A badge array is one
 field each. A date, size or number keeps a number for the frontend to format; code comes pretty-printed;
 everything else is text. A `choices: { panel }` input comes with that panel's rows as its choices.
-`grouping` lists every path a shown group offers, each named by its field's `title` or else its path; a group
-that does not offer the current one is not sectioned. A section carries the kind of the field it groups by,
+`grouping` lists every path a shown group offers, each named by its field's `title` or else its path, with
+that field's kind; a group that does not offer the current one is not sectioned. Sections come in the order
+of each value's first row, and rows without a value come last, as "(none)". A path whose field is a `date`,
+`size` or `number` orders the rows instead, newest or largest first and those without one last, in no
+sections: a section per value of one would be a section per row. A section carries the kind of the field it groups by,
 when the path is a field, so its heading can be drawn as that field would be.
 
 `control_ui run` takes `{ panel, verb, selected?, input?, visible?, context? }`, where `verb` is the
@@ -265,7 +269,7 @@ the class names are what to restyle.
 | `title` | The heading, upper case. | `.view-heading`, `.view-title` |
 | `verbs` (panel) | Buttons at the heading's right, always visible. | `.cp-verbs`, `.cp-verb` |
 | `groups[].label` | A small upper-case heading over the group's rows, shown only when the group has rows or failed. | `.cp-group-label` |
-| `grouping` | A select in the heading: "by *label*" for each option, and "no groups". The choice is kept per panel in the browser, and sent as `group`. | `.cp-group-by` |
+| `grouping` | A select in the heading: "by *label*" for each option ("*label*, newest first" for a date, "*label*, largest first" for a size or number), and "no groups". The choice is kept per panel in the browser, and sent as `group`. | `.cp-group-by` |
 | `groups[].by` | Collapsible sections, closed (open under a filter, or when they hold the selected row), in the order each value's first row comes: a ▸, the value in monospace (a session's: its conversation's title) and the number of rows at the right. Rows are indented under it, without the field whose `path` is `by`, which the heading shows. | `.cp-section`, `.cp-section-head`, `.cp-section-name`, `.cp-section-count` |
 | `absent` | When no group is shown: "Not available here." and a button with the prompt. | `.cp-empty` |
 | *no rows* | "Nothing here yet." for a single group; "None match." under a filter. | `.cp-empty` |

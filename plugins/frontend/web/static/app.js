@@ -4391,6 +4391,8 @@ const ICON_SKILLS = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" 
 let describedPanels = [];
 /** The names of the panels to offer: a group's tool is registered, or the panel says how to get one. */
 let shownPanels = new Set();
+/** Whether `control_ui list` failed: no panels, and the strip offers to add the plugin that has them. */
+let panelsMissing = false;
 let activeView = localStorage.getItem(LS_VIEW) || 'conversations';
 /** A filtered link's target: only the rows whose paths equal these values. */
 let panelFilter = null;
@@ -4411,9 +4413,11 @@ async function loadPanelList() {
     const listed = await callTool('control_ui', { action: 'list' });
     describedPanels = Array.isArray(listed.panels) ? listed.panels : [];
     shownPanels = new Set(listed.shown ?? []);
+    panelsMissing = false;
   } catch {
     describedPanels = [];                                 // no control-ui plugin: Conversations and Skills only
     shownPanels = new Set();
+    panelsMissing = true;
   }
   renderActivityBar();
   showView(activeView);
@@ -4439,6 +4443,16 @@ function renderActivityBar() {
   add('skills', ICON_SKILLS, 'Skills', true);
   for (const p of describedPanels.filter(panelShown)) {
     add('panel:' + p.name, p.icon || (p.title || p.name).slice(0, 1).toUpperCase(), p.title || p.name, false);
+  }
+  if (panelsMissing) {
+    const prompt = 'Add the plugin @matatbread/matbot-control-ui';
+    const btn = document.createElement('button');
+    btn.className = 'activity-btn activity-add';
+    btn.title = prompt + ', for the plugins, providers, permissions and files panels';
+    btn.setAttribute('aria-label', prompt);
+    btn.textContent = '+';
+    btn.onclick = () => { closeSidebar(); void submit(prompt); };
+    activityBarEl.appendChild(btn);
   }
 }
 
@@ -4539,7 +4553,8 @@ async function renderPanel(panel) {
     for (const o of [...view.grouping.options, { path: '', label: 'no groups' }]) {
       const opt = document.createElement('option');
       opt.value = o.path;
-      opt.textContent = o.path === '' ? o.label : 'by ' + o.label;
+      opt.textContent = o.path === '' ? o.label : o.kind === 'date' ? o.label + ', newest first'
+        : o.kind === 'size' || o.kind === 'number' ? o.label + ', largest first' : 'by ' + o.label;
       pick.appendChild(opt);
     }
     pick.value = view.grouping.current ?? '';
@@ -4701,7 +4716,7 @@ function renderItem(panel, r) {
       default: continue;                                  // text is the row's tooltip; code is drawn in the body
     }
     for (const st of f.styles) span.classList.add('cp-' + st);
-    if (f.title) span.title = f.title;
+    if (f.title) span.title = span.title ? `${f.title}: ${span.title}` : f.title;
     top.appendChild(span);
   }
   if (badges.childElementCount) main.appendChild(badges);

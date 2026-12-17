@@ -22,6 +22,14 @@ const idOf = (row: unknown, item: Item): string => { const v = resolve(row, item
 const matches = (row: unknown, where: Record<string, string>): boolean =>
   Object.entries(where).every(([p, v]) => String(resolve(row, p) ?? '') === String(v ?? ''));
 
+// A date, size or number offered as a grouping orders the rows instead, largest or newest first: a section
+// per value of one would be a section per row.
+const ORDERED: ReadonlySet<FieldKind> = new Set(['date', 'size', 'number']);
+function magnitude(v: unknown, kind: FieldKind): number {
+  const n = kind === 'date' ? new Date(typeof v === 'number' ? v : String(v)).getTime() : Number(v);
+  return Number.isNaN(n) ? -Infinity : n;
+}
+
 export class Resolver {
   // One call per distinct tool and params for the life of a request: Loaded and Failed both read `plugin list`.
   private readonly calls = new Map<string, Promise<unknown>>();
@@ -80,7 +88,8 @@ export class Resolver {
     const options: { path: string; label: string }[] = [];
     for (const { g } of groups) for (const path of g.by ?? []) {
       if (options.some(o => o.path === path)) continue;
-      options.push({ path, label: g.item.fields.find(f => f.path === path)?.title ?? path });
+      const f = g.item.fields.find(x => x.path === path);
+      options.push({ path, label: f?.title ?? path, ...(f ? { kind: kindOf(f.as) } : {}) });
     }
     const current = group === '' ? null : options.some(o => o.path === group) ? group! : options[0]?.path ?? null;
     const view: PanelView = {
@@ -103,7 +112,13 @@ export class Resolver {
       const by = current !== null && g.by?.includes(current) ? current : undefined;
       if (by === undefined) return { ...label, rows: await Promise.all(shown.map(r => this.row(g.item, r, at))) };
       const field = g.item.fields.find(f => f.path === by);
-      const kind = field ? { kind: kindOf(field.as) } : {};
+      const fieldKind = field ? kindOf(field.as) : undefined;
+      if (fieldKind !== undefined && ORDERED.has(fieldKind)) {
+        const ordered = shown.map(r => ({ r, n: present(resolve(r, by)) ? magnitude(resolve(r, by), fieldKind) : -Infinity }))
+          .sort((a, b) => b.n - a.n).map(x => x.r);
+        return { ...label, rows: await Promise.all(ordered.map(r => this.row(g.item, r, at))) };
+      }
+      // Each value its own section, in the order its first row comes; rows without one come last.
       const parts = new Map<string | null, unknown[]>();
       for (const r of shown) {
         const v = resolve(r, by);
@@ -112,6 +127,10 @@ export class Resolver {
         if (!part) { part = []; parts.set(key, part); }
         part.push(r);
       }
+      const none = parts.get(null);
+      parts.delete(null);
+      if (none) parts.set(null, none);
+      const kind = fieldKind !== undefined ? { kind: fieldKind } : {};
       const sections = await Promise.all([...parts].map(async ([key, part]) =>
         ({ key, ...kind, rows: await Promise.all(part.map(r => this.row(g.item, r, at, by))) })));
       return { ...label, rows: [], sections };

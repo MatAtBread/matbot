@@ -52,8 +52,8 @@ const plugins: Panel<TypedCall> = {
 };
 
 // Grouped by adapter, the one long field. An alias's row is its target's, under its own name: it shows the
-// target's model and names the target; a profile names its aliases.
-const providers: Panel<TypedCall> = {
+// target's model and names the target; a profile names its aliases. Untyped: `single_turn`'s contract is core's.
+const providers: Panel = {
   name: 'providers', title: 'Providers', icon: '🤖',
   groups: [{ list: { tool: 'provider', params: { action: 'list' } }, rows: 'providers', by: ['module'],
     item: { id: 'name',
@@ -68,6 +68,7 @@ const providers: Panel<TypedCall> = {
         { path: 'parameters', as: 'code', title: 'parameters' },
       ],
       verbs: [
+        { name: 'Test', icon: '✓', do: { tool: 'single_turn', params: { prompt: "Respond 'OK' if you are working", provider: '$selected' } }, result: 'text' },
         { name: 'Alias', icon: '⌜', input: { name: { prompt: 'Alias name' } }, do: 'Make $input.name an alias of the provider $selected' },
         { name: 'Remove', icon: '×', do: 'Remove the provider $selected' },
       ] } }],
@@ -124,13 +125,14 @@ const files: Panel = {
   name: 'files', title: 'Files', icon: '📁',
   absent: 'Install the workspace plugin, @matatbread/matbot-tool-workspace',
   refresh: ['files'],
-  groups: [{ list: { tool: 'workspace_action', params: { action: 'list' } }, rows: '',
+  groups: [{ list: { tool: 'workspace_action', params: { action: 'list' } }, rows: '', by: ['mimeType', 'sessionId', 'createdAt', 'size'],
     item: { id: 'name',
       fields: [
         { path: 'name', as: 'label' },
-        { path: 'size', as: 'size' },
-        { path: 'createdAt', as: 'date' },
-        { path: 'mimeType', as: 'badge' },
+        { path: 'size', as: 'size', title: 'size' },
+        { path: 'createdAt', as: 'date', title: 'date' },
+        { path: 'mimeType', as: 'badge', title: 'type' },
+        { path: 'sessionId', as: 'session', title: 'made in' },
         { path: 'originalName', as: 'text', when: 'originalName', title: 'uploaded as' },
       ],
       verbs: [
@@ -144,13 +146,13 @@ const media: Panel = {
   name: 'media', title: 'Attachments', icon: '📎',
   absent: 'Install the media plugin, @matatbread/matbot-media-query',
   refresh: ['files'],
-  groups: [{ list: { tool: 'media_action', params: { action: 'query' } }, rows: 'items', by: ['sessionId', 'mimeType'],
+  groups: [{ list: { tool: 'media_action', params: { action: 'query' } }, rows: 'items', by: ['sessionId', 'mimeType', 'createdAt', 'size'],
     item: { id: 'id',
       fields: [
         { path: 'originalName', as: 'label', when: 'originalName' },
         { path: 'id', as: 'label', when: '!originalName' },
-        { path: 'size', as: 'size' },
-        { path: 'createdAt', as: 'date' },
+        { path: 'size', as: 'size', title: 'size' },
+        { path: 'createdAt', as: 'date', title: 'date' },
         { path: 'mimeType', as: 'badge', title: 'type' },
         { path: 'sessionId', as: 'session', title: 'attached in' },
       ],

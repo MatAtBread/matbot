@@ -39,7 +39,8 @@ export interface Group<C extends Call = Call> {
   label?: string;
   list:   C;
   rows:   Path;
-  by?:    Path[];    // what the rows can be grouped by, a section per value; the first is the default
+  by?:    Path[];    // what the rows can be grouped by, a section per value (a date, size or number: ordered by,
+                     // largest first); the first is the default
   item:   Item<C>;
 }
 
@@ -129,9 +130,10 @@ export interface PanelView {
   groups:  GroupView[];
   absent?: string;
   where?:  Record<string, string>;
-  /** What the rows can be grouped by, each named by its field's `title` or its path, and the grouping in
-   *  force (`null`: none). Absent when no shown group offers any. */
-  grouping?: { options: { path: string; label: string }[]; current: string | null };
+  /** What the rows can be grouped by, each named by its field's `title` or its path and carrying that field's
+   *  kind, and the grouping in force (`null`: none). A `date`, `size` or `number` one sorts the rows, newest
+   *  or largest first, into no sections. Absent when no shown group offers any. */
+  grouping?: { options: { path: string; label: string; kind?: FieldKind }[]; current: string | null };
 }
 
 /** What running a verb came to: a prompt for the frontend to submit, a URL to open, or done. */
