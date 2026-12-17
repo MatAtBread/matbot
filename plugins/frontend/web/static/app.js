@@ -304,7 +304,10 @@ function escHtml(s) {
 // points at this server is loaded through the embed bridge below instead of by `src`, so a dashboard keeps
 // its tool calls. `allow-popups-to-escape-sandbox` is deliberately absent: a popup it opens stays sandboxed.
 const EMBED_SANDBOX = 'allow-scripts allow-popups allow-forms';
+// `blob:` is allowed beside DOMPurify's own schemes because in-process that is what url_for_resource
+// returns; a blob: URL resolves only in the origin that minted it, so it names nothing from elsewhere.
 const PURIFY = {
+  ALLOWED_URI_REGEXP: /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|matrix|blob):|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i,
   ADD_TAGS:    ['iframe'],
   ADD_ATTR:    ['allowfullscreen', 'frameborder'],
   FORBID_TAGS: ['style', 'form', 'meta', 'base', 'link', 'object', 'embed'],
@@ -318,7 +321,7 @@ if (typeof DOMPurify !== 'undefined') {
     if (src === null) return;
     let url;
     try { url = new URL(src, location.href); } catch { node.removeAttribute('src'); return; }
-    if (url.origin !== location.origin) return;
+    if (url.origin !== location.origin || url.protocol === 'blob:') return;
     node.removeAttribute('src');
     node.setAttribute('data-mb-embed', url.pathname + url.search);
   });
@@ -4775,9 +4778,9 @@ function renderItem(panel, r) {
 
 const cpSessionTitle = sid => sessionListEl.querySelector('[data-sid="' + CSS.escape(sid) + '"] .session-label')?.textContent || 'a conversation';
 
-// A frontend draws only the verbs it can carry out. This one opens URLs and conversations both, so all of
+// A frontend draws only the verbs it can carry out. This one opens URLs, conversations and files, so all of
 // them, for now: the rule is here so a new kind of `opens` is left out until it is handled.
-const cpCanRun = v => v.opens === undefined || v.opens === 'url' || v.opens === 'session';
+const cpCanRun = v => v.opens === undefined || v.opens === 'url' || v.opens === 'session' || v.opens === 'file';
 
 function renderLink(l) {
   const btn = document.createElement('button');
@@ -4827,6 +4830,9 @@ async function runVerb(panel, verb, req) {
       case 'session':
         closeSidebar();
         await openSession(out.id);
+        return;
+      case 'file':
+        if (!await T.openFile(out.namespace, out.name)) throw new Error(`"${out.name}" is not there, or not viewable.`);
         return;
       default:
         if (out.message !== undefined) panelStatus = { panel: panel.name, text: out.message, error: false };
@@ -5427,7 +5433,7 @@ async function openSessionFile(item, row) {
   // url_for_resource is the node server's: in-process there is no route to name, so the transport
   // materialises the bytes itself.
   if (T.hostRuntime !== 'node') {
-    if (!item.fileId) { T.openFile('workspace', item.name); return; }
+    if (!item.fileId) { void T.openFile('workspace', item.name); return; }
     const url = await T.mediaUrl(item.fileId).catch(() => null);
     if (url) window.open(url, '_blank', 'noopener'); else alert('"' + item.label + '" is not viewable.');
     return;

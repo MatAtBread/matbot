@@ -77,7 +77,7 @@ function controlUiTool(registry: FrontendControlUI, machine: MatbotMachine): Too
       'call are registered now, and which panels can be shown. check: whether a panel ' +
       'description is valid, its structure and, where the tool types are loaded, each tool call it makes. ' +
       'view: a panel resolved for drawing, its tools called and each row reduced to what is shown. ' +
-      'run: run one of a view\'s verbs by its ref, returning a prompt to submit, a URL or conversation to open, or a message.',
+      'run: run one of a view\'s verbs by its ref, returning a prompt to submit, a URL, conversation or file to open, or a message.',
     inputSchema: {
       type: 'object',
       required: ['action'],

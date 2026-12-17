@@ -76,6 +76,9 @@ export interface Field {
 
 /** Open a conversation, by its id: a frontend's own act, which no tool does. */
 export interface OpenSession { session: string }
+/** Open a stored file, by the key the file store finds it by: a frontend's own act, done its own way (a route,
+ *  the bytes in the page, the file sent as a document). */
+export interface OpenFile { file: { namespace: string; name: string } }
 /** A section's verb that runs the item's verb of this name on each of the section's rows. */
 export interface Each { each: string }
 
@@ -84,14 +87,14 @@ export interface Verb<C extends Call = Call> {
   icon?:   string;
   when?:   Cond;
   input?:  Record<string, Input>;
-  do:      C | string | OpenSession;
+  do:      C | string | OpenSession | OpenFile;
   result?: Path;
   url?:    Path;
 }
 
 // `when` is tested against the section as { key, count }.
 export interface SectionVerb<C extends Call = Call> extends Omit<Verb<C>, 'do'> {
-  do: C | string | OpenSession | Each;
+  do: C | string | OpenSession | OpenFile | Each;
 }
 
 export interface Input {
@@ -119,7 +122,7 @@ export interface InputView { prompt: string; choices?: { value: string; text: st
 
 /** A verb whose tool is registered. `ref` is its place in the description: give it back to `run`. `opens`: what
  *  running it opens, changing nothing a description shows; a frontend that cannot open that leaves it out. */
-export interface VerbView { ref: string; name: string; icon?: string; opens?: 'url' | 'session'; input?: Record<string, InputView> }
+export interface VerbView { ref: string; name: string; icon?: string; opens?: 'url' | 'session' | 'file'; input?: Record<string, InputView> }
 
 /** A filtered link, with how many rows it leads to; or one leading to a row by id. */
 export interface LinkView { panel: string; text: string; where?: Record<string, string>; count?: number; id?: string }
@@ -159,11 +162,12 @@ export interface PanelView {
   grouping?: { options: { path: string; label: string; kind?: FieldKind }[]; current: string | null };
 }
 
-/** What running a verb came to: a prompt for the frontend to submit, a URL or a conversation to open, or done. */
+/** What running a verb came to: a prompt for the frontend to submit, a URL, a conversation or a file to open, or done. */
 export type RunOutcome =
   | { kind: 'prompt'; text: string }
   | { kind: 'open'; url: string }
   | { kind: 'session'; id: string }
+  | { kind: 'file'; namespace: string; name: string }
   | { kind: 'done'; message?: string };
 
 /** One thing wrong with a description: where (`groups.0.item.verbs.1.do`), and what. */

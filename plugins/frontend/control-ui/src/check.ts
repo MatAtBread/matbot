@@ -90,7 +90,7 @@ class Checker {
       }
     }
     const scope: Scope = { tokens: new Set(allowed), inputs };
-    const forms = item ? 'a call, a prompt, { session } or { each }' : 'a call, a prompt or { session }';
+    const forms = item ? 'a call, a prompt, { session }, { file } or { each }' : 'a call, a prompt, { session } or { file }';
     const d = v.do;
     if (typeof d === 'string') this.tokens(d, `${at}.do`, scope, false);
     else if (d === undefined) this.fail(at, `"do" is required: ${forms}`);
@@ -98,6 +98,14 @@ class Checker {
       const s = this.str(d, 'session', `${at}.do`, true);
       if (s !== undefined) this.tokens(s, `${at}.do.session`, scope, true);
       if (v.result !== undefined || v.url !== undefined) this.fail(at, 'a verb that opens a conversation has no "result" or "url"');
+    } else if (isRec(d) && 'file' in d) {
+      const f = d.file;
+      if (!isRec(f)) this.fail(`${at}.do.file`, 'must be { namespace, name }');
+      else for (const k of ['namespace', 'name']) {
+        const s = this.str(f, k, `${at}.do.file`, true);
+        if (s !== undefined) this.tokens(s, `${at}.do.file.${k}`, scope, true);
+      }
+      if (v.result !== undefined || v.url !== undefined) this.fail(at, 'a verb that opens a file has no "result" or "url"');
     } else if (isRec(d) && 'each' in d) {
       if (!item) { this.fail(`${at}.do`, `must be ${forms}: "each" is a section's`); return; }
       const name = this.str(d, 'each', `${at}.do`, true);

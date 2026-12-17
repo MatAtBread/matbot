@@ -58,7 +58,7 @@ export class Resolver {
   // `item`: a section's, whose verb `do: { each }` runs.
   private verbShown(v: Verb | SectionVerb, item?: Item): boolean {
     const d = v.do;
-    if (typeof d === 'string' || 'session' in d) return true;
+    if (typeof d === 'string' || 'session' in d || 'file' in d) return true;
     if ('each' in d) { const t = eachOf(item, d.each); return t !== undefined && this.verbShown(t); }
     return this.registered(d.tool);
   }
@@ -210,7 +210,9 @@ export class Resolver {
       if (!this.verbShown(v, item)) continue;
       const asks = typeof v.do === 'object' && 'each' in v.do ? eachOf(item, v.do.each)?.input : v.input;
       const input = asks ? await this.inputs(asks) : undefined;
-      const opens = typeof v.do === 'object' && 'session' in v.do ? 'session' as const : v.url !== undefined ? 'url' as const : undefined;
+      const opens = typeof v.do === 'object' && 'session' in v.do ? 'session' as const
+        : typeof v.do === 'object' && 'file' in v.do ? 'file' as const
+        : v.url !== undefined ? 'url' as const : undefined;
       out.push({
         ref,
         name: v.name,
@@ -283,6 +285,11 @@ export class Resolver {
       if (typeof id === 'string' && id) return { kind: 'session', id };
       throw new Error('Nothing to open.');
     }
+    if ('file' in d) {
+      const namespace = bindParams(d.file.namespace, b), name = bindParams(d.file.name, b);
+      if (typeof namespace === 'string' && namespace && typeof name === 'string' && name) return { kind: 'file', namespace, name };
+      throw new Error('Nothing to open.');
+    }
     if ('each' in d) throw new Error(`${verb.name}: only a section's verb runs on each row`);
     const result = await toolResult(invokeTool(this.machine, d.tool, bindParams(d.params ?? {}, b), this.ctx));
     if (verb.url !== undefined) {
@@ -332,6 +339,6 @@ function uses(v: Verb | SectionVerb, name: 'row' | 'rows'): boolean {
     else if (x !== null && typeof x === 'object') Object.values(x).forEach(walk);
   };
   const d = v.do;
-  walk(typeof d === 'string' ? d : 'session' in d ? d.session : 'each' in d ? [] : d.params);
+  walk(typeof d === 'string' ? d : 'session' in d ? d.session : 'file' in d ? d.file : 'each' in d ? [] : d.params);
   return strings.some(s => scan(s).tokens.some(t => t.name === name));
 }

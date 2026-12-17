@@ -24,19 +24,22 @@ churn and less likely to affect a consumer who doesn't use them.
   grouped by), how each row's fields are
   shown (`label`, `id`, `badge` — one per element of an array —, `date`, `size`, …, with the styles `error` and
   `strike`), and what can be done to a row, to the panel, or to each section of a grouping: a tool call, a
-  prompt submitted to the session, opening a conversation, or (for a section) a row's verb run on each of its
-  rows. A frontend leaves out a verb that opens what it cannot. A description registered later under the same name replaces the earlier one
+  prompt submitted to the session, opening a conversation, opening a stored file by its namespace and name
+  (`{ file: { namespace, name } }`, which each frontend opens its own way), or (for a section) a row's verb run
+  on each of its rows. A frontend leaves out a verb that opens what it cannot. A description registered later under the same name replaces the earlier one
   until it is withdrawn. The `control_ui` tool lists them and checks one, its structure and, with tool-types
   loaded, each call against the tool's contract. `view` resolves a panel where its tools are (every call made
   once, conditions and placeholders settled, each row reduced to what is shown) and `run` runs one of its
   verbs, so a frontend draws views and implements none of the format. Its types are a package of their own,
   `control-ui-types`, which a plugin describing its own panel depends on by `import type`: types alone, never
   loaded, and not a plugin. A typed panel names any tool it calls whose contract is not in scope
-  (`Panel<TypedCall<'url_for_resource'>>`), and every other call is held to its contract. A view is grouped as asked (a date, size or
+  (`Panel<TypedCall<'some_tool'>>`), and every other call is held to its contract. A view is grouped as asked (a date, size or
   number orders the rows instead), and lists the groupings the panel offers. It describes plugins, providers
   and permissions itself; a section of permissions clears all of its own.
 - **`triggers`, `tool-workspace`, `media-query`: each describes its own control-ui panel** (Triggers, Files,
-  Attachments), registered while control-ui is loaded and withdrawn when the plugin is. A file or attachment
+  Attachments), registered while control-ui is loaded and withdrawn when the plugin is. `media_action query`
+  reports each file's `name` and `namespace`, what the file store finds it by, so a reader opens an attachment
+  as it opens any file. A file or attachment
   opens the conversation it came from, as does a section of them by conversation, which can also delete all
   of its rows.
   See plugins/frontend/control-ui/README.md.
@@ -50,6 +53,14 @@ churn and less likely to affect a consumer who doesn't use them.
   triggers plugin's). The page no longer re-lists the
   workspace after every turn, or lists plugins and triggers at boot. Uploading to the workspace from the
   sidebar and sharing a file with another profile go with them, for now (plugins/frontend/control-ui/README.md).
+- **`frontend-web`: `url_for_resource` in the browser bundle.** In-process it answers with a `blob:` URL of
+  the file, live while the page is open, so the model can give a link. A `blob:` link in a reply is kept by
+  the sanitiser. A panel's file verb opens a file through the page's own transport (the `/files/` route, or its
+  bytes in the bundle), and a file name with `#` or `?` in it now opens on the server.
+- **`frontend-web`: a gated tool called by the browser bundle's page is decided, not broken.** The page's own
+  tool calls had no `gate`, so any tool that asks one (`plugin add`, a panel's Delete) failed with
+  "ctx.gate is not a function". They now meet the gate as the server's tool route does: nobody is asked, a
+  standing answer decides, and the answer is held against the same `#http` session.
 
 ## 0.6.1
 

@@ -186,12 +186,14 @@ test('control-ui: a grouping\'s verbs act on each section: by its key, its rows,
       verbs: [
         { name: 'Open conversation', when: 'sid', do: { session: '$row.sid' } },
         { name: 'Zap', when: '!gone', input: { why: { prompt: 'Why?' } }, do: { tool: 'zap', params: { id: '$selected', why: '$input.why' } } },
+        { name: 'Show', when: 'gate', do: { file: { namespace: 'logs', name: '$row.subject' } } },
       ] },
       by: [{ path: 'gate', verbs: [
         { name: 'Open', when: 'key', do: { session: '$key' } },
         { name: 'Bulk', do: { tool: 'bulk', params: { ids: '$rows', key: '$key' } }, result: 'said' },
         { name: 'Zap all', do: { each: 'Zap' } },
         { name: 'Big', when: 'count=2', do: 'Look at $key' },
+        { name: 'Log', when: 'key', do: { file: { namespace: 'logs', name: '$key' } } },
       ] }, 'n'] }],
   });
   const exec = async (req: Record<string, unknown>): Promise<unknown> => {
@@ -202,7 +204,7 @@ test('control-ui: a grouping\'s verbs act on each section: by its key, its rows,
   const view = await exec({ action: 'view', panel: 'things' }) as PanelView;
   const sections = view.groups[0]!.sections!;
   assert.deepEqual(sections.map(s => [s.key, s.verbs.map(v => v.name)]),
-    [['fs.read', ['Open', 'Bulk', 'Zap all', 'Big']], ['http', ['Open', 'Bulk', 'Zap all']], [null, ['Bulk', 'Zap all']]],
+    [['fs.read', ['Open', 'Bulk', 'Zap all', 'Big', 'Log']], ['http', ['Open', 'Bulk', 'Zap all', 'Log']], [null, ['Bulk', 'Zap all']]],
     'a section verb\'s when is tested against { key, count }');
   assert.deepEqual(sections[0]!.verbs.slice(0, 3), [
     { ref: 'groups.0.by.0.verbs.0', name: 'Open', opens: 'session' },
@@ -210,7 +212,7 @@ test('control-ui: a grouping\'s verbs act on each section: by its key, its rows,
     { ref: 'groups.0.by.0.verbs.2', name: 'Zap all', input: { why: { prompt: 'Why?' } } },
   ], 'what a verb opens is said, and each carries the inputs of the verb it names');
   const a = sections[0]!.rows[0]!;
-  assert.deepEqual(a.verbs.map(v => [v.name, v.opens]), [['Open conversation', 'session'], ['Zap', undefined]]);
+  assert.deepEqual(a.verbs.map(v => [v.name, v.opens]), [['Open conversation', 'session'], ['Zap', undefined], ['Show', 'file']]);
   assert.deepEqual(a.fields.at(-1), { kind: 'session', styles: [], value: 's-a' });
   const byN = await exec({ action: 'view', panel: 'things', group: 'n' }) as PanelView;
   assert.equal(byN.groups[0]!.sections, undefined, 'an ordering has no sections, so no section verbs');
@@ -220,6 +222,9 @@ test('control-ui: a grouping\'s verbs act on each section: by its key, its rows,
   assert.deepEqual(await run(0, { key: 'http' }), { kind: 'session', id: 'http' });
   assert.deepEqual(await exec({ action: 'run', panel: 'things', verb: 'groups.0.item.verbs.0', selected: 'a' }), { kind: 'session', id: 's-a' },
     'a conversation is opened by a verb, with $row read afresh');
+  assert.deepEqual(await exec({ action: 'run', panel: 'things', verb: 'groups.0.item.verbs.2', selected: 'a' }),
+    { kind: 'file', namespace: 'logs', name: '/x' }, 'a file is opened by its namespace and name, for the frontend to open its own way');
+  assert.deepEqual(await run(4, { key: 'http' }), { kind: 'file', namespace: 'logs', name: 'http' });
   assert.deepEqual(await run(1, { key: 'fs.read' }), { kind: 'done', message: 'a,b in fs.read' });
   assert.deepEqual(await run(1, { key: 'fs.read', where: { subject: '/x' } }), { kind: 'done', message: 'a in fs.read' },
     '$rows are the section\'s rows the view\'s where passed');
@@ -270,6 +275,11 @@ test('control-ui: the structure check names each problem where it is', () => {
     ['groups.0.by.0.verbs.0.do.each', 'groups.0.by.0.verbs.1.do.each', 'groups.0.by.0.verbs.2'],
     'each names a verb of the item that calls a tool, and asks its inputs');
   assert.deepEqual(at(by({ name: 'a', do: { session: '$key' }, url: 'u' })), ['groups.0.by.0.verbs.0'], 'opening a conversation has no url');
+  assert.deepEqual(at(by({ name: 'a', do: { file: { namespace: 'ws', name: '$key' } } })), []);
+  assert.deepEqual(at(by({ name: 'a', do: { file: { namespace: 'ws' } } }, { name: 'b', do: { file: 'x' } },
+    { name: 'c', do: { file: { namespace: '$row.ns', name: 'x/$key' } } }, { name: 'd', do: { file: { namespace: 'ws', name: '$key' } }, result: 'r' })),
+    ['groups.0.by.0.verbs.0.do.file', 'groups.0.by.0.verbs.1.do.file', 'groups.0.by.0.verbs.2.do.file.namespace', 'groups.0.by.0.verbs.3'],
+    'a file is { namespace, name }, each a literal or one placeholder in scope, and opening it has no result');
   assert.deepEqual(at(panel({ groups: [{ list: { tool: 't' }, rows: '', item: verbed, by: [{ path: 'n', verbs: [{ name: 'a', do: 'x' }] }] }] })),
     ['groups.0.by.0.verbs'], 'an ordering has no sections, so no verbs');
   assert.deepEqual(at(panel({ groups: [{ list: { tool: 't' }, rows: '', item: { ...item, verbs: [

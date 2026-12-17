@@ -146,13 +146,13 @@ interface Verb {
   icon?:   string;
   when?:   Cond;                 // item verbs: tested against the row; section verbs: against { key, count }
   input?:  Record<string, Input>;
-  do:      Call | string | { session: string };
+  do:      Call | string | { session: string } | { file: { namespace: string; name: string } };
   result?: Path;                 // a call's: what to show from its result (default: nothing)
   url?:    Path;                 // a call's: open the URL at this path in its result
 }
 
 interface SectionVerb extends Verb {
-  do:      Call | string | { session: string } | { each: string };
+  do:      Call | string | { session: string } | { file: { namespace: string; name: string } } | { each: string };
 }
 
 interface Input {
@@ -171,8 +171,8 @@ interface Link {
 
 On the wire `Call` is `{ tool: string, params? }`. In TypeScript, `Panel<TypedCall>` holds `tool` to a key
 of `ToolContracts` and the action to its literal (see [Design notes](#design-notes)). A panel that calls a
-tool whose contract is not in scope names it: `Panel<TypedCall<'url_for_resource'>>` takes that tool with
-any params, and holds every other call to its contract.
+tool whose contract is not in scope names it: `Panel<TypedCall<'some_tool'>>` takes that tool with any
+params, and holds every other call to its contract.
 
 ### What a verb does
 
@@ -181,6 +181,7 @@ any params, and holds every other call to its contract.
 | `{ tool, params? }` | Calls the tool with the placeholders in `params` bound. With `url`, opens the URL at that path in the result; otherwise shows the value at `result`, if given. | any verb |
 | `"a prompt"` | Submits the prompt, placeholders bound, to the open conversation (`$session`). | any verb |
 | `{ session: "$…" }` | Opens the conversation whose id the placeholder holds: `"$row.sessionId"`, `"$key"`. No tool is called, so it has no `result` or `url`. A frontend that cannot open a conversation (a chat frontend whose chat is fixed) leaves the verb out. | any verb |
+| `{ file: { namespace, name } }` | Opens the stored file the file store finds by that namespace and name, the key every file has (one stored without a name is named by its id). Each is a literal or a placeholder: `{ namespace: "workspace", name: "$selected" }`, `{ namespace: "$row.namespace", name: "$row.name" }`. No tool is called, so it has no `result` or `url`. The frontend opens it its own way (a route, the bytes in the page, the file sent as a document), or leaves the verb out. | any verb |
 | `{ each: "Name" }` | Runs the item's verb of that name on each row of the section, one at a time, and reports how many were done, passed over (that verb's `when` did not hold) and failed, with each failure's text. The rest still run when one fails; each call asks its gate. The named verb must call a tool and open nothing; its `input` is asked once, for every row. The section verb has no `input`, `result` or `url` of its own. | section verbs |
 
 A tool that acts on many at once takes `$rows` (or a query on `$key`) in a call of its own; `each` is for
@@ -220,7 +221,7 @@ fields with opposite conditions, one with the style and one without.
 | `$input.<name>` | the answer to that input | verbs that declare it |
 | `$$` | a literal `$` | anywhere |
 
-- **In `Call.params`**, and in `{ session }`, a string that is exactly a token, as a value or as an array
+- **In `Call.params`**, and in `{ session }` and `{ file }`, a string that is exactly a token, as a value or as an array
   element, is replaced, keeping the value's type (`$visible` and `$rows` become arrays). Nothing is interpolated into a longer string.
 - **In a prompt** tokens are interpolated, each value inserted as a JSON string literal: a stored name is
   data from storage that others may have written, and quoting keeps it from reading as an instruction.
@@ -234,7 +235,7 @@ fields with opposite conditions, one with the style and one without.
    and `absent` is set, it shows only the `absent` prompt, as a verb.
 2. A verb on an item is an item verb, one on the panel a panel verb, one on a grouping a section verb:
    placement is the only distinction. A verb whose call names an unregistered tool is hidden, as is an
-   `each` whose named verb is; a prompt or `{ session }` verb always shows. A section verb shows on every
+   `each` whose named verb is; a prompt, `{ session }` or `{ file }` verb always shows. A section verb shows on every
    section of its grouping whose `{ key, count }` its `when` holds for, including "(none)" (`key` null):
    `"when": "key"` leaves that one out.
 3. After a verb's call succeeds the frontend asks for the view again. `refresh` is for changes made elsewhere.
@@ -261,7 +262,7 @@ interface GroupView { label?; error?; rows: RowView[]; sections?: SectionView[] 
 interface SectionView { key: string | null; kind?: FieldKind; rows: RowView[]; verbs: VerbView[] }
 interface RowView   { id; fields: FieldView[]; verbs: VerbView[]; links: LinkView[]; children: RowView[] }
 interface FieldView { kind: FieldKind; styles: FieldStyle[]; value: string | number; title? }
-interface VerbView  { ref; name; icon?; opens?: 'url' | 'session'; input?: Record<string, { prompt; choices?: { value; text }[]; default? }> }
+interface VerbView  { ref; name; icon?; opens?: 'url' | 'session' | 'file'; input?: Record<string, { prompt; choices?: { value; text }[]; default? }> }
 interface LinkView  { panel; text; where?: Record<string, string>; count?: number; id? }
 ```
 
@@ -275,8 +276,8 @@ of each value's first row, and rows without a value come last, as "(none)". A pa
 `size` or `number` orders the rows instead, newest or largest first and those without one last, in no
 sections: a section per value of one would be a section per row. A section carries the kind of the field it groups by,
 when the path is a field, so its heading can be drawn as that field would be, and its grouping's verbs.
-`opens` says what running a verb opens, changing nothing a view shows: a `url`, or a `session` (a
-conversation). An `each` verb carries the inputs of the verb it names.
+`opens` says what running a verb opens, changing nothing a view shows: a `url`, a `session` (a
+conversation) or a `file`. An `each` verb carries the inputs of the verb it names.
 
 `control_ui run` takes `{ panel, verb, selected?, input?, visible?, key?, where?, context? }`, where
 `verb` is the `ref` the view gave, `selected` the row's id (an item verb), `visible` the ids of the rows the
@@ -287,6 +288,7 @@ the section's rows the same way. It returns one of:
 - `{ kind: 'prompt', text }`: the prompt with its placeholders bound, for the frontend to submit.
 - `{ kind: 'open', url }`: the value at the verb's `url`, to open.
 - `{ kind: 'session', id }`: the conversation to open.
+- `{ kind: 'file', namespace, name }`: the stored file to open.
 - `{ kind: 'done', message? }`: the value at the verb's `result`, if any, to show; for `each`, the counts.
 
 A failure of either is an error with its text.
@@ -381,6 +383,7 @@ links can be expanded (a `<details>` with a ▸): those are drawn only when it i
 | `result` | The value at that path, as the status line. Without `result`, the status clears. |
 | `url` | Opens the value at that path in a new tab; "Nothing to open." if there is none. |
 | `do: { session }` | Closes the drawer on a narrow screen and opens the conversation. |
+| `do: { file }` | Opens the file in a new tab: from the server's `/files/<namespace>/<name>` route, or in the browser bundle as a `blob:` of its bytes. A file that is missing or not viewable says so in the status line (in the bundle; on the server, the tab does). |
 | `do: { each }` | Like a call: the counts, and each failure, as the status line, then redraws. |
 
 ## Writing and checking a description
@@ -409,7 +412,7 @@ with section verbs. A small one:
 it is (`groups.0.item.verbs.1.do`): every path, condition and placeholder parses, every `$input.x` has an
 `input`, `$visible` appears only in panel verbs, `$selected` and `$row` only where there is a row, `$key`
 and `$rows` only in section verbs, and each `as` has exactly one kind. `do` is one of the forms its place
-allows; `{ session }` has no `result` or `url`; `{ each }` names a verb of the group's item that calls a
+allows; `{ session }` and `{ file }` have no `result` or `url`, and a `{ file }` has both `namespace` and `name`; `{ each }` names a verb of the group's item that calls a
 tool and opens nothing, and has no `input`, `result` or `url` of its own; a date, size or number grouping
 has no verbs. It is synchronous and cheap.
 
@@ -447,8 +450,6 @@ What frontend-web's hand-built sections did that no description can yet say:
   which points down, stays. A plugin adding links to another's panel would bring it back.
 - Model-authored descriptions: a registry action, so the model can write a panel as it writes a dashboard.
 - A preview action that runs each list call and reports which paths came back empty.
-- The browser bundle: `url_for_resource` is only in the node server, so there a panel can list files and
-  attachments but not open them.
 
 ## Design notes
 
@@ -495,5 +496,14 @@ leave it out.
 takes ids, `media_action delete` one id. A section verb whose tool takes a set uses `$rows`; one whose
 tool does not runs the row's own verb on each row, so its `when` and inputs are the row verb's, written once.
 
-**Why media needed no hint of its own.** `url_for_resource` finds a name as a file id in any namespace, so
-an attachment's id gets its `/files/session-media/` path like any workspace file.
+**Why opening a file is a form of `do`, not a call to `url_for_resource`.** The panels once opened a file
+by calling `url_for_resource` and opening the URL it returned. That is a tool name a panel trusts some
+plugin to have registered, answered by whichever did, not by the frontend that drew the row: with two
+frontends on one machine, one would open the other's URLs, and a chat frontend has no use for a path at
+all. A frontend knows what it registered and how it serves a file. So the verb names the file by the key
+the file store has for it, (namespace, name), and the frontend opens it. `url_for_resource` stays, as the
+model's way to give someone a link.
+
+**Why media needed no form of its own.** An attachment is a file like any other: the store names one put
+without a name by its id, so (namespace, name) finds it as it finds a workspace file. media-query reports
+both, so its panel never spells out the namespace attachments are kept in.
