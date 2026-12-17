@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -16,7 +17,7 @@ import { ProfilesStorageBackend } from '@matatbread/matbot-storage-profiles';
 // filesystem profiles plugin (opened at startup, then displaced by SQLite) badged exactly like the one
 // serving, read file timestamps to decide between them, and named the wrong plugin as a copy target.
 
-const appDir = new URL('..', import.meta.url).pathname;
+const appDir = fileURLToPath(new URL('..', import.meta.url));
 const PROFILES = '../../plugins/storage/profiles';
 const SQLITE   = '../../plugins/storage/sqlite';
 

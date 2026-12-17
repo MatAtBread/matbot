@@ -8,7 +8,7 @@ import http from 'node:http';
 import { materializeRemote, remoteDependencyNotes, restoreRemote, discardRestore } from '../src/plugins/remote-cache.js';
 import { missingPackageOf } from '../src/plugins/tools/plugin/add.js';
 import { planProvision, applyProvision } from '../src/plugins/provision.js';
-import { mirrorPath } from '../src/plugins/cache-layout.js';
+import { mirrorPath, hostDirName } from '../src/plugins/cache-layout.js';
 
 // A remote plugin is fetched over HTTP and mirrored into `.plugins/`, and the mirrored tree IS the
 // cache. Two properties of that were absent while it was write-only: a warm boot re-downloaded every
@@ -278,7 +278,7 @@ test('a cold materialise prefetches what the source names, and only what Node wo
   try {
     await materializeRemote(`${srv.origin}/p/`, dotPlugins, dir);
     const host = new URL(srv.origin).host;
-    const mirrored = (rel: string) => access(join(dotPlugins, host, rel)).then(() => true, () => false);
+    const mirrored = (rel: string) => access(join(dotPlugins, hostDirName(host), rel)).then(() => true, () => false);
 
     for (const rel of ['p/a.ts', 'p/lib/deep.ts', 'p/both.js', 'p/kept.ts']) {
       assert.ok(await mirrored(rel), `${rel} prefetched`);
@@ -318,7 +318,7 @@ test('a prefetch commits a lower candidate only after a definite miss on the pre
     : body[p] !== undefined ? { status: 200, body: body[p] } : { status: 404 });
   try {
     await materializeRemote(`${srv.origin}/p/`, dotPlugins, dir);
-    await assert.rejects(access(join(dotPlugins, new URL(srv.origin).host, 'p', 'flaky.ts')), 'left to the hook');
+    await assert.rejects(access(join(dotPlugins, hostDirName(new URL(srv.origin).host), 'p', 'flaky.ts')), 'left to the hook');
   } finally {
     await srv.stop();
     await rm(dir, { recursive: true, force: true });
@@ -344,8 +344,8 @@ test('a prefetch that stalls is abandoned to the hook at its deadline', { timeou
     assert.ok(Date.now() - started < 5_000, 'returned at the deadline, not when the origin answered');
     assert.equal(await readFile(m.entry, 'utf8'), body['/p/index.ts']);
     const host = new URL(srv.origin).host;
-    await access(join(dotPlugins, host, 'p', 'quick.ts'));
-    await assert.rejects(access(join(dotPlugins, host, 'p', 'stuck.ts')));
+    await access(join(dotPlugins, hostDirName(host), 'p', 'quick.ts'));
+    await assert.rejects(access(join(dotPlugins, hostDirName(host), 'p', 'stuck.ts')));
   } finally {
     if (before === undefined) delete process.env['MATBOT_PREFETCH_BUDGET_MS'];
     else process.env['MATBOT_PREFETCH_BUDGET_MS'] = before;
@@ -369,7 +369,7 @@ test('a prefetch runs concurrently, within its cap', async () => {
   try {
     await materializeRemote(`${srv.origin}/p/`, dotPlugins, dir);
     const host = new URL(srv.origin).host;
-    for (let i = 0; i < N; i++) await access(join(dotPlugins, host, 'p', `m${i}.ts`));
+    for (let i = 0; i < N; i++) await access(join(dotPlugins, hostDirName(host), 'p', `m${i}.ts`));
     assert.ok(srv.peak() > 1, `concurrent (peak ${srv.peak()})`);
     assert.ok(srv.peak() <= 8, `capped (peak ${srv.peak()})`);
   } finally {
@@ -596,7 +596,7 @@ test('a directory at the entry\'s cache path is not taken for the cached entry',
     '/y/main.js': `export const plugin = { apiVersion: '0.4' };\n`,
   });
   try {
-    await mkdir(join(dotPlugins, new URL(srv.origin).host, 'y', 'main.js'), { recursive: true });
+    await mkdir(join(dotPlugins, hostDirName(new URL(srv.origin).host), 'y', 'main.js'), { recursive: true });
     await assert.rejects(materializeRemote(`${srv.origin}/y/`, dotPlugins, dir), /EISDIR|main\.js/);
   } finally {
     await srv.stop();
@@ -614,8 +614,9 @@ test('a directory at the entry\'s cache path is not taken for the cached entry',
     '/y/main.js': `export const plugin = { apiVersion: '0.4' };\n`,
   });
   try {
-    await mkdir(join(dotPlugins, new URL(srv.origin).host, 'y', 'main.js'), { recursive: true });
-    await assert.rejects(materializeRemote(`${srv.origin}/y/`, dotPlugins, dir), /EISDIR.*main\.js/);
+    await mkdir(join(dotPlugins, hostDirName(new URL(srv.origin).host), 'y', 'main.js'), { recursive: true });
+    // EISDIR on Linux and macOS; Windows refuses a rename onto a directory as EPERM.
+    await assert.rejects(materializeRemote(`${srv.origin}/y/`, dotPlugins, dir), /(EISDIR|EPERM).*main\.js/);
   } finally {
     await srv.stop();
     await rm(dir, { recursive: true, force: true });

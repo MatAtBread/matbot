@@ -39,7 +39,7 @@ import path from 'node:path';
 // The mirror's layout is stated once, in the package that also writes a plugin's entry into it. A plain .js
 // file there, so that this one — which runs before anything strips types, and again on a worker with no
 // hooks — can import it at all.
-import { mirrorPath, mirroredFile, candidatesFor, schemeFor, recordOrigin } from './src/plugins/cache-layout.js';
+import { mirrorPath, mirroredFile, candidatesFor, schemeFor, recordOrigin, hostDirOf, hostOfDirName } from './src/plugins/cache-layout.js';
 
 const CACHE_DIR = '.plugins';
 
@@ -97,7 +97,7 @@ function fromMirror(url, dotPlugins) {
 function pluginPackageOf(url, dotPlugins) {
   let file;
   try { file = mirrorPath(url, dotPlugins); } catch { return undefined; }
-  const hostDir = path.join(dotPlugins, new URL(url).host);
+  const hostDir = hostDirOf(url, dotPlugins);
   for (let dir = path.dirname(file); dir.length >= hostDir.length; dir = path.dirname(dir)) {
     if (isFile(path.join(dir, 'package.json'))) return dir;
     if (dir === hostDir) break;
@@ -167,7 +167,7 @@ export function cacheLocation(fileUrl) {
   const parts = filePath.split(path.sep);
   const at = parts.lastIndexOf(CACHE_DIR);
   if (at === -1 || at + 1 >= parts.length) return undefined;
-  const host = parts[at + 1];
+  const host = hostOfDirName(parts[at + 1]);
   // A dot-directory is matbot's own bookkeeping (`.urls`, `.restore`), never a mirrored host.
   if (host.startsWith('.') || !/\.|:\d+$/.test(host)) return undefined;
 

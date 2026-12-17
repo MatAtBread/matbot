@@ -5,10 +5,10 @@ import { promisify } from 'node:util';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 
 // In a process of its own, so nothing of the CLI's hooks is registered: only host-node's.
-const register = fileURLToPath(import.meta.resolve('@matatbread/matbot-host-node/register'));
+// A URL, as `--import` takes one: a Windows path's drive letter reads as a URL scheme.
+const register = import.meta.resolve('@matatbread/matbot-host-node/register');
 
 async function run(dir: string, entry: string) {
   return promisify(execFile)(process.execPath, ['--disable-warning=ExperimentalWarning', '--import', register, entry], { cwd: dir });

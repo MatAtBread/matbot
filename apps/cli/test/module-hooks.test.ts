@@ -6,6 +6,10 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { DIR_LINK } from './fixtures/dir-link.ts';
+import { hostDirName } from '../src/plugins/cache-layout.js';
+
+const PORT9 = hostDirName('127.0.0.1:9');
 
 // What the CLI's module hooks promise (ts-hooks.js), checked through the hooks this suite itself runs under
 // (`--import ./register.js`), against fixtures shaped like matbot's own source and a plugin reload.
@@ -62,7 +66,7 @@ test('a reload stamp reaches a plugin\'s own imports and stops at the host singl
     'leaf.ts': `export const leafUrl: string = import.meta.url;\n`,
   });
   mkdirSync(join(dir, 'node_modules', '@matatbread'), { recursive: true });
-  symlinkSync(dirname(dirname(apiEntry)), join(dir, 'node_modules', '@matatbread', 'matbot-plugin-api'), 'dir');
+  symlinkSync(dirname(dirname(apiEntry)), join(dir, 'node_modules', '@matatbread', 'matbot-plugin-api'), DIR_LINK);
   try {
     const mod = await import(`${pathToFileURL(join(dir, 'plugin.ts')).href}?mbfresh=7`);
     assert.match(mod.leafUrl, /[?&]mbfresh=7(&|$)/, 'first-party imports re-evaluate with the plugin');
@@ -80,15 +84,15 @@ test('a reload stamp reaches a plugin\'s own imports and stops at the host singl
 // hand, as a materialise leaves it, so nothing here touches the network.
 test('a reload stamp reaches a fetched plugin\'s own imports, so a refreshed import re-evaluates', async () => {
   const dir = fixture({
-    '.plugins/127.0.0.1:9/.origin': 'http:',
-    '.plugins/127.0.0.1:9/p/index.ts': `export { version, leafUrl } from './leaf.js';\n`,
-    '.plugins/127.0.0.1:9/p/leaf.ts': `export const version = 1;\nexport const leafUrl: string = import.meta.url;\n`,
+    [`.plugins/${PORT9}/.origin`]: 'http:',
+    [`.plugins/${PORT9}/p/index.ts`]: `export { version, leafUrl } from './leaf.js';\n`,
+    [`.plugins/${PORT9}/p/leaf.ts`]: `export const version = 1;\nexport const leafUrl: string = import.meta.url;\n`,
   });
-  const entry = pathToFileURL(join(dir, '.plugins', '127.0.0.1:9', 'p', 'index.ts')).href;
+  const entry = pathToFileURL(join(dir, '.plugins', PORT9, 'p', 'index.ts')).href;
   try {
     assert.equal((await import(entry)).version, 1);
 
-    writeFileSync(join(dir, '.plugins', '127.0.0.1:9', 'p', 'leaf.ts'),
+    writeFileSync(join(dir, '.plugins', PORT9, 'p', 'leaf.ts'),
       `export const version = 2;\nexport const leafUrl: string = import.meta.url;\n`);
     const reloaded = await import(`${entry}?mbfresh=8`);
     assert.match(reloaded.leafUrl, /[?&]mbfresh=8(&|$)/, 'the fetched import is stamped like a local one');

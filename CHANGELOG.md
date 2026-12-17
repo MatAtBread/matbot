@@ -27,6 +27,23 @@ churn and less likely to affect a consumer who doesn't use them.
   `mounted.invalidate('StorageBackend')` remounts it too, announcing `FileStore` on the bus beside
   `StorageBackend`, and `registeredBy('FileStore')` names the backend's holder.
 
+### Optional
+
+Fixes for Windows, each a path written with `\` where `/` was expected, or a name Windows does not allow:
+
+- **`tool-types`: the tool-call checker checks on Windows.** It looked for its snippet under a `\`-separated
+  name where TypeScript keeps `/`, found nothing, and so passed every call. The synthetic contracts file of
+  the dts build had the same fault.
+- **`storage-filesystem`: a file listed in a subdirectory has a `/`-separated id,** as it was put, not
+  `sessions\abc\x.png`.
+- **`skills_compiler`: a dangling `plugin-api` link in a compiled skill is replaced.** On Windows `access()`
+  answers for a junction itself, so a link to a removed target read as present.
+- **`cli`: a reloaded plugin shares the `plugin-api` singletons on Windows.** The hook that keeps them out of
+  the reload compared URL paths with Windows paths, matched none, and reloaded them too, breaking
+  `instanceof` across plugins.
+- **`cli`: a remote plugin served from a port other than the default is cached on Windows.** Its cache
+  directory was named `host:port`, which Windows refuses. There it is `host^port`; elsewhere unchanged.
+
 ## 0.6.0
 
 ### Breaking changes

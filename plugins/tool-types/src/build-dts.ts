@@ -358,7 +358,8 @@ export async function buildToolTypesData(
     const src = `import type { ${[...new Set(referenced)].join(', ')} } from '@matatbread/matbot-plugin-api';\n${preamble}`
       + `declare module '@matatbread/matbot-plugin-api' {\n  interface ToolContracts {\n${body}\n  }\n}\n`;
 
-    const virtualPath = join(projectRoot, '__matbot_synthetic_contracts__.ts');
+    // With `/`, as TypeScript spells the file names it asks the host for: see checker.ts's virtualPath.
+    const virtualPath = join(projectRoot, '__matbot_synthetic_contracts__.ts').replace(/\\/g, '/');
     const host = ts.createCompilerHost(options);
     const innerGet = host.getSourceFile.bind(host);
     const innerExists = host.fileExists.bind(host);

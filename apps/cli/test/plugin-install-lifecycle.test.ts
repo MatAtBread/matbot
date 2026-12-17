@@ -12,6 +12,9 @@ import { createPluginTool } from '../src/plugins/tools/plugin.js';
 import { materializeRemote, releaseRemote } from '../src/plugins/remote-cache.js';
 import { readInstallRecord, writeInstallRecord } from '../src/plugins/install-record.js';
 import { localProvision } from '../src/plugins/provision.js';
+import { hostDirName } from '../src/plugins/cache-layout.js';
+import { npm } from './fixtures/npm.ts';
+import { DIR_LINK } from './fixtures/dir-link.ts';
 
 const execFileP = promisify(execFile);
 
@@ -82,12 +85,12 @@ test('removing a fetched plugin takes its cache and its name link with it', asyn
     await call({ action: 'add', specifier: spec });
     const host = new URL(srv.origin).host;
     const link = join(p.dotPlugins, 'node_modules', '@fixture', 'matbot-lifecycle');
-    assert.equal(await exists(join(p.dotPlugins, host, 'p', 'index.ts')), true);
-    assert.equal(await readlink(link), join(p.dotPlugins, host, 'p'));
+    assert.equal(await exists(join(p.dotPlugins, hostDirName(host), 'p', 'index.ts')), true);
+    assert.equal(await readlink(link), join(p.dotPlugins, hostDirName(host), 'p'));
 
     const out = await call({ action: 'remove', specifier: spec });
     assert.match(out, /Removed its cached copy/);
-    assert.equal(await exists(join(p.dotPlugins, host, 'p')), false);
+    assert.equal(await exists(join(p.dotPlugins, hostDirName(host), 'p')), false);
     assert.equal(await exists(link), false, 'a removed plugin is no longer importable by name');
     assert.deepEqual(await configured(p.configPath), []);
     assert.deepEqual(asked, [`add ${spec}`, `remove ${spec}`], 'and nothing of the project\'s was offered');
@@ -108,7 +111,7 @@ test('a fetched module that is not a plugin is disowned with its cache', async (
     });
     assert.match(await call({ action: 'add', specifier: spec }), /is not a matbot plugin/);
     assert.deepEqual(await configured(p.configPath), []);
-    assert.equal(await exists(join(p.dotPlugins, new URL(srv.origin).host, 'p')), false);
+    assert.equal(await exists(join(p.dotPlugins, hostDirName(new URL(srv.origin).host), 'p')), false);
     assert.equal(await exists(join(p.dotPlugins, 'node_modules', '@fixture', 'matbot-lifecycle')), false);
   } finally {
     await srv.stop();
@@ -125,11 +128,11 @@ test('the name link follows the copy materialised last, and a dangling one is re
     const host = new URL(srv.origin).host;
     const link = join(p.dotPlugins, 'node_modules', '@fixture', 'matbot-lifecycle');
     await mkdir(join(p.dotPlugins, 'node_modules', '@fixture'), { recursive: true });
-    await symlink(join(p.dotPlugins, host, 'gone'), link);
+    await symlink(join(p.dotPlugins, hostDirName(host), 'gone'), link, DIR_LINK);
     await materializeRemote(`${srv.origin}/p/`, p.dotPlugins, p.dir);
-    assert.equal(await readlink(link), join(p.dotPlugins, host, 'p'));
+    assert.equal(await readlink(link), join(p.dotPlugins, hostDirName(host), 'p'));
     await materializeRemote(`${srv.origin}/q/`, p.dotPlugins, p.dir);
-    assert.equal(await readlink(link), join(p.dotPlugins, host, 'q'));
+    assert.equal(await readlink(link), join(p.dotPlugins, hostDirName(host), 'q'));
   } finally {
     await srv.stop();
     await p.cleanup();
@@ -150,7 +153,7 @@ test('a cached plugin is not released from under another configured plugin\'s fi
     await materializeRemote(nested, p.dotPlugins, p.dir);
     assert.equal(await releaseRemote(root, p.dotPlugins, [nested]), false);
     assert.equal(await releaseRemote(nested, p.dotPlugins, [root]), false);
-    assert.equal(await exists(join(p.dotPlugins, new URL(srv.origin).host, 'repo', 'plugins', 'y', 'index.ts')), true);
+    assert.equal(await exists(join(p.dotPlugins, hostDirName(new URL(srv.origin).host), 'repo', 'plugins', 'y', 'index.ts')), true);
     assert.equal(await releaseRemote(nested, p.dotPlugins, []), true, 'and is, once nothing else lives there');
   } finally {
     await srv.stop();
@@ -170,7 +173,7 @@ test('a fetched plugin a provider also loads from keeps its cache on remove', as
     await writeFile(p.configPath, (await readFile(p.configPath, 'utf8')) + `providers:\n  demo:\n    module: "${spec}"\n`);
     const out = await call({ action: 'remove', specifier: spec });
     assert.doesNotMatch(out, /Removed its cached copy/);
-    assert.equal(await exists(join(p.dotPlugins, new URL(srv.origin).host, 'p', 'index.ts')), true);
+    assert.equal(await exists(join(p.dotPlugins, hostDirName(new URL(srv.origin).host), 'p', 'index.ts')), true);
   } finally {
     await srv.stop();
     await p.cleanup();
@@ -186,7 +189,7 @@ async function registry(p: { dir: string }, manifest: Record<string, unknown>, o
   const pkg = { version: '1.0.0', main: 'index.js', ...manifest };
   await writeFile(join(src, 'package.json'), JSON.stringify(pkg));
   await writeFile(join(src, 'index.js'), 'export const plugin = {};\n');
-  const { stdout } = await execFileP('npm', ['pack', '--pack-destination', p.dir], { cwd: src });
+  const { stdout } = await execFileP(...npm(['pack', '--pack-destination', p.dir]), { cwd: src });
   const bytes = await readFile(join(p.dir, stdout.trim().split('\n').pop() as string));
   await rm(src, { recursive: true, force: true });
 
@@ -308,7 +311,7 @@ test('a fetched plugin\'s dependencies are in the one approval, and installed be
   try {
     await withRegistryEnv(p, async () => {
       const spec = `${srv.origin}/d/`;
-      const root = join(p.dotPlugins, new URL(srv.origin).host, 'd');
+      const root = join(p.dotPlugins, hostDirName(new URL(srv.origin).host), 'd');
       let loads = 0;
       const { asked, labels, call } = run(p.configPath, async s => {
         loads++;
@@ -336,7 +339,7 @@ test('declining a fetched plugin with dependencies fetches and installs nothing'
     await withRegistryEnv(p, async () => {
       const { call } = run(p.configPath, async () => { throw new Error('must not load'); }, () => false);
       await call({ action: 'add', specifier: `${srv.origin}/d/` });
-      assert.equal(await exists(join(p.dotPlugins, new URL(srv.origin).host)), false);
+      assert.equal(await exists(join(p.dotPlugins, hostDirName(new URL(srv.origin).host))), false);
       assert.deepEqual(await configured(p.configPath), []);
     });
   } finally {
@@ -356,7 +359,7 @@ test('a reload offers a new dependency before loading, and declined it restores 
   try {
     await withRegistryEnv(p, async () => {
       const spec = `${srv.origin}/p/`;
-      const root = join(p.dotPlugins, new URL(srv.origin).host, 'p');
+      const root = join(p.dotPlugins, hostDirName(new URL(srv.origin).host), 'p');
       const load = async (s: string) => { await materializeRemote(s, p.dotPlugins, p.dir); return {}; };
       await run(p.configPath, load).call({ action: 'add', specifier: spec });
       files['/p/package.json'] = JSON.stringify({ ...JSON.parse(REMOTE['/p/package.json']), dependencies: { 'fixture-dep': '^1.0.0' } });

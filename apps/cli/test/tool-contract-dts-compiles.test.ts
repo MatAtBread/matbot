@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { buildMatbotToolsDts, checkSnippetAgainst } from '@matatbread/matbot-tool-types';
+import { DIR_LINK } from './fixtures/dir-link.ts';
 
 // Nothing in this repo compiled the artefact the generator produces, and that is the gap this file closes.
 // `pnpm typecheck` compiles each plugin separately, so two file-local types never meet; `check:contracts`
@@ -48,7 +49,7 @@ const withFixtures = async (fn: (urls: string[]) => Promise<void>): Promise<void
   const dir = await mkdtemp(join(tmpdir(), 'matbot-dup-local-'));
   try {
     await mkdir(join(dir, 'node_modules', '@matatbread'), { recursive: true });
-    await symlink(join(root, 'plugin-api'), join(dir, 'node_modules', '@matatbread', 'matbot-plugin-api'), 'dir');
+    await symlink(join(root, 'plugin-api'), join(dir, 'node_modules', '@matatbread', 'matbot-plugin-api'), DIR_LINK);
     const urls: string[] = [];
     for (const [n, shape] of Object.entries(SHAPES)) {
       const file = join(dir, `dup-local-type-${n}.ts`);

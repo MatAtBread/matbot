@@ -5,6 +5,7 @@ import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PLUGIN_API_VERSION } from '@matatbread/matbot-core';
+import { DIR_LINK } from './fixtures/dir-link.ts';
 
 // core-alone.test.ts and embedder.test.ts build their machines inside this process, which runs under the
 // CLI's own module hooks — so neither shows that an application gets by with what host-node documents:
@@ -69,7 +70,7 @@ async function layOut(dir: string): Promise<void> {
   await writeFile(join(dir, 'package.json'), JSON.stringify({ name: 'embedder', private: true, type: 'module' }));
   await writeFile(join(dir, 'app.ts'), app);
   await mkdir(join(dir, 'node_modules', 'echo-provider'), { recursive: true });
-  await symlink(cliModules, join(dir, 'node_modules', '@matatbread'), 'dir');
+  await symlink(cliModules, join(dir, 'node_modules', '@matatbread'), DIR_LINK);
   await writeFile(join(dir, 'node_modules', 'echo-provider', 'package.json'), JSON.stringify({
     name: 'echo-provider', version: '1.0.0', type: 'module', matbotRuntime: ['node'], exports: './index.ts',
   }));

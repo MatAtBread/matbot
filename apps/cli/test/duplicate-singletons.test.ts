@@ -7,6 +7,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { findDuplicateSingletons, describeDuplicateSingleton } from '../src/plugins/singletons.js';
+import { DIR_LINK } from './fixtures/dir-link.ts';
 
 // `plugin-api` and `core` are shared across the plugin/host boundary, and a second copy is a different
 // module object. matbot is hardened against that (state on `globalThis`, brand-checked errors), so the
@@ -24,7 +25,7 @@ const hostApiDir = fileURLToPath(new URL('../../../plugin-api/', import.meta.url
 async function install(dir: string, opts: { link?: boolean; version?: string }): Promise<string> {
   const at = join(dir, 'node_modules', API);
   await mkdir(join(at, '..'), { recursive: true });
-  if (opts.link === true) { await symlink(hostApiDir.replace(/\/$/, ''), at, 'dir'); return at; }
+  if (opts.link === true) { await symlink(hostApiDir.replace(/\/$/, ''), at, DIR_LINK); return at; }
   await mkdir(at, { recursive: true });
   await writeFile(join(at, 'package.json'), JSON.stringify({ name: API, version: opts.version, main: 'index.js' }));
   await writeFile(join(at, 'index.js'), 'export const PLUGIN_API_VERSION = "0.4";\n');
@@ -182,7 +183,7 @@ test('a plugin that failed to load is probed too, so its nested copy is named be
 
     const cliDir = fileURLToPath(new URL('..', import.meta.url));
     const { stderr } = await run(process.execPath, [
-      '--import', join(cliDir, 'register.js'), join(cliDir, 'src', 'index.ts'),
+      '--import', pathToFileURL(join(cliDir, 'register.js')).href, join(cliDir, 'src', 'index.ts'),
       '--config', config, '--dump-tools', join(dir, 'tools.json'),
     ], { cwd: dir, timeout: 60_000 });
     assert.match(stderr, /Skipping plugin "\.\/skew"/, 'the failure');

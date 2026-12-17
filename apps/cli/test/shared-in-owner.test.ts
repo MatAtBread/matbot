@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { installPrincipalCarrier, runAs, isReadOnlyError } from '@matatbread/matbot-core';
 import { ProfilesStorageBackend } from '@matatbread/matbot-storage-profiles';
 import { createAlsPrincipalCarrier } from '@matatbread/matbot-host-node';
+import { NO_FILE_SYMLINKS } from './fixtures/file-symlinks.ts';
 
 // The base partition's id is the empty string (`BASE = ''`) — an internal routing sentinel, and the right
 // one: it is the path segment that isn't there. `readOnlyError` renders it (`owner || 'global'`), so the
@@ -38,7 +39,7 @@ async function withBaseShare(fn: (b: ProfilesStorageBackend) => Promise<void>): 
   }
 }
 
-test('a write to a session shared in from base is refused as a branded ReadOnlyError naming the base', async () => {
+test('a write to a session shared in from base is refused as a branded ReadOnlyError naming the base', { skip: NO_FILE_SYMLINKS }, async () => {
   await withBaseShare(async backend => {
     await runAs({ id: 'Matt', type: 'user' }, async () => {
       const store = backend.createStore<Doc>('sessions');
@@ -55,7 +56,7 @@ test('a write to a session shared in from base is refused as a branded ReadOnlyE
   });
 });
 
-test('the owner action never hands back the bare sentinel, in either form', async () => {
+test('the owner action never hands back the bare sentinel, in either form', { skip: NO_FILE_SYMLINKS }, async () => {
   await withBaseShare(async backend => {
     await runAs({ id: 'Matt', type: 'user' }, async () => {
       assert.equal(await backend.ownerOf('sessions', 's1').then(p => p?.id), '',
@@ -71,7 +72,7 @@ test('the owner action never hands back the bare sentinel, in either form', asyn
   });
 });
 
-test('an item the caller owns still reports null, distinctly from a base owner', async () => {
+test('an item the caller owns still reports null, distinctly from a base owner', { skip: NO_FILE_SYMLINKS }, async () => {
   await withBaseShare(async backend => {
     await runAs({ id: 'Matt', type: 'user' }, async () => {
       await backend.createStore<Doc>('sessions').set('mine', { id: 'mine', version: '1' });

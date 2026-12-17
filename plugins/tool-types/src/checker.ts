@@ -296,7 +296,9 @@ export async function checkSnippetAgainst(opts: {
     source: opts.source,
     prefixLen: opts.prefixLen,
     prefixLines: opts.prefixLines,
-    virtualPath: `${opts.root}/__mb_toolcheck_${crypto.randomUUID()}.ts`,
+    // Spelled as TypeScript spells every file name, with `/`: the host compares it by string, and a Windows
+    // root's backslashes would make the snippet a file that never exists, and so a check that always passes.
+    virtualPath: `${opts.root.replace(/\\/g, '/')}/__mb_toolcheck_${crypto.randomUUID()}.ts`,
     ...(opts.apiIndexPath !== undefined ? { apiIndexPath: opts.apiIndexPath } : {}),
     ...(opts.importPaths  !== undefined ? { importPaths:  opts.importPaths  } : {}),
     ...(opts.globalTypes  !== undefined ? { globalTypes:  opts.globalTypes  } : {}),

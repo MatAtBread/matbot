@@ -173,7 +173,8 @@ export class FilesystemFileStore implements ImplementationOf<'FileStore'> {
   async *list(filter?: FileFilter): AsyncIterable<FileHandle> {
     await this.ensureDir();
     for await (const mfp of this.findMetaFiles(this.dir)) {
-      const rel = path.relative(this.dir, mfp);
+      // An id is written with `/` whatever the platform, so it reads back as written on Windows too.
+      const rel = path.relative(this.dir, mfp).split(path.sep).join('/');
       const id  = rel.slice(0, -'.meta.json'.length);
       const fh  = await this.get(id);
       if (!fh) continue;
