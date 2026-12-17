@@ -23,7 +23,7 @@ churn and less likely to affect a consumer who doesn't use them.
   descriptions of a panel beside the conversation: which tool call lists its rows (with the fields they can be
   grouped by), how each row's fields are
   shown (`label`, `id`, `badge` — one per element of an array —, `date`, `size`, …, with the styles `error` and
-  `strike`), and what can be done to a row, to the panel, or to each section of a grouping: a tool call, a
+  `strike`, and a colour as a hint, `color: green`; permissions colour allow and deny), and what can be done to a row, to the panel, or to each section of a grouping: a tool call, a
   prompt submitted to the session, opening a conversation, opening a stored file by its namespace and name
   (`{ file: { namespace, name } }`, which each frontend opens its own way), or (for a section) a row's verb run
   on each of its rows. A frontend leaves out a verb that opens what it cannot. A description registered later under the same name replaces the earlier one

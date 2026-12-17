@@ -4,6 +4,9 @@ import { parseCond, scan, validPath, wholeToken, type TokenName } from './syntax
 
 const KINDS  = new Set(['label', 'id', 'text', 'badge', 'date', 'size', 'number', 'code', 'session']);
 const STYLES = new Set(['error', 'strike']);
+// A CSS colour, and nothing that could be more than one: a name, a hex value or a colour function of numbers.
+const COLOUR = /^color:\s*(?:[a-z]+|#[0-9a-f]{3,8}|(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch)\([0-9a-z.,%/+\s-]*\))$/i;
+const isStyle = (h: string): boolean => STYLES.has(h) || COLOUR.test(h);
 
 // Which placeholders a place may use: a panel verb has no row, an item verb has no $visible, a list call has
 // neither, a section's verb has its $key and $rows alone, and $input only where the verb declares that input.
@@ -160,9 +163,10 @@ class Checker {
     if (v === undefined) { this.fail(at, '"as" is required'); return; }
     if (typeof v === 'string') { if (!KINDS.has(v)) this.fail(at, `must be ${kinds}`); return; }
     if (!Array.isArray(v)) { this.fail(at, `must be ${kinds}, or a list of one of them and styles`); return; }
-    const bad = v.filter(h => typeof h !== 'string' || (!KINDS.has(h) && !STYLES.has(h)));
-    if (bad.length) this.fail(at, `${bad.map(h => JSON.stringify(h)).join(', ')}: each must be ${kinds}, or a style: ${[...STYLES].join(', ')}`);
+    const bad = v.filter(h => typeof h !== 'string' || (!KINDS.has(h) && !isStyle(h)));
+    if (bad.length) this.fail(at, `${bad.map(h => JSON.stringify(h)).join(', ')}: each must be ${kinds}, or a style: ${[...STYLES].join(', ')}, or "color: <a CSS colour>"`);
     else if (v.filter(h => KINDS.has(h as string)).length !== 1) this.fail(at, `must hold exactly one kind: ${[...KINDS].join(', ')}`);
+    else if (v.filter(h => COLOUR.test(h as string)).length > 1) this.fail(at, 'must hold at most one colour');
   }
 
   list(v: unknown, at: string, each: (x: unknown, at: string) => void): void {

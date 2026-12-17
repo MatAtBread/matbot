@@ -86,7 +86,8 @@ const gates: Panel<TypedCall<'gate_action'>> = {
       fields: [
         { path: 'subject', as: 'label' },
         { path: 'gate', as: 'id' },
-        { path: 'effect', as: 'badge' },
+        { path: 'effect', as: ['badge', 'color: green'], when: 'effect=allow' },
+        { path: 'effect', as: ['badge', 'color: red'], when: 'effect=deny' },
         { path: 'session', as: 'badge', when: 'session', title: 'this session' },
         { path: 'inMemory', as: 'badge', when: 'inMemory', title: 'until restart' },
       ],

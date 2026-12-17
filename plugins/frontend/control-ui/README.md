@@ -139,7 +139,8 @@ type FieldKind =
 
 type FieldStyle =
   | 'error'                      // something went wrong: a plugin that failed to load
-  | 'strike';                    // present but unusable: a plugin for another runtime
+  | 'strike'                     // present but unusable: a plugin for another runtime
+  | `color: ${string}`;          // a hint, in CSS's words: 'color: green', 'color: #2a7'; at most one
 
 interface Verb {
   name:    string;               // within an item, unique: what a section's { each } names
@@ -363,6 +364,7 @@ links can be expanded (a `<details>` with a ▸): those are drawn only when it i
 | `code` | A preformatted block when expanded; an object is pretty-printed JSON. | `.cp-code` |
 | style `error` | Red text; a red badge in place of the hashed colour. On `text`, nothing, as text is not drawn. | `.cp-error` |
 | style `strike` | Struck through and dimmed. | `.cp-strike` |
+| style `color: …` | A badge takes the colour in place of the hashed one, mixed toward the theme the same way; other fields' text is tinted with it. A value the browser does not take for a colour is passed over. To colour by value, give the field once per value, each with its `when`: `{ path: 'effect', as: ['badge', 'color: green'], when: 'effect=allow' }`. | `.cp-tinted`, `--cp-tint` |
 | `title` | A tooltip on the field, except for `text` (in the row's tooltip). | |
 | `when` | Rule 5. | |
 | `verbs` (item) | Icon buttons at the line's right, in order, shown while the pointer is over the line. The icon, or the name without one; the name is the tooltip. | `.plugin-actions`, `.cp-verb` |
@@ -411,7 +413,8 @@ with section verbs. A small one:
 **Registration checks the structure** and refuses a malformed description, naming every problem by where
 it is (`groups.0.item.verbs.1.do`): every path, condition and placeholder parses, every `$input.x` has an
 `input`, `$visible` appears only in panel verbs, `$selected` and `$row` only where there is a row, `$key`
-and `$rows` only in section verbs, and each `as` has exactly one kind. `do` is one of the forms its place
+and `$rows` only in section verbs, and each `as` has exactly one kind and at most one colour, a name, hex
+value or colour function. `do` is one of the forms its place
 allows; `{ session }` and `{ file }` have no `result` or `url`, and a `{ file }` has both `namespace` and `name`; `{ each }` names a verb of the group's item that calls a
 tool and opens nothing, and has no `input`, `result` or `url` of its own; a date, size or number grouping
 has no verbs. It is synchronous and cheap.

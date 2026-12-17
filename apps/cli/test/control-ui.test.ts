@@ -182,7 +182,7 @@ test('control-ui: a grouping\'s verbs act on each section: by its key, its rows,
   ui.register({
     name: 'things',
     groups: [{ list: { tool: 'things' }, rows: 'entries', item: { id: 'id',
-      fields: [{ path: 'subject', as: 'label' }, { path: 'gate', as: 'id' }, { path: 'n', as: 'number' }, { path: 'sid', as: 'session' }],
+      fields: [{ path: 'subject', as: ['label', 'color: teal'] }, { path: 'gate', as: 'id' }, { path: 'n', as: 'number' }, { path: 'sid', as: 'session' }],
       verbs: [
         { name: 'Open conversation', when: 'sid', do: { session: '$row.sid' } },
         { name: 'Zap', when: '!gone', input: { why: { prompt: 'Why?' } }, do: { tool: 'zap', params: { id: '$selected', why: '$input.why' } } },
@@ -214,6 +214,7 @@ test('control-ui: a grouping\'s verbs act on each section: by its key, its rows,
   const a = sections[0]!.rows[0]!;
   assert.deepEqual(a.verbs.map(v => [v.name, v.opens]), [['Open conversation', 'session'], ['Zap', undefined], ['Show', 'file']]);
   assert.deepEqual(a.fields.at(-1), { kind: 'session', styles: [], value: 's-a' });
+  assert.deepEqual(a.fields[0], { kind: 'label', styles: ['color: teal'], value: '/x' }, 'a colour is a style like the others, passed on as written');
   const byN = await exec({ action: 'view', panel: 'things', group: 'n' }) as PanelView;
   assert.equal(byN.groups[0]!.sections, undefined, 'an ordering has no sections, so no section verbs');
 
@@ -261,6 +262,10 @@ test('control-ui: the structure check names each problem where it is', () => {
   assert.deepEqual(at(fields({ path: 'x', as: ['strike'] }, { path: 'y', as: ['label', 'id'] }, { path: 'z', as: ['label', 'bold'] }, { path: 'w', as: 'strike' })),
     ['groups.0.item.fields.0.as', 'groups.0.item.fields.1.as', 'groups.0.item.fields.2.as', 'groups.0.item.fields.3.as'],
     'exactly one kind, and only known styles');
+  assert.deepEqual(at(fields({ path: 'x', as: ['badge', 'color: green'] }, { path: 'y', as: ['label', 'color:#2a7'] }, { path: 'z', as: ['id', 'color: oklch(70% 0.1 150 / 50%)'] })), []);
+  assert.deepEqual(at(fields({ path: 'x', as: ['badge', 'color: red; background: url(x)'] }, { path: 'y', as: ['badge', 'color: red', 'color: blue'] },
+    { path: 'z', as: ['badge', 'background: red'] })),
+    ['groups.0.item.fields.0.as', 'groups.0.item.fields.1.as', 'groups.0.item.fields.2.as'], 'a colour is one CSS colour, and nothing more');
   assert.deepEqual(at(fields({ path: 'x', as: 'label', when: '!rt=$runtime' }, { path: 'y', as: 'label', when: 'rt=$selected' })),
     ['groups.0.item.fields.1.when'], 'a condition compares with what is known without a row');
 

@@ -64,7 +64,8 @@ export interface Item<C extends Call = Call> {
 
 // `session` is a session id, which a frontend shows as its conversation; a verb opens one with `do: { session }`.
 export type FieldKind = 'label' | 'id' | 'text' | 'badge' | 'date' | 'size' | 'number' | 'code' | 'session';
-export type FieldStyle = 'error' | 'strike';
+// A colour is a hint, in CSS's own words (`color: green`, `color: #2a7`): a frontend may draw it its own way, or not.
+export type FieldStyle = 'error' | 'strike' | `color: ${string}`;
 
 export interface Field {
   path:   Path;

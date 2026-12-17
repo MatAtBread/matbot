@@ -10,10 +10,11 @@ import type {
 // each row reduced to what is shown. A frontend draws a view; it parses no part of a description.
 
 const STYLES: ReadonlySet<string> = new Set<FieldStyle>(['error', 'strike']);
+const isStyle  = (h: string): h is FieldStyle => STYLES.has(h) || h.startsWith('color:');
 const kindOf   = (as: Panel['groups'][number]['item']['fields'][number]['as']): FieldKind =>
-  (Array.isArray(as) ? as.find(h => !STYLES.has(h)) : as) as FieldKind;
+  (Array.isArray(as) ? as.find(h => !isStyle(h)) : as) as FieldKind;
 const stylesOf = (as: Panel['groups'][number]['item']['fields'][number]['as']): FieldStyle[] =>
-  Array.isArray(as) ? as.filter((h): h is FieldStyle => STYLES.has(h)) : [];
+  Array.isArray(as) ? as.filter(isStyle) : [];
 
 const text = (v: unknown): string =>
   Array.isArray(v) && v.every(e => typeof e !== 'object') ? v.join(', ') : typeof v === 'object' ? JSON.stringify(v) : String(v);

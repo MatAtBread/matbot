@@ -4679,13 +4679,27 @@ function cpTint(text) {
   return `rgb(${level(h)} ${level(Math.floor(h / 3))} ${level(Math.floor(h / 9))})`;
 }
 
+// A style is a class, but for a colour, which is a hint: it tints as a badge's hashed colour does, mixed toward
+// the theme, and one the browser does not take for a colour is passed over. Returns whether it tinted.
+function cpStyle(el, styles) {
+  let tinted = false;
+  for (const st of styles) {
+    if (!st.startsWith('color:')) { el.classList.add('cp-' + st); continue; }
+    const c = st.slice('color:'.length).trim();
+    if (!CSS.supports('color', c)) continue;
+    el.style.setProperty('--cp-tint', c);
+    el.classList.add('cp-tinted');
+    tinted = true;
+  }
+  return tinted;
+}
+
 function cpBadge(f) {
   const text = String(f.value);
   const span = document.createElement('span');
   span.className = 'cp-badge';
   span.textContent = text;
-  for (const st of f.styles) span.classList.add('cp-' + st);
-  if (!f.styles.includes('error')) span.style.setProperty('--cp-tint', cpTint(text));
+  if (!cpStyle(span, f.styles) && !f.styles.includes('error')) span.style.setProperty('--cp-tint', cpTint(text));
   span.title = f.title && f.title !== text ? `${f.title}: ${text}` : text;
   return span;
 }
@@ -4724,7 +4738,7 @@ function renderItem(panel, r) {
       }
       default: continue;                                  // text and session are the row's tooltip; code is drawn in the body
     }
-    for (const st of f.styles) span.classList.add('cp-' + st);
+    cpStyle(span, f.styles);
     if (f.title) span.title = span.title ? `${f.title}: ${span.title}` : f.title;
     top.appendChild(span);
   }
@@ -4757,7 +4771,7 @@ function renderItem(panel, r) {
     const pre = document.createElement('pre');
     pre.className = 'cp-code';
     pre.textContent = String(f.value);
-    for (const st of f.styles) pre.classList.add('cp-' + st);
+    cpStyle(pre, f.styles);
     if (f.title) pre.title = f.title;
     el.appendChild(pre);
   }
