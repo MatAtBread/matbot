@@ -28,7 +28,7 @@ interface FileMeta { dataFile?: string }
  *   - a named profile whose `private` set includes the namespace resolves to that profile's partition.
  */
 export class ProfilesStorageBackend implements StorageBackend, ProfileDirectory {
-  readonly fileStore: ImplementationOf<'MediaStore'>;
+  readonly fileStore: ImplementationOf<'FileStore'>;
 
   private readonly dotData:    string;
   private readonly base:       StorageBackend;
@@ -372,7 +372,7 @@ export class ProfilesStorageBackend implements StorageBackend, ProfileDirectory 
   // same reason the document side routes to unshareOne — the raw unlink would strand the shared-in cache.
   // The shared-in check is the synchronous cache (name === id for named files); the owner is resolved from
   // disk only on the throw path.
-  private guardedFileStore(partId: string, inner: ImplementationOf<'MediaStore'>): ImplementationOf<'MediaStore'> {
+  private guardedFileStore(partId: string, inner: ImplementationOf<'FileStore'>): ImplementationOf<'FileStore'> {
     const guard = async (name: string | undefined): Promise<void> => {
       if (name === undefined || !this.router.isSharedIn(partId, FILES_NS, name)) return;
       const owner = await this.sharedFileOwner(partId, name);

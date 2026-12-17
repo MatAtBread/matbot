@@ -103,6 +103,32 @@ test('core supplies the query a file store leaves out, from its listing; a store
   assert.equal(await services.MediaStore?.query({}), own);
 });
 
+// `FileStore` is derived: it names the file area of the backend in force, and changes only with it.
+test('FileStore is the backend\'s file area: the same object as files, following a swap, and held by the backend\'s holder', async t => {
+  const { services, other } = await machine(t);
+  const files = services.FileStore;
+  assert.equal(files, services.files, 'one object under both names');
+  await files.put('a.txt', 'text/plain', bytes('boot'), { namespace: 'workspace' });
+  assert.equal((await files.query({})).total, 1, 'with what core supplies');
+
+  let remounts = 0;
+  services.mounted.observe({ key: 'FileStore' }, () => { remounts++; });
+  await services.register('StorageBackend', other);
+  await quiesced();
+  await new Promise(r => setTimeout(r, 10));
+  assert.equal((await files.query({})).total, 0, 'a captured reference follows the backend swap');
+  assert.equal(remounts, 1, 'and its observers hear of it');
+  assert.deepEqual(services.registeredBy?.('FileStore'), services.registeredBy?.('StorageBackend'));
+});
+
+test('FileStore is not registered on its own', async t => {
+  const { services } = await machine(t);
+  // @ts-expect-error — a derived key is not a RegistrableKey
+  const refused = services.register('FileStore', new MemoryFileStore());
+  await assert.rejects(refused, /follows StorageBackend/);
+  assert.equal(services.FileStore, services.files, 'and nothing changed');
+});
+
 test('a swap-member is capture-safe and reverts to its boot impl', async t => {
   const { services } = await machine(t);
   const captured = services.KnowledgeIndex;
@@ -242,7 +268,7 @@ test('mounted.invalidate re-fires a key\'s observers at the edge and announces i
   await new Promise(r => setTimeout(r, 10));
 
   assert.deepEqual(seen, ['remount'], 'two invalidations before an edge are one remount');
-  assert.deepEqual(announced, ['StorageBackend:added'], 'and announced on the bus as one');
+  assert.deepEqual(announced.sort(), ['FileStore:added', 'StorageBackend:added'], 'and announced on the bus as one, with the key derived from it');
   assert.equal(services.StorageBackend, backend, 'the backend is the same object');
   assert.equal(closed, 0, 'and was not closed');
   assert.equal((await store.get('a'))?.v, 'kept', 'a captured store still writes through to it');

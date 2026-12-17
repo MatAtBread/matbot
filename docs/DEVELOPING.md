@@ -422,9 +422,9 @@ code is correct against the types it was shown. If you write your own generator,
 `setup(services)` receives a `MatbotMachine` — the intersection of two interfaces. **`MatbotRuntime`**
 is the fixed plumbing that is always present and never registerable (`complete`, `createStore`, the
 `hooks`/`tools`/`systemContext`/`providers` registries, plugin lifecycle, the registry API itself).
-**`MatbotServices`** is the swappable, registerable bucket keyed by interface name — the `keyof` domain
-of `register`/`get` and the surface third-party plugins augment (`StorageBackend?`, `KnowledgeIndex`,
-`Vault`, plus what plugins add). Both are read through one member surface:
+**`MatbotServices`** is the bucket of services keyed by interface name — the surface third-party plugins
+augment (`StorageBackend?`, `KnowledgeIndex`, `Vault`, plus what plugins add), and, less its one derived key
+(`FileStore`, which follows `StorageBackend`), what `register` takes. Both are read through one member surface:
 
 ```ts
 type MatbotMachine = MatbotServices & MatbotRuntime;
@@ -437,7 +437,7 @@ interface MatbotRuntime {
   createStore<T extends { id: string; version: string }>(namespace: string): Store<T>;
   loadPlugin(specifier: string, prompt?: PromptFn, refresh?: boolean): Promise<MatbotPlugin>;
   unloadPlugin(specifier: string): Promise<boolean>;
-  register<K extends keyof MatbotServices>(key: K, value: NonNullable<MatbotServices[K]>): Promise<void>;
+  register<K extends RegistrableKey>(key: K, value: ImplementationOf<K>): Promise<void>;   // every key but FileStore
   get<K extends keyof MatbotServices>(key: K): MatbotServices[K] | undefined;
   registerFrontend(info: FrontendInfo): void;
   isSubAgent(): boolean;
@@ -448,7 +448,7 @@ interface MatbotRuntime {
   readonly sessions?:       Store<Session>;
   readonly run?:            SessionRunner;            // per-session turn serialiser
   readonly self?:           PluginSelf;               // the calling plugin's loader-stamped identity
-  readonly files?:          FileStore;
+  readonly files?:          FileStore;                // the same object as services.FileStore
   readonly hooks:           HookRegistrar;       // register / removeByPlugin — not the host's dispatch surface
   readonly tools:           ToolRegistry;
   readonly systemContext:   SystemContextRegistry;
@@ -460,6 +460,8 @@ interface MatbotRuntime {
 // MatbotServices — the registry bucket (registerable / swappable keys):
 interface MatbotServices {
   readonly StorageBackend?:  StorageBackend | undefined;
+  readonly FileStore:        FileStore;                   // derived: the backend's file area; implement as ImplementationOf<'FileStore'>
+  readonly MediaStore?:      MediaStore | undefined;      // where attachments go; the file area unless one is registered
   readonly KnowledgeIndex:   KnowledgeIndex;
   readonly Vault:            Vault;
   readonly Notifier:         Notifier;                    // the one change-notification bus; always present

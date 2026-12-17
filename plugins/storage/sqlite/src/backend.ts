@@ -30,7 +30,7 @@ export function openDatabase(dotData: string): DatabaseSync {
 
 export class SQLiteStorageBackend implements StorageBackend {
   private readonly db: DatabaseSync;
-  readonly fileStore:  ImplementationOf<'MediaStore'>;
+  readonly fileStore:  ImplementationOf<'FileStore'>;
 
   private constructor(db: DatabaseSync) {
     this.db        = db;

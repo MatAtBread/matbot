@@ -32,7 +32,7 @@ The author-facing version is `docs/DEVELOPING.md` *Open-registry augmentation*; 
 
 ## Service registry
 
-`MatbotMachine` is the runtime environment passed to every plugin's `setup()` — the intersection `MatbotServices & MatbotRuntime`. **`MatbotRuntime`** is the fixed plumbing (hooks, tools, complete, settings, sessions, createStore, and the registry API itself): always present, never registerable. **`MatbotServices`** is the registry bucket — the swappable, registerable services keyed by interface name (`StorageBackend?`, `Vault`, `KnowledgeIndex`, plus whatever plugins augment in). It alone is the `keyof` domain of `register`/`get` and the surface third-party plugins augment, so `register('hooks', …)` is a *type error*. Optional services are advertised with `register` and consumed as **members** — one access surface:
+`MatbotMachine` is the runtime environment passed to every plugin's `setup()` — the intersection `MatbotServices & MatbotRuntime`. **`MatbotRuntime`** is the fixed plumbing (hooks, tools, complete, settings, sessions, createStore, and the registry API itself): always present, never registerable. **`MatbotServices`** is the registry bucket — the services keyed by interface name (`StorageBackend?`, `Vault`, `KnowledgeIndex`, plus whatever plugins augment in). It is the surface third-party plugins augment, and its keys less the derived ones (*A derived key is named, not registered*, below) are what `register` takes, so `register('hooks', …)` and `register('FileStore', …)` are *type errors*. Optional services are advertised with `register` and consumed as **members** — one access surface:
 
 ```ts
 // Providing:
@@ -66,12 +66,23 @@ type MediaStore   = FileStore;      // session media; see Media
 `ImplementationOf<key>`: the service's contract, less the members `CoreMatbotImpls` lists for that key, each
 still type-checked if present. A consumer sees the whole contract. The member is supplied in the key's
 swap proxy (`supplyingProxy`), over the implementation in force, so it follows a swap and a store that has the
-member answers it itself. Today the one entry is `FileStore.query` (for `MediaStore`, and `services.files`
-through the same proxy): `queryByListing` lists and queries in memory, as a backend that cannot search
+member answers it itself. Today the one member is `FileStore.query`, listed for `FileStore` and, as an alias
+of that entry, for `MediaStore`: `queryByListing` lists and queries in memory, as a backend that cannot search
 answers `Store.query`, and a store whose medium can search implements it. `CoreMatbotImpls` is a `type`, so
 no plugin can add to it, and `CoreSupplies` makes core's side of it total. Nothing else in a contract is
-optional to an implementer for core's sake, and nothing is cast to make it so. `StorageBackend.fileStore`
-is typed as the implementation for the same reason: a consumer reaches it through `services.files`.
+optional to an implementer for core's sake, and nothing is cast to make it so. A file store is written as an
+`ImplementationOf<'FileStore'>` — named for its interface, not for a role it may never play —
+and `StorageBackend.fileStore` is typed so: a consumer reaches it through `services.FileStore`.
+
+**A derived key is named, not registered.** `FileStore` is the file area of the `StorageBackend` in force:
+it changes only when the backend does, since files and documents are one system of record, and registering
+a file area on its own would split it (and walk round a partitioning backend's `FilePartition`; media that
+belongs elsewhere is what `MediaStore` is for). It is a key so the interface has a name: for
+`ImplementationOf`, for `mounted.observe` (a backend swap or an invalidation remounts it too) and for
+`registeredBy` (its holder is the backend's). `DerivedKeys` (plugin-api) says which keys are derived and
+what each follows; it is a `type`, kept at run time by `DERIVED_KEYS` (`/host`), which it types. `register`
+takes a `RegistrableKey`, every key but a derived one, and refuses one cast past that. `services.files` is
+the same object, by its earlier role name.
 
 **A plugin's unload withdraws its own registration, not the key.** The registry holds one value per key, but core remembers each plugin's registration in order, for every key. Withdrawing the current one reinstates the one it displaced; withdrawing a displaced one changes nothing; only the last one out reverts to the host (above). It was `unregister(key)`, which removed whatever was current, so where plugins stack by capturing what they displace (`ts-validation` over `json-validation`, a gate over a gate), unloading the one underneath took the one on top with it. `StorageBackend` is the exception on one side only: a displaced backend was closed by the swap, so withdrawing the live one reverts to the host's — but withdrawing a displaced one still leaves the live one alone.
 

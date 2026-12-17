@@ -111,7 +111,8 @@ export interface FileStore {
   /**
    * The files' metadata, by the grammar every `Store` answers (a file's metadata is a document: it has an id
    * and a version). Always present to a consumer; a store need not implement it, since core answers it from
-   * `list` where it is absent (see `CoreMatbotImpls`). A store whose medium can search does, to search there.
+   * `list` where it is absent (see `CoreMatbotImpls`), so an implementation is an `ImplementationOf<'FileStore'>`.
+   * A store whose medium can search does, to search there.
    */
   query(q: StoreQuery): Promise<QueryResult<FileMetaData>>;
   putTemp(name: string, mimeType: MimeType, data: AsyncIterable<Uint8Array>): Promise<FileHandle>;

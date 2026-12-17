@@ -64,7 +64,7 @@ async function *nodeStreamToAsyncIterable(
   }
 }
 
-export class FilesystemFileStore implements ImplementationOf<'MediaStore'> {
+export class FilesystemFileStore implements ImplementationOf<'FileStore'> {
   private readonly dir: string;
   constructor(dir: string) { this.dir = dir; }
 

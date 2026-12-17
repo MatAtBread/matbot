@@ -4,7 +4,7 @@ import type {
 } from '@matatbread/matbot-plugin-api';
 import {
   forwardingProxy, makeSwappable, supplyingProxy, createMountTable, scheduleAtEdge, createNotifier, recordUsage, singleTurnRequest,
-  HookRegistry,
+  HookRegistry, DERIVED_KEYS, isDerivedKey,
 } from '@matatbread/matbot-plugin-api/host';
 import type { CoreSupplies, SwapFn } from '@matatbread/matbot-plugin-api/host';
 import { notifyingStore, createMessage, describeProviders } from '@matatbread/matbot-plugin-api';
@@ -168,10 +168,11 @@ export function assembleMachine(opts: AssembleOptions): AssembledMachine {
   };
   // What `CoreMatbotImpls` promises, kept: each supplied member is made over the implementation in force.
   const supplies: CoreSupplies = {
-    MediaStore: current => ({ query: q => queryByListing(current, q) }),
+    FileStore:  current => ({ query: q => queryByListing(current, q) }),
+    MediaStore: current => supplies.FileStore(current),
   };
   let activeFiles = activeBackend.fileStore;
-  const fileStore = supplyingProxy<'MediaStore'>(() => activeFiles, supplies.MediaStore);
+  const fileStore = supplyingProxy<'FileStore'>(() => activeFiles, supplies.FileStore);
   // The host's file area doubles as the media store, so attachments work with no plugin; a registered one
   // replaces it, and its unloading puts it back.
   let activeMedia: ImplementationOf<'MediaStore'> = fileStore;
@@ -322,6 +323,7 @@ export function assembleMachine(opts: AssembleOptions): AssembledMachine {
   const byPlugin = (name: string): ServiceOrigin =>
     ({ plugin: name, specifier: getRegisteredPlugins().find(p => p.name === name)?.specifier ?? name });
   const registeredBy = (key: string): ServiceOrigin | undefined => {
+    if (isDerivedKey(key)) return registeredBy(DERIVED_KEYS[key]);
     const value = inForce(key);
     if (value === undefined) return undefined;
     const owner = registrantOf(key, value);
@@ -353,6 +355,11 @@ export function assembleMachine(opts: AssembleOptions): AssembledMachine {
     // StorageBackend is staged for the quiescent edge, which marks its mount dirty once the swap lands;
     // the other swap-keys repoint at once and mark dirty for the edge to multicast.
     async register(key, value) {
+      // The type refuses it; this is for a caller that cast, whose value would otherwise sit in the
+      // registry under an own member that always shadows it.
+      if (isDerivedKey(key)) {
+        throw new Error(`services.${key} is not registered on its own: it follows ${DERIVED_KEYS[key]}. Register a ${DERIVED_KEYS[key]} instead.`);
+      }
       if (key === 'StorageBackend')      stageSwap(value as StorageBackend);
       else if (key === 'KnowledgeIndex') swapKnowledge(value as KnowledgeIndex);
       else if (key === 'Vault')          activeVault = value as Vault;
@@ -424,6 +431,7 @@ export function assembleMachine(opts: AssembleOptions): AssembledMachine {
     tools,
     systemContext,
     StorageBackend: backend,
+    FileStore:      fileStore,
     MediaStore:     mediaStore,
     Vault:          vault,
     Notifier:       notifier,

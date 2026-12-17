@@ -37,7 +37,7 @@ const DB_PREFIX = 'matbot-';
  */
 export class BrowserStorageBackend implements StorageBackend {
   private readonly stores = new Map<string, Store<{ id: string; version: string }>>();
-  readonly fileStore: ImplementationOf<'MediaStore'> = new OPFSFileStore();
+  readonly fileStore: ImplementationOf<'FileStore'> = new OPFSFileStore();
 
   createStore<T extends { id: string; version: string }>(namespace: string): Store<T> {
     let store = this.stores.get(namespace);

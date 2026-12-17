@@ -73,7 +73,7 @@ async function writeData(dir: FileSystemDirectoryHandle, id: string, data: Async
  * `FileStore` backed by the Origin Private File System (OPFS).
  * Requires a browser environment with `navigator.storage.getDirectory()`.
  */
-export class OPFSFileStore implements ImplementationOf<'MediaStore'> {
+export class OPFSFileStore implements ImplementationOf<'FileStore'> {
   async put(
     name:     string | undefined,
     mimeType: MimeType,

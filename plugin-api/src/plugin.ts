@@ -157,15 +157,21 @@ export interface PluginSelf {
  * One of matbot's six open-registry augmentation points — same technique at each; see
  * docs/DEVELOPING.md *Open-registry augmentation* for the shared shape and the rules that follow from it.
  *
- * The registry bucket: the swappable, registerable services, keyed by interface name. This is the
- * `keyof` domain of {@link MatbotRuntime.register}/`get`, and the surface third-party plugins augment
+ * The registry bucket: the services, keyed by interface name, and the surface third-party plugins augment
  * (`declare module '@matatbread/matbot-plugin-api' { interface MatbotServices { Foo?: Foo } }`). The
- * five swap-members (`StorageBackend`, `KnowledgeIndex`, `Vault`, `Notifier`, `PermissionGate`) carry a host boot default
- * and revert to it when unregistered; an augmented service is optional and simply drops. Read each as
- * a member (`services.KnowledgeIndex`); swap with register().
+ * swap-members (`StorageBackend`, `KnowledgeIndex`, `Vault`, `Notifier`, `PermissionGate`, `MediaStore`)
+ * carry a host boot default and revert to it when unregistered; an augmented service is optional and simply
+ * drops. A {@link DerivedKey} is read, observed and attributed like the rest, but its value is another
+ * key's to decide, so {@link MatbotRuntime.register} takes a {@link RegistrableKey}. Read each as a member
+ * (`services.KnowledgeIndex`); swap with register().
  */
 export interface MatbotServices {
   readonly StorageBackend?: StorageBackend | undefined;
+  /** The file area of the `StorageBackend` in force — the same object as {@link MatbotRuntime.files}, which
+   *  core keeps so. Derived: it changes when the backend does, and is never registered on its own, since
+   *  files and documents are one system of record. Name a file store's implementation
+   *  `ImplementationOf<'FileStore'>`. */
+  readonly FileStore: FileStore;
   /** Optional, node-only tool-type index (a `.d.ts` of what tool calls resolve to), used by code
    *  generators/composers so the model isn't guessing return shapes. Absent where no TS program can run
    *  (the browser); consumers must degrade. Provided by the `tool-types` plugin. See {@link ToolTypeIndex}. */
@@ -233,8 +239,22 @@ export interface MatbotServices {
  * a promise core's runtime keeps, and a plugin cannot make it.
  */
 export type CoreMatbotImpls = {
-  readonly MediaStore: Pick<FileStore, 'query'>;
+  readonly FileStore:  Pick<FileStore, 'query'>;
+  readonly MediaStore: CoreMatbotImpls['FileStore'];
 };
+
+/**
+ * The keys whose value another key decides, each with the key it follows: `FileStore` is whatever the
+ * `StorageBackend` in force holds. A derived key is remounted with the key it follows, and held by whoever
+ * holds that. A `type`, so nothing can add to it: each entry is a promise core's runtime keeps.
+ */
+export type DerivedKeys = {
+  readonly FileStore: 'StorageBackend';
+};
+export type DerivedKey = keyof DerivedKeys;
+
+/** What `register` takes: every key but a {@link DerivedKey}. */
+export type RegistrableKey = Exclude<keyof MatbotServices, DerivedKey>;
 
 /** What `register(key, …)` accepts: the service's contract, less whatever {@link CoreMatbotImpls} says core
  *  supplies. A member that is supplied still has its own type checked. */
@@ -329,7 +349,7 @@ export interface MatbotRuntime {
    *   await services.register('memory', new MemoryManagerImpl(store));
    *   const mem = services.get('memory'); // MemoryManager | undefined
    */
-  register<K extends keyof MatbotServices>(key: K, value: ImplementationOf<K>): Promise<void>;
+  register<K extends RegistrableKey>(key: K, value: ImplementationOf<K>): Promise<void>;
 
   /** Look up a service registered under a MatbotServices key via register(). */
   get<K extends keyof MatbotServices>(key: K): MatbotServices[K] | undefined;
@@ -372,6 +392,7 @@ export interface MatbotRuntime {
    * for a turn of the session it writes (`SessionRunner.write`).
    */
   ephemeral?(opts?: { appender?: SessionAppender }): EphemeralRun;
+  /** The same object as {@link MatbotServices.FileStore}, by its earlier role name. */
   readonly files?:          FileStore;
   readonly hooks:           HookRegistrar;
   readonly tools:           ToolRegistry;
@@ -496,8 +517,8 @@ export interface PluginManifest {
 export interface StorageBackend {
   createStore<T extends { id: string; version: string }>(namespace: string): Store<T>;
   /** A file store as a backend provides it, which may leave out what core supplies (see {@link CoreMatbotImpls}):
-   *  a consumer reaches it through `services.files`, which supplies it. */
-  readonly fileStore: ImplementationOf<'MediaStore'>;
+   *  a consumer reaches it through `services.FileStore`, which supplies it. */
+  readonly fileStore: ImplementationOf<'FileStore'>;
   close?(): Promise<void>;
   /**
    * The namespaces this backend currently holds documents for — the `createStore` arguments that

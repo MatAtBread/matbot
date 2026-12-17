@@ -28,7 +28,7 @@ export function filesystemRoot(backend: unknown): string | undefined {
 // reaching it implicitly by unregistering whatever is in force. Stores mkdir lazily, so open() opens
 // nothing eagerly (cf. SQLite, which must create its db file).
 export class FilesystemStorageBackend implements StorageBackend {
-  readonly fileStore: ImplementationOf<'MediaStore'>;
+  readonly fileStore: ImplementationOf<'FileStore'>;
   private readonly dotData: string;
 
   constructor(dotData: string) {
