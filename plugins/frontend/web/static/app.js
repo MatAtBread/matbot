@@ -4611,7 +4611,9 @@ async function renderPanel(panel) {
 
   panelViewEl.innerHTML = '';
   const filter = panelFilter?.panel === panel.name ? panelFilter.where : null;
-  const visible = [];
+  // A row in a closed section is not shown, so `$visible` is read when the verb runs, not now.
+  const listed = [];
+  const visible = () => listed.filter(r => !r.section || r.section.open).map(r => r.id);
 
   const head = document.createElement('div');
   head.className = 'view-heading';
@@ -4622,7 +4624,7 @@ async function renderPanel(panel) {
   const verbs = document.createElement('span');
   verbs.className = 'cp-verbs';
   for (const v of (panel.verbs ?? []).filter(verbShown)) {
-    verbs.appendChild(verbButton(v, () => runVerb(panel, v, { ...cpBase(), visible })));
+    verbs.appendChild(verbButton(v, () => runVerb(panel, v, { ...cpBase(), visible: visible() })));
   }
   head.appendChild(verbs);
   panelViewEl.appendChild(head);
@@ -4669,8 +4671,29 @@ async function renderPanel(panel) {
       continue;
     }
     const shown = filter ? rows.filter(r => whereMatches(r, filter)) : rows;
-    for (const row of shown) {
-      visible.push(idOf(row, g.item));
+    if (g.by) {
+      for (const [key, part] of cpSections(shown, g.by)) {
+        const section = document.createElement('details');
+        section.className = 'cp-section';
+        if (filter) section.open = true;
+        const head = document.createElement('summary');
+        head.className = 'cp-section-head';
+        const name = document.createElement('span');
+        name.className = 'cp-section-name';
+        name.textContent = key ?? '(none)';
+        const count = document.createElement('span');
+        count.className = 'cp-section-count';
+        count.textContent = String(part.length);
+        head.append(name, count);
+        section.appendChild(head);
+        for (const row of part) {
+          listed.push({ id: idOf(row, g.item), section });
+          section.appendChild(renderItem(panel, g.item, row, g.by));
+        }
+        list.appendChild(section);
+      }
+    } else for (const row of shown) {
+      listed.push({ id: idOf(row, g.item) });
       list.appendChild(renderItem(panel, g.item, row));
     }
     if (shown.length === 0 && (groups.length === 1 || filter)) {
@@ -4690,6 +4713,18 @@ async function renderPanel(panel) {
       el.scrollIntoView({ block: 'nearest' });
     }
   }
+}
+
+// One section per value at `by`, in the order each value's first row comes.
+function cpSections(rows, by) {
+  const parts = new Map();
+  for (const row of rows) {
+    const v = cpResolve(row, by);
+    const key = v === undefined || v === null || v === '' ? null : cpText(v);
+    if (!parts.has(key)) parts.set(key, []);
+    parts.get(key).push(row);
+  }
+  return parts;
 }
 
 function linkTargets(item) {
@@ -4732,10 +4767,11 @@ function cpBadge(f, text) {
   return span;
 }
 
-function renderItem(panel, item, row) {
+// `by`: the path a section heading already shows, so its field is left out of the row.
+function renderItem(panel, item, row, by) {
   const sid = idOf(row, item);
   const b = { ...cpBase(), selected: sid, row };
-  const fields = item.fields.filter(f => { const v = cpResolve(row, f.path); return v !== undefined && v !== null && v !== '' && cpHolds(row, f.when); });
+  const fields = item.fields.filter(f => { if (f.path === by) return false; const v = cpResolve(row, f.path); return v !== undefined && v !== null && v !== '' && cpHolds(row, f.when); });
   const codes = fields.filter(f => cpKind(f) === 'code');
   const kidRows = item.children ? cpResolve(row, item.children.rows) : undefined;
   const kids = Array.isArray(kidRows) && kidRows.length > 0 ? kidRows : null;

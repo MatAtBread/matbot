@@ -59,6 +59,8 @@ test('control-ui: the structure check names each problem where it is', () => {
   assert.deepEqual(at(panel({ verbs: [{ name: 'v', do: 'Pay $amount' }] })), ['verbs.0.do'], 'a stray $');
   assert.deepEqual(at(panel({ groups: [{ list: { tool: 't' }, rows: 'a[0]', item: { ...item, fields: [{ path: 'x', as: 'fancy', when: 'a=' }] } }] })),
     ['groups.0.rows', 'groups.0.item.fields.0.as']);
+  assert.deepEqual(at(panel({ groups: [{ list: { tool: 't' }, rows: '', by: 'gate', item }, { list: { tool: 't' }, rows: '', by: '', item }] })),
+    ['groups.1.by'], 'sections by a path, never the row itself');
   assert.deepEqual(at(panel({ groups: [{ list: { tool: 't' }, rows: '', item: { ...item, fields: [{ path: 'x', as: 'badge', when: '!' }] } }] })),
     ['groups.0.item.fields.0.when']);
   const fields = (...fs: unknown[]): Record<string, unknown> => panel({ groups: [{ list: { tool: 't' }, rows: '', item: { ...item, fields: fs } }] });

@@ -39,6 +39,7 @@ export interface Group<C extends Call = Call> {
   label?: string;
   list:   C;
   rows:   Path;
+  by?:    Path;      // the rows in sections, one per value here
   item:   Item<C>;
 }
 

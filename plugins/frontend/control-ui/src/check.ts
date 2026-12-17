@@ -159,6 +159,7 @@ class Checker {
       this.str(g, 'label', ga, false);
       this.call(g.list, `${ga}.list`, LIST);
       this.path(g, 'rows', ga, true, true);
+      this.path(g, 'by', ga, false);
       this.item(g.item, `${ga}.item`);
     });
     this.list(v.verbs, 'verbs', (x, a) => this.verb(x, a, PANEL));

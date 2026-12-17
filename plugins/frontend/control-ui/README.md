@@ -78,6 +78,7 @@ interface Group {
   label?: string;
   list:   Call;                  // always a tool call: its result is parsed
   rows:   Path;                  // the array in the result ("" = the result itself)
+  by?:    Path;                  // the rows in sections, one per value here (a row without one: "(none)")
   item:   Item;
 }
 
@@ -167,7 +168,7 @@ fields with opposite conditions, one with the style and one without.
 | `$session` | the current session id (the chat, in a chat frontend) | anywhere |
 | `$profile` | the current profile name | anywhere |
 | `$runtime` | the host's runtime, `node` or `browser` | anywhere |
-| `$visible` | the ids of the rows shown now | panel verbs |
+| `$visible` | the ids of the rows shown now (passing the filter, and not in a closed section) | panel verbs |
 | `$input.<name>` | the answer to that input | verbs that declare it |
 | `$$` | a literal `$` | anywhere |
 
@@ -207,7 +208,8 @@ the class names are what to restyle.
  │🔌│ Reloaded.                           │  status: the last verb's result or error
  │🛡│ LOADED                              │  group label
  │⚡│ ▸ row                               │
- │📁│ ▸ row                               │
+ │📁│ ▾ fs-read                        12 │  a section, when the group has `by`
+ │📎│     ▸ row                           │
  └──┴─────────────────────────────────────┘
   icon strip
 ```
@@ -218,6 +220,7 @@ the class names are what to restyle.
 | `title` | The heading, upper case. | `.view-heading`, `.view-title` |
 | `verbs` (panel) | Buttons at the heading's right, always visible. | `.cp-verbs`, `.cp-verb` |
 | `groups[].label` | A small upper-case heading over the group's rows, shown only when the group has rows or failed. | `.cp-group-label` |
+| `groups[].by` | Collapsible sections, closed (open under a filter, or when they hold the selected row), in the order each value's first row comes: a ▸, the value in monospace and the number of rows at the right. Rows are indented under it, without the field whose `path` is `by`, which the heading shows. | `.cp-section`, `.cp-section-head`, `.cp-section-name`, `.cp-section-count` |
 | `absent` | When no group is shown: "Not available here." and a button with the prompt. | `.cp-empty` |
 | *no rows* | "Nothing here yet." for a single group; "None match." under a filter. | `.cp-empty` |
 | a group's failure | Its message in red, in place of its rows. | `.cp-status.error` |

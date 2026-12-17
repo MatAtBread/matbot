@@ -14,7 +14,8 @@ churn and less likely to affect a consumer who doesn't use them.
 ### Optional
 
 - **`control-ui` (new): panels as JSON descriptions, for any frontend.** The `FrontendControlUI` service holds
-  descriptions of a panel beside the conversation: which tool call lists its rows, how each row's fields are
+  descriptions of a panel beside the conversation: which tool call lists its rows (in sections by a field, if
+  wanted), how each row's fields are
   shown (`label`, `id`, `badge` — one per element of an array —, `date`, `size`, …, with the styles `error` and
   `strike`), and what can be done to a row, as a tool call or a prompt
   submitted to the session. A description registered later under the same name replaces the earlier one

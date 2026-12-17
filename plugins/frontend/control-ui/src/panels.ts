@@ -53,7 +53,7 @@ const plugins: Panel<TypedCall> = {
 
 const gates: Panel = {
   name: 'gates', title: 'Permissions', icon: '🛡️',
-  groups: [{ list: { tool: 'gate_action', params: { action: 'list' } }, rows: 'entries',
+  groups: [{ list: { tool: 'gate_action', params: { action: 'list' } }, rows: 'entries', by: 'gate',
     item: { id: 'id',
       fields: [
         { path: 'subject', as: 'label' },
