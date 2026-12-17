@@ -83,6 +83,9 @@ churn and less likely to affect a consumer who doesn't use them.
 
 ### Bug fixes
 
+- `plugin-api` type-checks under Node's types alone. The gated `WebSocket` (since 0.5.4) named `BinaryType`
+  and `CloseEvent`, which only the DOM lib declares globally, so a node-only plugin checking it (`lib` without
+  `DOM`, `types: ["node"]`) failed in plugin-api's own source.
 - A write of a session from outside its turns (`SessionRunner.write`: a session marked read, a rename) no
   longer makes `status()` report it busy or running. It is no turn and nothing a Stop could stop, and a
   reader that caught one mid-way read busy.
