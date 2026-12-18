@@ -25,7 +25,7 @@ export function storePanel(def: StoreDef): Panel {
   return {
     name: 'store-' + def.id,
     title: def.id,
-    icon: '🗄️',
+    icon: '📑', // '🗄️',
     refresh: ['tools', def.namespace],
     groups: [{
       list: { tool: def.id + '_action', params: { action: 'query' } },

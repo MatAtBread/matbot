@@ -2,7 +2,7 @@ import type { Session } from '@matatbread/matbot-plugin-api';
 
 /** Content types preserved through compaction; tool calls and results, thinking and reasoning are
  *  stripped. What a person supplied stays: a tool can be run again, an attachment or a form answer cannot
- *  be asked for again. A `file-ref` costs nothing to keep (the bytes are in the MediaStore, and past the
+ *  be asked for again. A `file-ref` costs nothing to keep (the bytes are in the file store, and past the
  *  residency budget it goes to the model as a one-line note), while stripping it leaves the bytes stored
  *  but unreachable, the attachment id being an address within the messages. Every ref of a message is
  *  kept, so the ids of the survivors do not shift. */

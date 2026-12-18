@@ -14,7 +14,7 @@ session document.** What persists is always a reference.
 |  | Carried as | Resolved by | Lifetime |
 |---|---|---|---|
 | **Tool media** — the model pulled it | nothing; wire-only | the runner, from the tool's `model-content` event | dies with the turn |
-| **Session media** — a person attached it | a `file-ref` in the message | the runner, via `MediaStore` | dies with the session |
+| **Session media** — a person attached it | a `file-ref` in the message | the runner, from the `FileStore` | dies with the session |
 
 They do not overlap and the runner never guesses which one an id belongs to: it only ever resolves
 session media. A model referring to a *workspace* file transfers no ownership — it calls a tool, and the
@@ -34,7 +34,6 @@ Everything in `core/src/media.ts` plus two hooks into the runner. In full:
 | `ingestMedia()` | `core/src/media.ts` | the submission boundary: inline arms → `file-ref` |
 | `resolveSessionMedia()` | `core/src/media.ts` | turn-side: `file-ref` → inline bytes, inside a budget |
 | `armFor()` | `core/src/media.ts` | which inline arm a type may be sent as, or `null` for none |
-| `MediaStore` | `plugin-api/src/types/files.ts` | a `MatbotServices` key, aliasing `FileStore` |
 | `MediaRejectedError` | `plugin-api/src/errors.ts` | a refusal that names the file and the reason |
 | the caps | `core/src/media.ts` | four constants, listed under [Limits](#limits) |
 
@@ -81,10 +80,10 @@ By-value is a **boundary form, not a wire format**. It exists only at the door.
 ### The rewrite happens in `open()`
 
 ```ts
-const content = await ingestMedia(opts.content, opts.sessionId, deps.mediaStore?.());
+const content = await ingestMedia(opts.content, opts.sessionId, deps.files);
 ```
 
-Each inline arm is written through the `MediaStore` and replaced by a `file-ref` **before anything is
+Each inline arm is written to the `FileStore` and replaced by a `file-ref` **before anything is
 enqueued**. One place, so every frontend inherits it and no frontend can forget.
 
 The put is **anonymous** (`store.put(undefined, …)`), so two uploads of `photo.jpg` in one session are
@@ -92,7 +91,7 @@ two files rather than an upsert over each other; the display name rides on the `
 which means every `FileStore` preserves it without having to. Files are written under namespace
 `session-media` with `sessionId` set and `allowed: true`.
 
-A text-only submission never touches the store, so a deployment with no `MediaStore` registered is
+A text-only submission never touches the store, so a runner given no file store is
 completely unaffected — it hears about one only when somebody actually attaches something, and is then
 told why rather than silently dropped.
 
@@ -109,7 +108,7 @@ session. The rule has no exception to police because there is nowhere else the b
 
 | `reason` | Meaning | Suggested HTTP |
 |---|---|---|
-| `no-store` | no `MediaStore` registered — a deployment fact, not a bad request | 501 |
+| `no-store` | the runner has no file store — a deployment fact, not a bad request | 501 |
 | `unreadable` | not valid base64, or content that does not match its declared type | 400 |
 | `unsupported-type` | a type no endpoint decodes — an `image/*` outside PNG/JPEG/GIF/WebP | 415 |
 | `too-large` | over the per-file cap | 413 |
@@ -158,34 +157,22 @@ a counter — a counter is wrong after a restart, a swap, or anything deleting a
 
 ## Storage
 
-### `MediaStore` is an alias of `FileStore`
+### An attachment is a file in the `FileStore`
 
-```ts
-export type MediaStore = FileStore;
-```
+There is no media service and no interface to implement. Attachments are files in the `FileStore` — the
+file area of the `StorageBackend` in force — under the namespace `session-media`, which is what tells them
+apart from workspace files and anything else in the store. `FileMetaData` already carries `sessionId` /
+`messageId` / `namespace` / `allowed`, and `FileFilter` already filters on `sessionId`, so session-scoped
+lifetime, per-message attribution and a servable flag are in the shape already. **Every `FileStore` holds
+attachments, unchanged**, and attachments work wherever files do, with no configuration.
 
-Registered under its own `MatbotServices` key. There is no separate interface to implement, and that is
-the point: `FileMetaData` already carries `sessionId` / `messageId` / `namespace` / `allowed`, and
-`FileFilter` already filters on `sessionId` — so session-scoped lifetime, per-message attribution and a
-servable flag are in the shape already. **Every existing `FileStore` is a candidate media store,
-unchanged**, and putting media on a different medium from sessions is a *registration, not a port*.
+The namespace is a convention, like a store's name. A reader outside core writes `'session-media'`; core
+exports `MEDIA_NAMESPACE` for its own use and its tests.
 
-Two implementations of one interface get an alias, never an invented role name (see CLAUDE.md § Service
-registry). A bespoke `MediaResolver` was considered and rejected: it bought nothing the alias didn't, and
-left something to implement.
-
-### It works with no configuration
-
-`assembleMachine` seeds the host's own file area as the boot default — the CLI's filesystem one, the
-browser's OPFS one. The seed goes in the **registry**, not on the base object: `unifyServices` resolves an own
-property first, so a member spelled there is one `register()` could never reach. Unregistering reverts to
-that default rather than turning media off.
-
-To put media somewhere else:
-
-```ts
-await services.register('MediaStore', myFileStore);
-```
+Media on a different medium from everything else is the storage backend's business, as partitioning is: a
+backend may route a namespace wherever it likes. (Until 0.6.1 there was a separate `MediaStore` service for
+this; nothing registered one, and it split one store into two that only agreed while they were the same
+object.)
 
 ### Templates
 
@@ -198,8 +185,8 @@ await services.register('MediaStore', myFileStore);
 | per-principal partitions | `@matatbread/matbot-storage-profiles` | `plugins/storage/profiles/src/file-store.ts` |
 
 None of these was changed to support media. If yours implements `FileStore` honestly — in particular
-persisting the `opts` it is handed, and honouring `FileFilter.sessionId` in `list()` — it is already a
-media store.
+persisting the `opts` it is handed, and honouring `FileFilter.sessionId` in `list()` — it already holds
+attachments.
 
 One thing to get right that is easy to miss: `put(name, …)` with a **name** and with **`undefined`** are
 different operations. A named put is addressable and upserts; an anonymous one mints a fresh id. Media
@@ -274,7 +261,7 @@ id can only find that session's attachments:
 
 ```ts
 const ref    = findAttachment(ctx.session.messages, id);          // plugin-api; undefined ⇒ not an attachment here
-const handle = ref && await services.MediaStore?.get(ref.fileId);
+const handle = ref && await ctx.files?.get(ref.fileId);
 ```
 
 `workspace_action` is the reference: `read` and `show` take the id in place of a name, and `copy` keeps the

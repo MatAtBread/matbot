@@ -31,13 +31,22 @@ churn and less likely to affect a consumer who doesn't use them.
 - **`register` takes a `RegistrableKey`: every `MatbotServices` key but a derived one** (`FileStore`, below).
   A call naming a key is unaffected; a generic forwarder typed `<K extends keyof MatbotServices>` narrows to
   `RegistrableKey`. A host that builds a `MatbotMachine` without `assembleMachine` adds `FileStore`.
+- **`MediaStore` is removed: an attachment is a file in the `FileStore`, under the namespace `session-media`.**
+  `services.MediaStore`, the `MediaStore` type and its `CoreMatbotImpls` entry are gone, and so is the
+  `mediaStore` member of `SessionRunnerDeps` and `RunSessionOpts`: the runner writes and reads attachments
+  through `files`, as tools do. `register('MediaStore', …)` no longer moves attachments anywhere; media on
+  another medium is a storage backend's to route, by namespace. A file store written
+  `ImplementationOf<'MediaStore'>` is renamed `ImplementationOf<'FileStore'>`, the same type. The two names
+  could disagree: `GET /files/`, `url_for_resource` and control-ui's `file` verb read the `FileStore`, while
+  core, `GET /media/` and media-query read the `MediaStore`, so a separate one would have left attachments
+  unopenable from a panel or a link, and outside a partitioning backend's `FilePartition`. `no-store` now
+  means a runner built with no `files`.
 
 ### API gaps filled
 
 - **`services.FileStore`: the file area of the `StorageBackend` in force, under its interface's name.** The same
   object as `services.files`. A file store is now written `implements ImplementationOf<'FileStore'>`, as the
-  in-repo backends are: `ImplementationOf<'MediaStore'>` is the same type and still compiles, but names a
-  role the store may never play. `FileStore` is *derived* (`DerivedKeys`, kept at run time by `DERIVED_KEYS`
+  in-repo backends are. `FileStore` is *derived* (`DerivedKeys`, kept at run time by `DERIVED_KEYS`
   in `/host`): it changes only with the backend, so `register('FileStore', …)` is refused. A backend swap or
   `mounted.invalidate('StorageBackend')` remounts it too, announcing `FileStore` on the bus beside
   `StorageBackend`, and `registeredBy('FileStore')` names the backend's holder.
@@ -79,6 +88,8 @@ churn and less likely to affect a consumer who doesn't use them.
   opens the conversation it came from, as does a section of them by conversation, which can also delete all
   of its rows.
   See plugins/frontend/control-ui/README.md.
+- **`media-query`: no longer depends on core.** It reads attachments from `services.FileStore` and names
+  their namespace itself, so it peer-depends on `plugin-api` alone.
 - **`frontend-web`: an icon strip beside the sidebar, as VS Code's.** Conversations is the first icon and the
   default; Skills has its own, with the skill list and editor; and each panel the control-ui plugin describes
   has one, drawn from `control_ui view`: rows with their fields, badges on a second line coloured by their

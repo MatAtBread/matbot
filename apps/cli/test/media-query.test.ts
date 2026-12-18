@@ -8,7 +8,7 @@ import { createMediaActionTool } from '@matatbread/matbot-media-query';
 // What people attached is found by a session through its messages' file-refs, so a file no message names any
 // more (cut away, or stripped by an older compaction) could not be found at all. media_action asks the store.
 
-const put = (store: ImplementationOf<'MediaStore'>, mimeType: string, namespace: string, sessionId?: string, originalName?: string) =>
+const put = (store: ImplementationOf<'FileStore'>, mimeType: string, namespace: string, sessionId?: string, originalName?: string) =>
   store.put(undefined, mimeType as MimeType, (async function* () { yield new Uint8Array([1, 2, 3]); })(),
     { namespace, allowed: true, ...(sessionId !== undefined ? { sessionId } : {}), ...(originalName !== undefined ? { originalName } : {}) });
 
@@ -23,8 +23,8 @@ async function setup() {
   const jpeg = await put(media, 'image/jpeg', 'session-media', 's2');
   const ws = await put(media, 'image/png', 'workspace');
   // As the machine presents it: the store has no query of its own, and core's is supplied.
-  const MediaStore = supplyingProxy<'MediaStore'>(() => media, current => ({ query: q => queryByListing(current, q) }));
-  const tool: Tool = createMediaActionTool({ MediaStore } as unknown as MatbotMachine);
+  const FileStore = supplyingProxy<'FileStore'>(() => media, current => ({ query: q => queryByListing(current, q) }));
+  const tool: Tool = createMediaActionTool({ FileStore } as unknown as MatbotMachine);
   const run = async (input: unknown): Promise<ToolEvent[]> => {
     const out: ToolEvent[] = [];
     for await (const ev of tool.executor.execute(input, {} as ToolContext)) out.push(ev);
@@ -64,7 +64,7 @@ test('media_action query finds session media only, newest first by default, by a
   assert.deepEqual(await query({ limit: 0 }), { items: [], total: 3 }, 'the count form');
 });
 
-test('media_action refuses bad input where the caller wrote it, and degrades without a media store', async () => {
+test('media_action refuses bad input where the caller wrote it', async () => {
   const { run } = await setup();
   const error = async (input: unknown) => (await run(input)).find(ev => ev.type === 'error') as { failure?: string; message: string } | undefined;
   for (const input of [{ action: 'list' }, { action: 'query', limit: 501 }, { action: 'query', filter: {} },
@@ -73,11 +73,6 @@ test('media_action refuses bad input where the caller wrote it, and degrades wit
   }
   const bad = await error({ action: 'query', where: { op: 'stringMatches', field: 'mimeType', value: '(' } });
   assert.match(bad?.message ?? '', /at \/where\/value/, 'pointing into the query as written');
-
-  const bare = createMediaActionTool({} as unknown as MatbotMachine);
-  const out: ToolEvent[] = [];
-  for await (const ev of bare.executor.execute({ action: 'query' }, {} as ToolContext)) out.push(ev);
-  assert.equal((out[0] as { failure?: string }).failure, 'unavailable');
 });
 
 test('media_action delete removes a media file, and only a media file', async () => {

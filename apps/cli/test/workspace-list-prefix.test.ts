@@ -22,7 +22,7 @@ const ENTRIES = [
 
 // As the machine presents a store: one with no query of its own, and core's supplied over it.
 const store = new MemoryFileStore();
-const files = supplyingProxy<'MediaStore'>(() => store, current => ({ query: q => queryByListing(current, q) }));
+const files = supplyingProxy<'FileStore'>(() => store, current => ({ query: q => queryByListing(current, q) }));
 for (const e of ENTRIES) {
   await store.put(e.name, 'text/plain' as MimeType, (async function* () { yield new Uint8Array(e.size); })(),
     { namespace: 'workspace', allowed: true, ...(e.name.endsWith('.md') ? { sessionId: 's1' } : {}) });

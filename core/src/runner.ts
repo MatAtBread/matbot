@@ -1,7 +1,7 @@
 import type {
   Session, Message, MessageContent, ModelContent, Usage, UsageSite, ProviderMeta, TruncatedToolResult,
   TurnEvent, RunConfig, ProviderAdapter, ProviderConfig,
-  Tool, ToolRegistry, ToolContext, Store, FileStore, MediaStore, SystemContextRegistry, Vault, PromptFn,
+  Tool, ToolRegistry, ToolContext, Store, FileStore, SystemContextRegistry, Vault, PromptFn,
   PermissionGate, FailureClass,
 } from './types.js';
 import type { MatbotPlugin } from './plugin.js';
@@ -176,14 +176,13 @@ export interface RunSessionOpts {
   signal:         AbortSignal;
   vault?:         Vault;
   workdir?:       string;
+  /** Handed to tools as `ToolContext.files`, and where user-attached session media is read from: resolved
+   *  once per turn into the outgoing copy, newest-first and inside {@link MEDIA_RESIDENCY_BYTES}; absent ⇒
+   *  every `file-ref` stays a ref and the converters degrade it. */
   files?:         FileStore;
   /** Handed to tools as `ToolContext.appender`: set only by a runner whose sessions the machine's own
    *  appender cannot reach (an ephemeral one). */
   appender?:      SessionAppender;
-  /** Where user-attached session media lives. Resolved once per turn into the outgoing copy, newest-first
-   *  and inside {@link MEDIA_RESIDENCY_BYTES}; absent ⇒ every `file-ref` stays a ref and the converters
-   *  degrade it. Never read for anything else — the runner does not otherwise touch a file. */
-  mediaStore?:    MediaStore;
   /** Supply a prompt implementation to allow tools to ask interactive questions. */
   prompt?:        PromptFn;
   /** The installation's permission policy, consulted by `ctx.gate` at every privileged tool call site.
@@ -417,7 +416,7 @@ export async function* runSession(opts: RunSessionOpts): AsyncIterable<TurnEvent
   // the person actually put it. Resolved once here, not per round: the bytes cannot change mid-turn, and
   // re-deciding each round could drop a message out of the byte budget between two calls — busting the
   // prompt cache and leaving the model referring to something no longer there.
-  const sessionMedia = await resolveSessionMedia(session.messages, opts.mediaStore, MEDIA_RESIDENCY_BYTES, signal);
+  const sessionMedia = await resolveSessionMedia(session.messages, opts.files, MEDIA_RESIDENCY_BYTES, signal);
 
   // One round's tool calls, run in order against the session as the round began, under `signal`: the round's
   // own, which follows the turn's and, should the turn be detached while they run, the continuation's. Nothing
