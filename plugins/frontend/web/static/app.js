@@ -11,7 +11,6 @@
 const LS_FONT_SIZE      = 'fontSize';
 const LS_PROVIDER       = 'provider';
 const LS_STEER_MODE     = 'steerMode';
-const LS_SIDEBAR        = 'sidebarSections';
 const LS_SIDEBAR_WIDTH  = 'sidebarWidth';
 const LS_THEME          = 'theme';   // read before first paint by index.html's head script
 
@@ -216,42 +215,6 @@ const sidebarOverlay = document.getElementById('sidebar-overlay');
 function closeSidebar() { document.body.classList.remove('sidebar-open'); }
 if (burgerBtn)      burgerBtn.onclick      = () => document.body.classList.toggle('sidebar-open');
 if (sidebarOverlay) sidebarOverlay.onclick = closeSidebar;
-
-// ── Sidebar section collapse / expand ──────────────────────────────────────────
-
-
-function loadSidebarState() {
-  try {
-    const raw = localStorage[LS_SIDEBAR];
-    if (!raw) return;
-    const state = JSON.parse(raw);
-    for (const [name, collapsed] of Object.entries(state)) {
-      const section = document.querySelector('.sidebar-section[data-section="' + name + '"]');
-      if (!section) continue;
-      if (collapsed) section.classList.add('collapsed');
-      else           section.classList.remove('collapsed');
-    }
-  } catch { /* ignore */ }
-}
-
-function saveSidebarState() {
-  const state = {};
-  for (const el of document.querySelectorAll('.sidebar-section[data-section]')) {
-    state[el.dataset.section] = el.classList.contains('collapsed');
-  }
-  localStorage.setItem(LS_SIDEBAR, JSON.stringify(state));
-}
-
-document.getElementById('sidebar').addEventListener('click', (e) => {
-  const heading = e.target.closest('.sidebar-heading');
-  if (!heading) return;
-  const section = heading.closest('.sidebar-section');
-  if (!section) return;
-  section.classList.toggle('collapsed');
-  saveSidebarState();
-});
-
-loadSidebarState();
 
 // ── Sidebar resize ────────────────────────────────────────────────────────────
 
@@ -1026,7 +989,7 @@ function makeCooldownFields(cooldown) {
   wrap.className = 'trigger-cooldown';
 
   const lbl = document.createElement('div');
-  lbl.className = 'tt-field-label';
+  lbl.className = 'cooldown-label';
   lbl.textContent = 'Cool-down — how often it may fire, whatever its conditions judge (blank = no limit)';
   wrap.appendChild(lbl);
 
