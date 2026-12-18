@@ -96,8 +96,17 @@ call would otherwise put N whole transcripts into the conversation before the mo
 **Spend is charged to the calling turn by hand.** A sub-turn's entries land on its own head, which is thrown
 away, and their roll-up into this tool's scope names a head the calling session does not have, so `flushUsage`
 drops them. Re-recording them after the turn puts them on the calling turn, attributed to the tool call. The
-other ephemeral callers (a run-now background job, a skill demonstration) lose that spend from the caller's
-ledger today.
+other ephemeral callers (a run-now background job, a skill demonstration, frontend-web's `POST /ephemeral`)
+lose that spend from the caller's ledger today.
+
+**frontend-web's `POST /ephemeral` is a turn with no conversation** (#135): an act that belongs to none, such as
+a panel's, run on a session made for it and streamed back on the request that started it. It is an ordinary
+turn, with hooks firing and the tools available (a panel's act needs its tools). Its session is gone when it
+ends, and what that means for the turn features that keep a session id: its spend is lost as above;
+`remember_fact` records a provenance id that will not resolve, and dream-time already treats such a fact as
+`orphanedFrom`; and a trigger's `followup` runs on the run, which `runEphemeralTurn` waits out to `idle`. Its
+`matbot-prompt` markers go with the session, so the effect of what was answered has to show elsewhere (the
+Permissions panel shows a denial cleared).
 
 
 ## Parallel map-reduce (`parallel_map_reduce`)

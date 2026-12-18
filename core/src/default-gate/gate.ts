@@ -421,7 +421,7 @@ type Remembered = 'turn' | 'session' | 'always';
 function lifetimesFor(req: PermissionRequest, context: PermissionContext): Remembered[] {
   const permits = req.lifetimes ?? ['turn', 'session', 'always'];
   return (['turn', 'session', 'always'] as const).filter(l => permits.includes(l)
-    && (l !== 'session' || workable(context.session))
+    && (l !== 'session' || (workable(context.session) && context.ephemeral !== true))
     && (l !== 'turn' || context.turn !== undefined));
 }
 

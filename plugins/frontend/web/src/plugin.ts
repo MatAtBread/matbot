@@ -105,6 +105,7 @@ export const plugin: MatbotPluginSpec = {
       filePartition:   () => services.FilePartition,
       permissionGate:  () => services.PermissionGate,
       notifier:        services.Notifier,
+      ephemeral:       () => services.ephemeral?.(),
     });
 
     await new Promise<void>((resolve, reject) => {

@@ -126,6 +126,12 @@ export interface PermissionContext {
    * lifetime cannot be offered there. A detached turn keeps its traceId, and so its answers.
    */
   readonly turn?: string;
+  /**
+   * The session is held only for the run that made it (`MatbotRuntime.ephemeral`) and is gone when the run
+   * ends. Its id never comes back, so a policy offers no `session` lifetime here: that answer would be a
+   * one-time answer dressed as a session grant, and it would leave an entry nobody can reach.
+   */
+  readonly ephemeral?: true;
 }
 
 /** The {@link PermissionContext.session} of a tool called directly over HTTP (`POST /tools/:name`): one fixed

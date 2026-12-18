@@ -54,6 +54,11 @@ churn and less likely to affect a consumer who doesn't use them.
   (for `axes`, the label of each axis) or a `confirm`'s Yes or No. Anything typed, whether a `text` or
   `password` field, a free question or a select's "Other…", is recorded as answered, without the value.
   A question a sub-turn asks through its caller's channel is recorded once, in the caller's conversation.
+- **`PermissionContext.ephemeral`: the session is gone when the run ends** (#135). Stated by the runner that
+  `services.ephemeral()` makes (and `SessionRunnerDeps.ephemeral`, `RunSessionOpts.ephemeral`). The default
+  policy offers no *for this session* lifetime there: the id never comes back, so the grant would be a
+  one-time answer that left an entry behind. `runEphemeralTurn` takes a `traceId`, for a caller whose prompt
+  carries it.
 
 ### Bug fixes
 
@@ -164,6 +169,11 @@ churn and less likely to affect a consumer who doesn't use them.
   tool calls had no `gate`, so any tool that asks one (`plugin add`, a panel's Delete) failed with
   "ctx.gate is not a function". They now meet the gate as the server's tool route does: nobody is asked, a
   standing answer decides, and the answer is held against the same `#http` session.
+- **`frontend-web`: `POST /ephemeral` runs one turn on a session made for it** (#135). `{ content, provider }`
+  starts the turn on `services.ephemeral()`: no conversation context, held in memory, gone when it ends. Its
+  events, questions included, stream back on the request, starting with `{ type: 'ephemeral', sessionId }`.
+  The questions are answered and the turn stopped through the usual `/sessions/:id/prompt` and `/abort`, and
+  closing the stream stops it too. The transports gain `ephemeral(body, signal)`, in-process as well.
 - **`frontend-web`: an answered question stays in the conversation** (#135). The `matbot-prompt` marker is
   drawn where the dialog was, in its place once the question settles, showing the question and then the
   answer: the label picked, *answered* for something typed, *cancelled*, or, with nobody there, what was

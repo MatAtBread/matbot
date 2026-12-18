@@ -11,7 +11,7 @@
 // The in-process transport is server.ts re-expressed without HTTP: per-session subscribe, the busy
 // push, prompt parking, and the buffered tool-call ctx, all ported faithfully.
 
-import { createSession, currentPrincipal, promptCancelledError } from '@matatbread/matbot-core';
+import { createSession, currentPrincipal, promptCancelledError, runEphemeralTurn } from '@matatbread/matbot-core';
 import { PLUGIN_API_VERSION, SessionBusyKind, bindGate, HTTP_TOOL_SESSION } from '@matatbread/matbot-plugin-api';
 // The SAME tool definition the Node frontend registers (server.ts/plugin.ts) — identical name,
 // description, and schema in both UIs; only the evalInBrowser transport differs (hub vs HTTP SSE).
@@ -346,6 +346,52 @@ function makeInProcessTransport(services) {
     }
   }
 
+  // The turns of ephemeral(), by session id, each stopped through its controller: they run on a run of their
+  // own, which `run` cannot reach (mirror server.ts).
+  const ephemerals = new Map();
+
+  // One turn on a session made for it (mirror server.ts POST /ephemeral): its events, with the `prompt`
+  // events makePromptFn injects into its hub, to its end. Ending the iteration stops the turn.
+  async function* ephemeral(body, signal) {
+    const eph = services.ephemeral?.();
+    if (eph === undefined) throw new Error('This installation offers no ephemeral runs.');
+    const sessionId = crypto.randomUUID();
+    const traceId   = crypto.randomUUID();
+    const ac = new AbortController();
+    signal?.addEventListener('abort', () => ac.abort(), { once: true });
+    ephemerals.set(sessionId, ac);
+    const queue = [];
+    let wake = null;
+    let done = false;
+    const pump = () => { if (wake) { const w = wake; wake = null; w(); } };
+    const inject = ev => { queue.push(ev); pump(); };
+    hub(sessionId).add(inject);
+    inject({ type: 'ephemeral', sessionId, traceId });
+    const feed = (async () => {
+      try {
+        const turn = runEphemeralTurn(eph, {
+          content: [{ type: 'text', text: body.content }], provider: body.provider, principal: currentPrincipal(),
+          signal: ac.signal, prompt: makePromptFn(sessionId, traceId), sessionId, traceId,
+        });
+        for await (const ev of turn) inject(ev);
+      } catch (e) { inject({ type: 'error', error: String(e), traceId }); }
+      finally { done = true; pump(); }
+    })();
+    try {
+      while (!done || queue.length) {
+        while (queue.length) yield queue.shift();
+        if (done) break;
+        await new Promise(r => { wake = r; });
+      }
+    } finally {
+      ac.abort();
+      for (const parked of parkedIn(sessionId)) parked.cancel();
+      ephemerals.delete(sessionId);
+      hubs.delete(sessionId);
+      void feed;
+    }
+  }
+
   async function answerPrompt(sid, body) {
     // The shown prompt, and only if it is the one named (mirror server.ts).
     const entry = shownIn(sid);
@@ -354,7 +400,9 @@ function makeInProcessTransport(services) {
       // Give up: reject the prompt (the tool closes its call with an error result) and abandon the
       // turn without disturbing the queue, its other prompts with it (mirror server.ts).
       for (const parked of parkedIn(sid, entry.traceId)) parked.cancel();
-      if (!run.abortParallel(sid, entry.traceId)) run.cancelTurn(sid);
+      const eph = ephemerals.get(sid);
+      if (eph !== undefined) eph.abort();
+      else if (!run.abortParallel(sid, entry.traceId)) run.cancelTurn(sid);
     } else {
       entry.resolve(body.answer ?? '');
     }
@@ -369,6 +417,8 @@ function makeInProcessTransport(services) {
   }
 
   async function abort(sid, traceId) {
+    const eph = ephemerals.get(sid);
+    if (eph !== undefined) { for (const parked of parkedIn(sid)) parked.cancel(); eph.abort(); return; }
     // A traceId names ONE parallel turn: stop that and nothing else, its prompts included.
     if (traceId !== undefined) {
       for (const parked of parkedIn(sid, traceId)) parked.cancel();
@@ -492,7 +542,7 @@ function makeInProcessTransport(services) {
   return {
     hostRuntime: 'browser',
     callTool, createSession: createSessionFn, submit,
-    sessionEvents, answerPrompt, answerEnv, abort, stop, statusEvents, notifications, openFile, mediaUrl,
+    sessionEvents, ephemeral, answerPrompt, answerEnv, abort, stop, statusEvents, notifications, openFile, mediaUrl,
   };
 }
 

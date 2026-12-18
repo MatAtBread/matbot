@@ -39,7 +39,10 @@ session lifetime, with nothing failing. A registration (`tools.overwrite`) has n
 has no session of its own, so it states a fixed sentinel, `HTTP_TOOL_SESSION` (`#http`), as its stub
 session's id: something an installation can configure what that door may do unattended against, which a
 fresh id per request was not. A `#` session is a door, not work anybody is doing, so no *session* answer
-is offered there. Beside the session the runner states the **turn** (`PermissionContext.turn`, its
+is offered there. Nor is one offered in an ephemeral run's session (`PermissionContext.ephemeral`, stated by
+the runner `services.ephemeral()` makes): it is gone when the run ends and its id never comes back, so a
+*session* answer there would be a one-time answer dressed as a grant, and it would leave an entry for the
+Permissions panel to list that nothing could reach. Beside the session the runner states the **turn** (`PermissionContext.turn`, its
 `traceId`), which a *for this turn* answer is held against; a detached turn keeps its traceId, and so its
 answers. `invokeTool` states none, having no turn to name, so no turn lifetime is offered there. The
 context is open: a later field (which door a call came in by) is how

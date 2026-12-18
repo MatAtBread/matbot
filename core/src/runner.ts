@@ -192,6 +192,8 @@ export interface RunSessionOpts {
    *  registered mid-session takes effect); absent — a direct `runSession` caller or a test — the
    *  asking default stands in, which is the same behaviour the host boots with. */
   permissionGate?: PermissionGate;
+  /** The session is an ephemeral run's, gone when the run ends: see `PermissionContext.ephemeral`. */
+  ephemeral?:     true;
   /**
    * Turn-scoped context to inject ephemerally, exactly like a `screen` hook's `ephemeral` (tail-folded
    * onto the freshest non-marker message, never persisted) — merged ahead of whatever `screen` adds.
@@ -552,7 +554,7 @@ export async function* runSession(opts: RunSessionOpts): AsyncIterable<TurnEvent
         // default, so a gate handed it could never tell "no human is reachable" from "a human answered
         // with the default" — and would get the fallback back one layer too late to reason about.
         // `ToolContext.prompt` keeps the stand-in exactly as before; only the gate sees the truth.
-        ...recordingGate(bindGate(opts.permissionGate, tool, gateAsk, { session: session.id, turn: traceId }, opts.toolRegistry ?? { resolve: n => tools.get(n) ?? null })),
+        ...recordingGate(bindGate(opts.permissionGate, tool, gateAsk, { session: session.id, turn: traceId, ...(opts.ephemeral === true ? { ephemeral: true as const } : {}) }, opts.toolRegistry ?? { resolve: n => tools.get(n) ?? null })),
         ...(opts.workdir     !== undefined ? { workdir:     opts.workdir     } : {}),
         ...(opts.files       !== undefined ? { files:       opts.files       } : {}),
         ...(opts.appender    !== undefined ? { appender:    opts.appender    } : {}),

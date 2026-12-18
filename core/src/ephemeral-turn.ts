@@ -31,6 +31,8 @@ export async function* runEphemeralTurn(
     signal:     AbortSignal;
     prompt?:    PromptFn;
     sessionId?: string;
+    /** For a caller that names the turn before it starts: one whose prompts carry it. */
+    traceId?:   string;
     initialMessages?: Message[];
   },
 ): AsyncGenerator<PipelineEvent, Session | undefined> {
@@ -41,6 +43,7 @@ export async function* runEphemeralTurn(
   const view = await ephemeral.run.open({
     sessionId: id, signal: opts.signal, provider: opts.provider, principal: opts.principal, content: opts.content,
     ...(opts.prompt !== undefined ? { prompt: opts.prompt } : {}),
+    ...(opts.traceId !== undefined ? { traceId: opts.traceId } : {}),
   });
   const stop = (): void => { ephemeral.run.abort(id); };
   opts.signal.addEventListener('abort', stop, { once: true });
