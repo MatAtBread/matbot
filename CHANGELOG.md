@@ -164,6 +164,10 @@ churn and less likely to affect a consumer who doesn't use them.
   tool calls had no `gate`, so any tool that asks one (`plugin add`, a panel's Delete) failed with
   "ctx.gate is not a function". They now meet the gate as the server's tool route does: nobody is asked, a
   standing answer decides, and the answer is held against the same `#http` session.
+- **`frontend-web`: an answered question stays in the conversation** (#135). The `matbot-prompt` marker is
+  drawn where the dialog was, in its place once the question settles, showing the question and then the
+  answer: the label picked, *answered* for something typed, *cancelled*, or, with nobody there, what was
+  decided by default. A reload draws it the same way, where before the question and its answer were gone.
 - **`frontend-web`: the open conversation is drawn first.** The session a link or reload names is the page's
   first request and is drawn as it arrives, no longer waiting on the session list; skills and panels are
   asked for after it. The sidebar stays on the view it was left on while the panels load, rather than

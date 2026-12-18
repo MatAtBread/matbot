@@ -1321,6 +1321,18 @@
     .marker-note .marker-icon { font-size: 1.05em; line-height: 1; }
     .marker-note a { color: var(--indigo-600); font-weight: 600; text-decoration: none; cursor: pointer; }
     .marker-note a:hover { text-decoration: underline; }
+    /* A question a turn asked and its outcome: where the dialog was, so left-aligned and boxed like it. */
+    .marker-note.marker-prompt {
+      align-self: flex-start;
+      align-items: flex-start;
+      max-width: 500px;
+      border-radius: 8px;
+      margin-top: 4px;
+    }
+    .marker-prompt-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+    .marker-prompt-q > :first-child { margin-top: 0; }
+    .marker-prompt-q > :last-child { margin-bottom: 0; }
+    .marker-prompt-a strong { color: var(--gray-700); }
     .marker-note.marker-warn {
       max-width: 720px;
       background: var(--amber-100);

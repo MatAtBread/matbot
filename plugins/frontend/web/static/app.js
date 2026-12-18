@@ -2521,6 +2521,38 @@ function renderMarker(part) {
     return wrap;
   }
 
+  // A question a turn asked, and what came of it (core's `matbot-prompt`). Live, it takes the place of the
+  // dialog once that settles (renderTurn's `marker` case); on a reload, where the dialog is gone, it is all
+  // that is left of the question. Only a pick's label is ever recorded: what was typed is not kept.
+  if (part.creator === 'matbot-prompt') {
+    note.classList.add('marker-prompt');
+    const icon = document.createElement('span');
+    icon.className = 'marker-icon';
+    icon.textContent = data.outcome === 'answered' ? '💬' : data.outcome === 'cancelled' ? '✕' : '⏸';
+    note.appendChild(icon);
+    const body = document.createElement('div');
+    body.className = 'marker-prompt-body';
+    const q = document.createElement('div');
+    q.className = 'marker-prompt-q md-body';
+    q.innerHTML = md(String(data.question ?? ''));
+    body.appendChild(q);
+    const a = document.createElement('div');
+    a.className = 'marker-prompt-a';
+    if (data.outcome === 'answered' && typeof data.answer === 'string') {
+      a.append('You said: ');
+      const b = document.createElement('strong');
+      b.textContent = data.answer;
+      a.appendChild(b);
+    } else {
+      a.textContent = data.outcome === 'answered'  ? 'You answered. What you typed is not kept.'
+                    : data.outcome === 'cancelled' ? 'You cancelled it.'
+                    : `Nobody was there to ask, so it was ${data.allowed ? 'allowed' : 'refused'} by default.`;
+    }
+    body.appendChild(a);
+    note.appendChild(body);
+    return note;
+  }
+
   // A hook threw and was skipped — surface it as a warning so a misconfigured hook (e.g. a provider
   // with an unresolved secret) is visible rather than silently degrading.
   if (part.creator === 'matbot-hooks') {
@@ -3261,6 +3293,10 @@ async function renderTurn(sid, traceId) {
   // One at a time: the server queues a turn's concurrent prompts and shows the next once this settles.
   /** @type {{ promptId?: string, dismiss: () => void }} */
   let livePrompt = null;
+  // This turn's dialogs, oldest first, each until the `matbot-prompt` marker recording its question arrives
+  // and is drawn in its place.
+  /** @type {HTMLElement[]} */
+  const askedBlocks = [];
 
   // First visible activity for this turn: drop the queued egg-timer and create the assistant wrap
   // with loading dots. Idempotent.
@@ -3598,6 +3634,9 @@ async function renderTurn(sid, traceId) {
           const answered = new Promise(resolve => {
             const block = document.createElement('div');
             block.className = 'prompt-block';
+            // As core records it: a field's label, or the question as it was put.
+            block.dataset.question = field ? field.label : rawQ;
+            askedBlocks.push(block);
             // Settle the dialog: disable every control (incl. the cancel ×) once answered or cancelled.
             const done = () => block.querySelectorAll('button, input, select').forEach(el => { el.disabled = true; });
             // Settled with no choice made (cancelled, or answered elsewhere): the default wasn't picked either.
@@ -3824,7 +3863,15 @@ async function renderTurn(sid, traceId) {
           // A marker appended to the session this turn (e.g. a hook that threw). Render it inline now;
           // on a later reload it comes back through renderSession's role==='marker' path identically.
           removeLoading();
-          appendMarker(ev.content ?? [], ev.traceId);
+          const rest = [];
+          for (const part of ev.content ?? []) {
+            const at = part.type === 'marker' && part.creator === 'matbot-prompt'
+              ? askedBlocks.findIndex(b => b.dataset.question === part.data?.question) : -1;
+            if (at < 0) { rest.push(part); continue; }
+            const [block] = askedBlocks.splice(at, 1);
+            block.replaceWith(renderMarker(part));
+          }
+          if (rest.length) appendMarker(rest, ev.traceId);
           break;
         }
 
