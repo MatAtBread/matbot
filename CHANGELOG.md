@@ -105,6 +105,10 @@ churn and less likely to affect a consumer who doesn't use them.
 - **`frontend-web`: a hidden conversation says so, and can be put back.** One opened by a link carries a
   "hidden · restore" badge in its header; clicking it unhides the conversation, back into the list.
 - **`web-bundle`: `more-panels` is bundled,** offered by `plugin` discover and loaded on demand like the others.
+- **`cli`: `plugin discover_local` offers a local plugin by its package name.** Its `specifier` is the
+  name `add` would record whenever that name resolves back to the same directory, and a path only when nothing
+  else does; a cached remote plugin is still offered by its URL. The control-ui plugins panel's Add, which
+  passes that specifier on, now adds by module name.
 
 Fixes for Windows, each a path written with `\` where `/` was expected, or a name Windows does not allow:
 
