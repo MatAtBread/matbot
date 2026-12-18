@@ -240,7 +240,7 @@
     .activity-btn.active::before {
       content: '';
       position: absolute;
-      left: -5px;
+      left: -4px;
       top: 6px;
       bottom: 6px;
       width: 2px;
@@ -513,28 +513,6 @@
     .sidebar-section.collapsed .sidebar-list {
       display: none;
     }
-    .sidebar-heading {
-      padding: 8px 14px 2px;
-      font-size: 0.79em;
-      font-weight: 600;
-      text-transform: uppercase;
-      letter-spacing: 0.04em;
-      color: var(--gray-400);
-      flex-shrink: 0;
-      cursor: pointer;
-      user-select: none;
-    }
-    .sidebar-heading::before {
-      content: '\25bc';
-      font-size: 0.73em; /* relative to sidebar-heading's 0.79em */
-      margin-right: 5px;
-      display: inline-block;
-      transition: transform 0.15s;
-    }
-    .sidebar-section.collapsed .sidebar-heading::before {
-      transform: rotate(-90deg);
-    }
-    .sidebar-heading:hover { color: var(--gray-500); }
     .sidebar-list {
       flex: 1;
       overflow-y: auto;
@@ -2615,7 +2593,6 @@
       <div class="sidebar-view" data-view="conversations">
         <a id="new-btn" href="#new">+ New conversation</a>
         <div class="sidebar-section" data-section="conversations">
-          <div class="sidebar-heading">Conversations</div>
           <div id="session-list" class="sidebar-list"></div>
         </div>
       </div>
