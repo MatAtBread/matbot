@@ -89,6 +89,7 @@ churn and less likely to affect a consumer who doesn't use them.
   it as the open one.
 - **`frontend-web`: a hidden conversation says so, and can be put back.** One opened by a link carries a
   "hidden · restore" badge in its header; clicking it unhides the conversation, back into the list.
+- **`web-bundle`: `more-panels` is bundled,** offered by `plugin` discover and loaded on demand like the others.
 
 Fixes for Windows, each a path written with `\` where `/` was expected, or a name Windows does not allow:
 
