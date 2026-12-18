@@ -80,3 +80,15 @@ test('a plugin nothing configures is still reported as unconfigured', async () =
     await cleanup();
   }
 });
+
+// What discovery offers is what a panel's Add or the model passes straight to `add`, so a local plugin is
+// offered by the package name `add` would record, not by the path discovery walked to find it.
+test('a local plugin is offered by its package name', async () => {
+  const { configPath, cleanup } = await project('./plugins/something-else');
+  try {
+    const mine = (await discover(configPath)).find(p => p.name === NAME);
+    assert.equal(mine?.specifier, NAME);
+  } finally {
+    await cleanup();
+  }
+});

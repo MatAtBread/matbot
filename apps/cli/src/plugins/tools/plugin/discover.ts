@@ -5,6 +5,7 @@ import path                              from 'node:path';
 import { readPluginsList, readProviderModules } from '../../config-entries.js';
 import { normalizeRuntimes }             from './identity.js';
 import { exportsEntry }                  from '../../package-exports.js';
+import { canonicalLocalSpecifier }       from '../../remote-cache.js';
 
 export async function* discoverPlugins(configPath: string): AsyncIterable<ToolEvent<ToolResultOf<'plugin'>>> {
   const projectDir = path.dirname(configPath);
@@ -114,7 +115,9 @@ async function discoverLocalPlugins(projectDir: string): Promise<DiscoveryEntry[
       const sub = path.join(dir, entry.name);
       const specifier = `./${path.relative(projectDir, sub).replace(/\\/g, '/')}`;
       const found = await inspectPluginDir(sub, specifier, { type: 'local', uri: pathToFileURL(sub).href });
-      if (found) results.push(found);
+      // Offered by package name, as `add` would record it, whenever that name resolves back to this
+      // directory: the form that also works in an installed deployment. A path only when nothing else does.
+      if (found) results.push({ ...found, specifier: await canonicalLocalSpecifier(sub, projectDir) ?? specifier });
       if (depth < 2) await scanLocal(sub, depth + 1);
     }
   };
