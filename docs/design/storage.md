@@ -18,6 +18,20 @@ is migrated between them, so a discarded backend has typically already created i
 warns once, naming the plugin, because the failure is otherwise silent and reads as "my backend is
 configured and does nothing".
 
+**A second store of a backend's kind is opened by `storageBackend.openAt({ location })`** (issue #131), never
+by `open`, which is the boot hook and may mark the module as boot-opened (profiles does, and a copy calling
+it made a later first load of profiles skip installing itself). Present means the plugin can open a store
+besides its one instance; absent means it cannot, and a caller refuses rather than falls back. `location` is
+the backend's to define (a directory, a `.db` file, a Drive folder, a browser store's name), so a caller
+passes it through and never compares it as a path: whether two stores are one is settled by writing to one
+and reading the other. It is an object so options can be added, and a backend refuses a key it does not know
+(`storageLocation`), since an option silently ignored opens a store other than the one asked for. Options
+stay plain data, a secret a `${NAME}` for the Vault, so a store can be named from a tool call or config. It
+registers nothing and changes no state; the caller closes what it opens. A store a backend cannot open in
+this runtime, or without someone to sign in, is a classified failure, not a gap in the contract. Profiles'
+`openAt` shows the caller's own partition, as every read through it does: a multi-tenant installation is
+backed up beneath matbot.
+
 **A write may not cross a swap** (`mediumGuard`, in `core/storage-base`, wrapped around each store
 proxy by the host). Since nothing is migrated, a caller that read a document before a swap and writes
 it after is addressing two media with one read-modify-write, and neither end can tell: `cas` asks "did

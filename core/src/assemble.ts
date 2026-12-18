@@ -46,7 +46,8 @@ export async function preScanStorage(
     try {
       const mod  = await import(/* @vite-ignore */ importSpec) as Record<string, unknown>;
       const plug = (mod['plugin'] ?? (mod['default'] as Record<string, unknown> | undefined)?.['plugin']) as MatbotPlugin | undefined;
-      if (plug?.storageBackend !== undefined) return { backend: await plug.storageBackend.open(dir), spec };
+      const storage = plug?.storageBackend;
+      if (storage?.open !== undefined) return { backend: await storage.open(dir), spec };
     } catch { /* the loader surfaces it */ }
   }
   return undefined;

@@ -54,7 +54,30 @@ churn and less likely to affect a consumer who doesn't use them.
   it, so a reader sees what removing it would break without pairing rows up. Every host gets it from
   `providerRows`.
 
+- **`storageBackend.openAt({ location })`: a store of a backend's kind somewhere other than the one in use**
+  (#131), for a backup or the far side of a copy. Present means the plugin can open such a store; absent means
+  it has only its one instance, and a caller refuses rather than falling back to `open`, the boot hook. It
+  registers nothing, runs no `setup()` and changes no state, and the caller closes what it returns.
+  `location` is the backend's to define. The argument is an object so options can be added: `storageLocation`
+  (plugin-api) checks it, refusing as `invalid` a missing or empty `location` and any key the backend does not
+  name. `storageBackend.open` is now optional, so a plugin offering only `openAt` (google-drive) is passed over
+  by the boot pre-scan.
+
 ### Optional
+
+- **The storage backends offer `openAt`** (#131).
+  - **`storage-filesystem`**: `location` is a directory.
+  - **`storage-sqlite`**: a directory holding `matbot.db`, or a database file named by its extension (`.db`,
+    `.sqlite`, `.sqlite3`). `isDatabaseFile` is exported.
+  - **`storage-profiles`**: a directory, showing the caller's own partition. Unlike `open`, it does not mark the
+    module as boot-opened, which made a first `plugin add` of profiles after a copy had opened it skip
+    installing itself.
+  - **`matbot-browser`**: a store's name. `matbot` is the one the web bundle boots on; any other keeps its own
+    IndexedDB databases (`matbot.<name>/<namespace>`) and OPFS directory (`matbot.<name>-files`).
+    `BrowserStorageBackend` and `OPFSFileStore` take the name and directory in their constructors.
+  - **`storage-google-drive`**: a root folder. It signs in with the cached token or the setup dialog (its
+    folder fixed), never changes the folder the store in use lives in, and fails as `unavailable` outside a
+    browser or when Drive cannot be reached, and as `denied` when the dialog is cancelled.
 
 - **`control-ui` (new): panels as JSON descriptions, for any frontend.** The `FrontendControlUI` service holds
   descriptions of a panel beside the conversation: which tool call lists its rows (with the fields they can be

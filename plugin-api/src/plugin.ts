@@ -6,6 +6,7 @@ import type {
   SessionAppender, SessionPrompter, EphemeralRun,
 } from './types.js';
 import type { Notifications, Notifier } from './notify.js';
+import type { StorageLocation } from './storage-location.js';
 
 /**
  * The plugin API contract version: this package's `major.minor`, and nothing else — it must track the
@@ -644,9 +645,18 @@ export interface MatbotPluginSpec {
    * host's own base and closes the backend. A backend swapped in *later* via register() does not take
    * effect immediately — see {@link MatbotRuntime.mounted}: it lands at the next quiescent edge so it
    * never splits a turn's compare-and-swap across two backends.
+   *
+   * `openAt` opens a store of this kind somewhere other than the one in use: a backup, or the far side of
+   * a copy. Present means the plugin can open such a store, absent that it has only its one instance (a
+   * caller must not fall back to `open`, which is the boot hook). It registers nothing, runs no `setup()`
+   * and changes no module state, so it may be called any number of times, for any location, beside the
+   * backend in use; the caller owns what it returns and closes it. A backend that cannot open here (wrong
+   * runtime, no one to sign in) rejects with a classified failure. Where a plugin has both, `open` is
+   * `openAt` over the data directory plus whatever marks a boot open.
    */
   readonly storageBackend?: {
-    open(dotData: string): Promise<StorageBackend>;
+    open?(dotData: string): Promise<StorageBackend>;
+    openAt?(at: StorageLocation): Promise<StorageBackend>;
   };
   setup?(services: MatbotMachine): Promise<void>;
   teardown?(): Promise<void>;

@@ -1,5 +1,5 @@
 import type { MatbotPluginSpec, MatbotMachine } from '@matatbread/matbot-plugin-api';
-import { PLUGIN_API_VERSION } from '@matatbread/matbot-plugin-api';
+import { PLUGIN_API_VERSION, storageLocation } from '@matatbread/matbot-plugin-api';
 import { BrowserStorageBackend, assertBrowserRealm } from './storage-backend.js';
 
 /**
@@ -13,7 +13,8 @@ export const plugin: MatbotPluginSpec = {
   manifest:   { description: 'The browser IndexedDB + OPFS storage backend, as a plugin that can be asserted over another.' },
 
   storageBackend: {
-    open: (dataDir: string) => BrowserStorageBackend.open(dataDir),
+    open:   (dataDir: string) => BrowserStorageBackend.open(dataDir),
+    openAt: at => BrowserStorageBackend.openAt(storageLocation(at, 'matbot-browser')),
   },
 
   async setup(services: MatbotMachine): Promise<void> {

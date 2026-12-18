@@ -83,6 +83,13 @@ On first activation you're prompted once for the Client ID and the root folder n
 localStorage, since they're needed to *reach* Drive and so can't live in the Drive-backed settings).
 The web bundle loads it again on every subsequent boot, from its list of user-added plugins.
 
+### Another Drive folder
+
+`storageBackend.openAt({ location })` opens a store in the Drive folder `location` (a backup, the far side
+of a copy) without activating the plugin or changing the folder the store in use lives in. It signs in with
+the cached token, or shows the setup dialog with the folder fixed; cancelling it is a `denied` failure. It
+opens only in a browser.
+
 ## Vault (secrets) also sync
 
 On activation the plugin re-points matbot's **vault** at Drive too: secrets are stored as a single

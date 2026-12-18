@@ -48,7 +48,7 @@ full rule.
 | `manifest` | `PluginManifest` | Optional metadata: `description?` and the `config?` keys this plugin reads |
 | `tools` | `readonly Tool[]` | Tool implementations to register |
 | `provider` | `ProviderAdapterFactory` | A single LLM adapter factory (`(config) => ProviderAdapter`) |
-| `storageBackend` | `{ open(dotData: string): Promise<StorageBackend> }` | Storage backend; `open()` runs before any `setup()` |
+| `storageBackend` | `{ open?(dotData: string): Promise<StorageBackend>; openAt?(at: StorageLocation): Promise<StorageBackend> }` | Storage backend; `open()` runs before any `setup()`. `openAt({ location })` opens another store of this kind (a backup, the far side of a copy) and registers nothing |
 | `setup` | `(services: MatbotMachine) => Promise<void>` | Called once after all plugins are registered. The argument is the whole machine — registry services *and* the fixed runtime; see *Services available in `setup()`* |
 | `teardown` | `() => Promise<void>` | Called on graceful shutdown |
 | `installationMessage` | `() => Promise<string>` | Optional message shown to the user on install |
@@ -1023,7 +1023,7 @@ slot it doesn't belong in.
 
 ```ts
 import type { MatbotPluginSpec, StorageBackend, Store, FileStore } from '@matatbread/matbot-plugin-api';
-import { PLUGIN_API_VERSION } from '@matatbread/matbot-plugin-api';
+import { PLUGIN_API_VERSION, storageLocation } from '@matatbread/matbot-plugin-api';
 
 class MyBackend implements StorageBackend {
   createStore<T extends { id: string; version: string }>(namespace: string): Store<T> { /* … */ }
@@ -1034,7 +1034,11 @@ class MyBackend implements StorageBackend {
 
 export const plugin: MatbotPluginSpec = {
   apiVersion:     PLUGIN_API_VERSION,
-  storageBackend: { open: (dataDir) => MyBackend.open(dataDir) },
+  storageBackend: {
+    open:   (dataDir) => MyBackend.open(dataDir),
+    // Optional: a store of this kind elsewhere. `storageLocation` refuses keys this backend does not know.
+    openAt: (at) => MyBackend.open(storageLocation(at, 'my-backend')),
+  },
   async setup(services) {
     if (services.StorageBackend instanceof MyBackend) return;
     // The host's data directory — the one the boot pre-scan passes `open()` too. Never derive one.

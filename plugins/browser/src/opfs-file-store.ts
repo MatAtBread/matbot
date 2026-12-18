@@ -21,9 +21,9 @@ const META = '.meta.json';
 const dataName = (id: string): string => `${encodeURIComponent(id)}.data`;
 const metaName = (id: string): string => `${encodeURIComponent(id)}${META}`;
 
-async function filesDir(): Promise<FileSystemDirectoryHandle> {
+async function filesDir(name: string): Promise<FileSystemDirectoryHandle> {
   const root = await navigator.storage.getDirectory();
-  return root.getDirectoryHandle('matbot-files', { create: true });
+  return root.getDirectoryHandle(name, { create: true });
 }
 
 function makeHandle(meta: OPFSMeta, dir: FileSystemDirectoryHandle): FileHandle {
@@ -74,13 +74,17 @@ async function writeData(dir: FileSystemDirectoryHandle, id: string, data: Async
  * Requires a browser environment with `navigator.storage.getDirectory()`.
  */
 export class OPFSFileStore implements ImplementationOf<'FileStore'> {
+  private readonly dirName: string;
+
+  constructor(dirName = 'matbot-files') { this.dirName = dirName; }
+
   async put(
     name:     string | undefined,
     mimeType: MimeType,
     data:     AsyncIterable<Uint8Array>,
     meta?:    FilePutOptions,
   ): Promise<FileHandle> {
-    const dir = await filesDir();
+    const dir = await filesDir(this.dirName);
 
     // An id given is the entry: replaced if held, created under that id if not.
     if (meta?.id !== undefined) {
@@ -150,7 +154,7 @@ export class OPFSFileStore implements ImplementationOf<'FileStore'> {
 
   async get(id: string): Promise<FileHandle | null> {
     try {
-      const dir    = await filesDir();
+      const dir    = await filesDir(this.dirName);
       const metaFh = await dir.getFileHandle(metaName(id));
       const file   = await metaFh.getFile();
       const meta   = JSON.parse(await file.text()) as OPFSMeta;
@@ -168,7 +172,7 @@ export class OPFSFileStore implements ImplementationOf<'FileStore'> {
   }
 
   async delete(id: string): Promise<void> {
-    const dir = await filesDir();
+    const dir = await filesDir(this.dirName);
     await Promise.allSettled([
       dir.removeEntry(dataName(id)),
       dir.removeEntry(metaName(id)),
@@ -176,7 +180,7 @@ export class OPFSFileStore implements ImplementationOf<'FileStore'> {
   }
 
   async *list(filter?: FileFilter): AsyncIterable<FileHandle> {
-    const dir = await filesDir();
+    const dir = await filesDir(this.dirName);
     // TypeScript DOM lib doesn't expose the async iterator methods on
     // FileSystemDirectoryHandle yet; cast to use the runtime-available protocol.
     // The default async iterator is entries() — it yields [name, handle] tuples.
