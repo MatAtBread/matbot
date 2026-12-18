@@ -191,7 +191,8 @@ async function parametersSource(): Promise<string> {
 async function runWorker(data: Record<string, unknown>, importRefused?: (spec: string) => boolean): Promise<{ diags: DiagnosticRecord[] | null; parameters?: CheckParameters }> {
   const { Worker } = await import('node:worker_threads');
   const { createRequire } = await import('node:module');
-  const typescriptPath = createRequire(import.meta.url).resolve('typescript');
+  const require = createRequire(import.meta.url);
+  const typescriptPaths = { ast: require.resolve('typescript/ast'), fs: require.resolve('typescript/fs'), sync: require.resolve('typescript/sync') };
 
   const result = await new Promise<{ ok?: boolean; diagnostics?: DiagnosticRecord[]; parameters?: CheckParameters; error?: string }>((resolve, reject) => {
     // Parsed AS TypeScript, never left to node to guess: without the flag eval'd code runs as JS and is
@@ -201,7 +202,7 @@ async function runWorker(data: Record<string, unknown>, importRefused?: (spec: s
     // them: node refuses process-wide ones in a worker's execArgv (the test runner passes several), and
     // the worker needs none of them — it loads no hooks, by design.
     const w = new Worker(TS_WORKER_JS, {
-      eval: true, workerData: { ...data, typescriptPath },
+      eval: true, workerData: { ...data, typescriptPaths },
       execArgv: ['--input-type=commonjs-typescript'],
     });
     const timer = setTimeout(() => { void w.terminate(); reject(new Error('typecheck worker timed out')); }, 120_000);
@@ -317,7 +318,8 @@ export async function checkSnippetAgainst(opts: {
 // fine here because the worker is started with `--input-type=commonjs-typescript`, so node strips them
 // rather than guessing whether the source is TS (see runWorker). Anything beyond erasable syntax is not —
 // no enums, no parameter properties. It loads the SAME
-// typescript module the main thread resolved and posts back JSON-safe records: flattened message
+// typescript modules the main thread resolved — the client of TypeScript's native compiler, which it
+// starts, uses for the one check and closes — and posts back JSON-safe records: flattened message
 // chains, related-information locations (e.g. which contract arm an expected type came from), and a
 // caret-anchored source frame per error. In snippet mode every position is remapped to be
 // snippet-relative (the ambient dts prefix is invisible to the caller) and prefix-internal
@@ -325,41 +327,40 @@ export async function checkSnippetAgainst(opts: {
 const TS_WORKER_JS = `
 const { parentPort, workerData } = require('node:worker_threads');
 const path = require('node:path');
+let api = null;
 try {
-  const ts = require(workerData.typescriptPath);
-  let targets, virtual = null, lineOffset = 0, baseDir, program, gateFiles = [], minStart = 0;
+  const paths = workerData.typescriptPaths;
+  const ts = Object.assign({}, require(paths.ast), require(paths.fs), require(paths.sync));
+  let targets, virtual = null, lineOffset = 0, baseDir, program, checker, gateFiles = [], minStart = 0;
 
   if (workerData.mode === 'project') {
     baseDir = workerData.buildDir;
-    const configPath = path.join(baseDir, 'tsconfig.json');
-    const host = Object.assign({}, ts.sys, {
-      onUnRecoverableConfigFileDiagnostic: function (d) {
-        throw new Error(ts.flattenDiagnosticMessageText(d.messageText, ' '));
-      },
-    });
-    const parsed = ts.getParsedCommandLineOfConfigFile(configPath, undefined, host);
-    if (!parsed) throw new Error('could not parse ' + configPath);
-    program = ts.createProgram({ rootNames: parsed.fileNames, options: Object.assign({}, parsed.options, { noEmit: true }) });
-    targets = []
+    api = new ts.API({ cwd: baseDir });
+    const configPath = path.join(baseDir, 'tsconfig.json').replace(/\\\\/g, '/');
+    const project = api.createSnapshot({ openProjects: [configPath] }).getConfiguredProject(configPath);
+    if (!project) throw new Error('could not parse ' + configPath);
+    program = project.program;
+    checker = project.checker;
+    targets = ts.sortAndDeduplicateDiagnostics([]
       .concat(program.getConfigFileParsingDiagnostics())
-      .concat(program.getOptionsDiagnostics())
+      .concat(program.getProgramDiagnostics())
       .concat(program.getSyntacticDiagnostics())
       .concat(program.getGlobalDiagnostics())
-      .concat(program.getSemanticDiagnostics());
-    gateFiles = program.getSourceFiles().filter(function (f) {
-      return !f.isDeclarationFile
-        && f.fileName.indexOf('node_modules') === -1
-        && !path.relative(baseDir, f.fileName).startsWith('..');
-    });
+      .concat(program.getSemanticDiagnostics()));
+    gateFiles = program.getSourceFileNames().filter(function (f) {
+      return f.indexOf('node_modules') === -1 && !path.relative(baseDir, f).startsWith('..');
+    }).map(function (f) { return program.getSourceFile(f); })
+      .filter(function (f) { return f && !f.isDeclarationFile; });
   } else {
     baseDir = workerData.root;
     virtual = workerData.virtualPath;
     lineOffset = workerData.prefixLines;
     minStart = workerData.prefixLen;
     const source = workerData.source;
+    api = new ts.API({ cwd: baseDir });
     const options = {
       target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.NodeNext, moduleResolution: ts.ModuleResolutionKind.NodeNext,
-      strict: true, exactOptionalPropertyTypes: true, noEmit: true, skipLibCheck: true, baseUrl: baseDir,
+      strict: true, exactOptionalPropertyTypes: true, noEmit: true, skipLibCheck: true,
     };
     // Module types come in through 'paths', one entry per PERMITTED specifier, never through
     // types:['node'] — which is all-or-nothing (it makes every builtin resolve, so a module the install
@@ -373,21 +374,27 @@ try {
       ...(workerData.apiIndexPath ? { '@matatbread/matbot-plugin-api': [workerData.apiIndexPath] } : {}),
       ...(workerData.importPaths ?? {}),
     };
-    const host = ts.createCompilerHost(options);
-    const getSF = host.getSourceFile.bind(host);
-    host.getSourceFile = function (f, lang, onErr, create) {
-      return f === virtual ? ts.createSourceFile(f, source, lang, true) : getSF(f, lang, onErr, create);
-    };
-    const fe = host.fileExists.bind(host); host.fileExists = function (f) { return f === virtual || fe(f); };
-    const rf = host.readFile.bind(host);   host.readFile   = function (f) { return f === virtual ? source : rf(f); };
-    program = ts.createProgram([virtual].concat(workerData.globalTypes ?? []), options, host);
+    // The snippet is a layer over the real filesystem, which everything it imports is read from.
+    const project = api.createSnapshot({
+      fileSystem: ts.createFileSystemLayer([[virtual, source]]),
+      createPrograms: [{ rootFiles: [virtual].concat(workerData.globalTypes ?? []), compilerOptions: options }],
+    }).getProjects()[0];
+    if (!project) throw new Error('no program for ' + virtual);
+    program = project.program;
+    checker = project.checker;
     const sf = program.getSourceFile(virtual);
     targets = sf
-      ? [].concat(program.getSyntacticDiagnostics(sf)).concat(program.getSemanticDiagnostics(sf))
-          .filter(function (d) { return typeof d.start === 'number' && d.start >= minStart; })
+      ? [].concat(program.getSyntacticDiagnostics(virtual)).concat(program.getSemanticDiagnostics(virtual))
+          .filter(function (d) { return d.pos >= minStart; })
       : [];
     if (sf) gateFiles = [sf];
   }
+  // A diagnostic names its file; the tree, for a frame or the text at a position, is fetched once on asking.
+  const fileCache = new Map();
+  const fileOf = function (name) {
+    if (!fileCache.has(name)) fileCache.set(name, program.getSourceFile(name));
+    return fileCache.get(name);
+  };
 
   // ── cast gate: structural rules over the generated source, reported as synthetic diagnostics ──
   // tsc accepts type assertions unconditionally, so a generated tool can re-assert a shape onto a
@@ -397,7 +404,6 @@ try {
   // index-signature-only literal) — the first step of the widen-then-reassert pattern. Assertions on
   // genuinely-unknown sources (the executor's input, await resp.json(), catch variables) pass, as do
   // narrowing assertions and 'as const'.
-  const checker = program.getTypeChecker();
   const synth = [];
   const isLoosening = function (t) {
     if (!t) return false;
@@ -407,8 +413,8 @@ try {
     return false;
   };
   const mk = function (sf, node, code, msg) {
-    return { file: sf, start: node.getStart(sf), length: node.getWidth(sf), code: code,
-             category: ts.DiagnosticCategory.Error, messageText: msg, __syn: true };
+    return { fileName: sf.fileName, pos: node.getStart(sf), end: node.getEnd(), code: code,
+             category: ts.DiagnosticCategory.Error, text: msg, __syn: true };
   };
   // ── contract gate: a generated tool declares its OWN ToolContracts arm and nobody else's ──
   // The dts is an INPUT to code generation, derived from the live registry. A generated file that adds an
@@ -436,7 +442,7 @@ try {
         }
       });
     }
-    ts.forEachChild(node, function (c) { contractVisit(c, sf); });
+    node.forEachChild(function (c) { contractVisit(c, sf); });
   };
 
   // ── env gate: a global that TypeScript resolves but the runner does not define ──
@@ -489,8 +495,9 @@ try {
     const sym = checker.getSymbolAtLocation(node);
     const decls = sym && sym.declarations;
     if (!decls) return false;
-    return decls.some(function (d) {
-      return d.getSourceFile().fileName === virtual && d.getStart() >= minStart;
+    return decls.some(function (h) {
+      const d = h.resolve();
+      return !!d && d.getSourceFile().fileName === virtual && d.getStart() >= minStart;
     });
   };
   // The by-name rule, inlined: the worker is a CommonJS realm with no loader hooks, so it cannot import
@@ -518,7 +525,7 @@ try {
   const envVisit = function (node, sf) {
     if (envGate && node.getStart(sf) >= minStart) {
       if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword
-          && node.arguments.length > 0 && ts.isStringLiteralLike(node.arguments[0])) {
+          && node.arguments.length > 0 && ts.isStringLiteralLikeNode(node.arguments[0])) {
         const spec = node.arguments[0].text;
         const at = node.arguments[0].getStart(sf);
         importSpecs.set(at, spec);
@@ -545,7 +552,7 @@ try {
           "'import.meta' is only available in a module, and a function body is not one — this is a syntax error when the body is compiled, so it cannot run at all. Remove it."));
       } else if (ts.isIdentifier(node) && withheld.has(node.text)
                  && !(node.parent && ts.isPropertyAccessExpression(node.parent) && node.parent.name === node)
-                 && !(node.parent && (ts.isPropertyAssignment(node.parent) || ts.isPropertySignature(node.parent)) && node.parent.name === node)
+                 && !(node.parent && (ts.isPropertyAssignment(node.parent) || ts.isPropertySignatureDeclaration(node.parent)) && node.parent.name === node)
                  // The SOURCE half of a renamed destructuring is a property of the thing being unpacked,
                  // not the global: 'const { Buffer: B } = await import("node:buffer")' is the working
                  // form, and firing on it recommended almost exactly the code it was rejecting. The
@@ -559,7 +566,7 @@ try {
         envStarts.add(node.getStart(sf));
       }
     }
-    ts.forEachChild(node, function (c) { envVisit(c, sf); });
+    node.forEachChild(function (c) { envVisit(c, sf); });
   };
 
   // ── escape gate: what reaches past the runner without naming anything it withholds ──
@@ -583,12 +590,12 @@ try {
   };
   const unwrap = function (e) {
     while (e && (ts.isParenthesizedExpression(e) || ts.isNonNullExpression(e) || ts.isAsExpression(e)
-                 || (ts.isTypeAssertionExpression && ts.isTypeAssertionExpression(e)) || ts.isSatisfiesExpression(e))) e = e.expression;
+                 || ts.isTypeAssertion(e) || ts.isSatisfiesExpression(e))) e = e.expression;
     return e;
   };
   const memberName = function (e) {
     if (ts.isPropertyAccessExpression(e)) return e.name.text;
-    if (ts.isElementAccessExpression(e) && ts.isStringLiteralLike(e.argumentExpression)) return e.argumentExpression.text;
+    if (ts.isElementAccessExpression(e) && ts.isStringLiteralLikeNode(e.argumentExpression)) return e.argumentExpression.text;
     return undefined;
   };
   const isGetPrototypeOf = function (e) {
@@ -632,7 +639,7 @@ try {
         synth.push(mk(sf, node, 90007, ESCAPE.proto));
       } else if (ts.isIdentifier(node) && node.text === 'Function'
                  && !(node.parent && ts.isPropertyAccessExpression(node.parent) && node.parent.name === node)
-                 && !(node.parent && (ts.isPropertyAssignment(node.parent) || ts.isPropertySignature(node.parent)) && node.parent.name === node)
+                 && !(node.parent && (ts.isPropertyAssignment(node.parent) || ts.isPropertySignatureDeclaration(node.parent)) && node.parent.name === node)
                  && !(node.parent && ts.isBindingElement(node.parent) && node.parent.propertyName === node)
                  && !inTypePosition(node) && !authorDeclared(node)) {
         synth.push(mk(sf, node, 90007, ESCAPE.Function));
@@ -656,19 +663,19 @@ try {
         }
       }
     }
-    ts.forEachChild(node, function (c) { escapeVisit(c, sf); });
+    node.forEachChild(function (c) { escapeVisit(c, sf); });
   };
 
   const skip = new Set();
   const visit = function (node, sf) {
-    const isAssertion = ts.isAsExpression(node) || (ts.isTypeAssertionExpression && ts.isTypeAssertionExpression(node));
+    const isAssertion = ts.isAsExpression(node) || ts.isTypeAssertion(node);
     if (isAssertion && !skip.has(node) && node.getStart(sf) >= minStart) {
       const target = node.type;
       const inner = node.expression;
       if (target.kind === ts.SyntaxKind.AnyKeyword) {
         synth.push(mk(sf, node, 90001,
           "'as any' is forbidden in generated tools — it disables the type checking that guards this code. Use the value's declared type directly, or narrow with a runtime guard ('field' in x, Array.isArray(x), typeof x === '...')."));
-      } else if ((ts.isAsExpression(inner) || (ts.isTypeAssertionExpression && ts.isTypeAssertionExpression(inner)))
+      } else if ((ts.isAsExpression(inner) || ts.isTypeAssertion(inner))
                  && inner.type.kind === ts.SyntaxKind.UnknownKeyword) {
         skip.add(inner);   // one finding per construct — the inner 'as unknown' is part of this one
         synth.push(mk(sf, node, 90002,
@@ -681,7 +688,7 @@ try {
         }
       }
     }
-    ts.forEachChild(node, function (c) { visit(c, sf); });
+    node.forEachChild(function (c) { visit(c, sf); });
   };
   for (const gf of gateFiles) { visit(gf, gf); contractVisit(gf, gf); envVisit(gf, gf); escapeVisit(gf, gf); }
 
@@ -702,11 +709,11 @@ try {
   // and only where no gate has spoken at that position, so one mistake stays one finding.
   for (const d of targets) {
     if (d.code !== 2306 && d.code !== 2307) continue;
-    if (importSpecs.get(d.start) !== 'node' || importStarts.has(d.start)) continue;
-    synth.push({ file: d.file, start: d.start, length: d.length, code: 90006,
+    if (importSpecs.get(d.pos) !== 'node' || importStarts.has(d.pos)) continue;
+    synth.push({ fileName: d.fileName, pos: d.pos, end: d.end, code: 90006,
                  category: ts.DiagnosticCategory.Error, __syn: true,
-                 messageText: "there is no module called 'node'. Node's builtins carry the 'node:' prefix — import 'node:fs/promises' or 'node:os', naming the one you need." });
-    importStarts.add(d.start);
+                 text: "there is no module called 'node'. Node's builtins carry the 'node:' prefix — import 'node:fs/promises' or 'node:os', naming the one you need." });
+    importStarts.add(d.pos);
   }
 
   // ── TS2591's repair is never actionable in a snippet ──
@@ -720,44 +727,45 @@ try {
   // tsc's own code, so this cannot drift out of step with what the runner withholds.
   if (envGate) {
     for (const d of targets) {
-      if (d.code !== 2591 || !d.file || typeof d.start !== 'number') continue;
-      if (envStarts.has(d.start) || importStarts.has(d.start)) continue;
+      if (d.code !== 2591 || d.fileName === undefined) continue;
+      if (envStarts.has(d.pos) || importStarts.has(d.pos)) continue;
       // tsc raises the same code for an import() of a builtin it has no declarations for, at the
       // specifier — which is a module, not a global, and is repaired differently.
-      const spec = importSpecs.get(d.start);
+      const spec = importSpecs.get(d.pos);
       if (spec !== undefined) {
-        synth.push({ file: d.file, start: d.start, length: d.length, code: 90006,
+        synth.push({ fileName: d.fileName, pos: d.pos, end: d.end, code: 90006,
                      category: ts.DiagnosticCategory.Error, __syn: true,
-                     messageText: "'" + spec + "' has no type declarations here, so nothing it returns can be checked. Use a builtin that has them, or define this function with noTypeCheck." });
-        importStarts.add(d.start);
+                     text: "'" + spec + "' has no type declarations here, so nothing it returns can be checked. Use a builtin that has them, or define this function with noTypeCheck." });
+        importStarts.add(d.pos);
         continue;
       }
-      const name = d.file.text.substr(d.start, d.length);
-      synth.push({ file: d.file, start: d.start, length: d.length, code: 90005,
+      const name = fileOf(d.fileName).text.slice(d.pos, d.end);
+      synth.push({ fileName: d.fileName, pos: d.pos, end: d.end, code: 90005,
                    category: ts.DiagnosticCategory.Error, __syn: true,
-                   messageText: "'" + name + "' is not declared for a function body: the declarations above are the whole of the environment a body is typed against, and there are no type definitions to install from here. A node builtin comes from an 'await import' of a 'node:…' specifier; everything else a body is given is already in scope — 'tool', 'toolInContext' and 'context'." });
-      envStarts.add(d.start);
+                   text: "'" + name + "' is not declared for a function body: the declarations above are the whole of the environment a body is typed against, and there are no type definitions to install from here. A node builtin comes from an 'await import' of a 'node:…' specifier; everything else a body is given is already in scope — 'tool', 'toolInContext' and 'context'." });
+      envStarts.add(d.pos);
     }
   }
 
   const errors = targets.filter(function (d) {
     if (d.category !== ts.DiagnosticCategory.Error) return false;
-    if ((d.code === 2306 || d.code === 2307 || d.code === 2591) && importStarts.has(d.start)) return false;
-    return !((d.code === 2304 || d.code === 2591) && envStarts.has(d.start));
+    if ((d.code === 2306 || d.code === 2307 || d.code === 2591) && importStarts.has(d.pos)) return false;
+    return !((d.code === 2304 || d.code === 2591) && envStarts.has(d.pos));
   }).concat(synth);
   errors.sort(function (a, b) {
-    const fa = a.file ? a.file.fileName : '', fb = b.file ? b.file.fileName : '';
-    return fa < fb ? -1 : fa > fb ? 1 : (a.start || 0) - (b.start || 0);
+    const fa = a.fileName ?? '', fb = b.fileName ?? '';
+    return fa < fb ? -1 : fa > fb ? 1 : a.pos - b.pos;
   });
   const rec = function (d) {
-    const out = { code: d.code, message: ts.flattenDiagnosticMessageText(d.messageText, '\\n    ') };
+    const out = { code: d.code, message: ts.flattenDiagnosticMessage(d, '\\n    ') };
     if (d.__syn) out.syn = true;
-    if (d.file && typeof d.start === 'number') {
-      const pos = d.file.getLineAndCharacterOfPosition(d.start);
-      if (d.file.fileName !== virtual) out.file = path.relative(baseDir, d.file.fileName);
+    const file = d.fileName !== undefined ? fileOf(d.fileName) : undefined;
+    if (file) {
+      const pos = file.getLineAndCharacterOfPosition(d.pos);
+      if (file.fileName !== virtual) out.file = path.relative(baseDir, file.fileName);
       out.line = pos.line + 1 - lineOffset;
       out.col = pos.character + 1;
-      const lines = d.file.text.split(/\\r?\\n/);
+      const lines = file.text.split(/\\r?\\n/);
       const from = Math.max(lineOffset, pos.line - 2);
       const to = Math.min(lines.length - 1, pos.line + 1);
       const frame = [];
@@ -771,12 +779,13 @@ try {
     if (d.relatedInformation && d.relatedInformation.length) {
       out.related = d.relatedInformation.map(function (r) {
         let loc = '';
-        if (r.file && typeof r.start === 'number') {
-          const p = r.file.getLineAndCharacterOfPosition(r.start);
-          const name = r.file.fileName === virtual ? 'ambient tool types' : path.basename(r.file.fileName);
+        const rf = r.fileName !== undefined ? fileOf(r.fileName) : undefined;
+        if (rf) {
+          const p = rf.getLineAndCharacterOfPosition(r.pos);
+          const name = rf.fileName === virtual ? 'ambient tool types' : path.basename(rf.fileName);
           loc = name + '(' + (p.line + 1) + ',' + (p.character + 1) + '): ';
         }
-        return loc + ts.flattenDiagnosticMessageText(r.messageText, ' ');
+        return loc + ts.flattenDiagnosticMessage(r, ' ');
       });
     }
     return out;
@@ -788,9 +797,11 @@ try {
   };
   // Read from the program just checked, so a schema describes exactly the types that were graded.
   const parameters = workerData.parametersOf && virtual !== null
-    ? parametersModule().parametersOf(ts, program.getTypeChecker(), program.getSourceFile(virtual), workerData.parametersOf)
+    ? parametersModule().parametersOf(ts, checker, program.getSourceFile(virtual), workerData.parametersOf)
     : undefined;
-  parentPort.postMessage({ ok: errors.length === 0, diagnostics: errors.map(rec), ...(parameters ? { parameters } : {}) });
+  const records = errors.map(rec);
+  api.close();
+  parentPort.postMessage({ ok: errors.length === 0, diagnostics: records, ...(parameters ? { parameters } : {}) });
   } catch (e) {
     parentPort.postMessage({ error: String((e && e.message) || e) });
   }

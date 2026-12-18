@@ -304,7 +304,7 @@ export class ToolTypeIndexImpl implements ToolTypeIndex {
   }
 
   async check(snippet: string, opts?: ToolCheckOptions): Promise<ToolCheckReport> {
-    // ABSOLUTE, always. The virtual file is named `<root>/…`, and `ts.createProgram` normalises a
+    // ABSOLUTE, always. The virtual file is named `<root>/…`, and the compiler normalises a
     // relative one to a different string than the hook compares against — so `getSourceFile(virtual)`
     // missed, there were no files to check, and the snippet came back clean whatever was in it. A
     // checker that silently passes everything is the one failure mode this path must not have.

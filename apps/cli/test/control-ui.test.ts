@@ -10,7 +10,7 @@ import { triggersPanel } from '@matatbread/matbot-triggers';
 import { filesPanel, plugin as workspacePlugin } from '@matatbread/matbot-tool-workspace';
 import { mediaPanel, plugin as mediaPlugin } from '@matatbread/matbot-media-query';
 import { functionsPanel, storePanel } from '@matatbread/matbot-more-panels';
-import ts from 'typescript';
+import { API, ModuleKind, ScriptTarget } from 'typescript/sync';
 import { readdirSync, readFileSync } from 'node:fs';
 
 function machine(extra: Record<string, unknown> = {}): { m: MatbotMachine; notes: unknown[]; reg: Map<string, Tool>; stored: Map<string, unknown> } {
@@ -78,11 +78,16 @@ test('control-ui: a plugin describes its own panel, registered on the mount and 
 
 test('control-ui-types is types alone: every file compiles to nothing, so it is never loaded', () => {
   const dir = join(import.meta.dirname, '../../../plugins/frontend/control-ui-types/src');
-  for (const f of readdirSync(dir).filter(n => n.endsWith('.ts'))) {
-    const out = ts.transpileModule(readFileSync(join(dir, f), 'utf8'), {
-      compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022, verbatimModuleSyntax: true, removeComments: true },
-    }).outputText;
-    assert.equal(out.replace(/\s+/g, ' ').trim(), 'export {};', `${f} emits code`);
+  const api = new API();
+  try {
+    for (const f of readdirSync(dir).filter(n => n.endsWith('.ts'))) {
+      const out = api.transpileModule(readFileSync(join(dir, f), 'utf8'), {
+        compilerOptions: { module: ModuleKind.ESNext, target: ScriptTarget.ES2022, verbatimModuleSyntax: true, removeComments: true },
+      }).outputText;
+      assert.equal(out.replace(/\s+/g, ' ').trim(), 'export {};', `${f} emits code`);
+    }
+  } finally {
+    api.close();
   }
 });
 

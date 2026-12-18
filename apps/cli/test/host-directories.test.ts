@@ -46,7 +46,9 @@ test('with no projectDir the type check resolves from its own install, not the w
   const empty = await mkdtemp(join(tmpdir(), 'matbot-cwd-'));
   const cwd = process.cwd();
   process.chdir(empty);
-  t.after(async () => { process.chdir(cwd); await rm(empty, { recursive: true, force: true }); });
+  // Retried: the check starts TypeScript's compiler, a process that inherits this directory as its own and
+  // that Windows will not let go of until it has exited — which it does just after the check closes it.
+  t.after(async () => { process.chdir(cwd); await rm(empty, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
 
   const probe: Tool = {
     name: 'probe', description: 'a probe', inputSchema: { type: 'object' },

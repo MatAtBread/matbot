@@ -9,6 +9,21 @@ filled**, and **Bug fixes** cover `core` (the contract consumers depend on);
 **Optional** covers new or updated plugins, frontends, and apps — more likely to
 churn and less likely to affect a consumer who doesn't use them.
 
+## Unreleased
+
+### Optional
+
+- **TypeScript 7.1: the repo and its compiler-using plugins move to the native compiler.** The catalog's
+  `typescript` is `^7.1.2`, whose package has no in-process compiler API: it is a client of a native process,
+  split into `typescript/sync`, `typescript/ast` and `typescript/fs`.
+  - **`tool-types`**: the tool dts build, the validator generator, the parameter schemas and the snippet and
+    project checker run on that client, each starting a compiler and closing it when done. `generateValidator`
+    and `buildToolValidator` take its `Checker` and `Type`s, and as `ts` the three modules in one object
+    (`loadTypeScript()`), in place of the `typescript` namespace and a `TypeChecker`. A synthetic contract's
+    parse is checked in one Program for all of them rather than one parse each.
+  - **`function-runner-node`**: a body's `import(…)` sites are found by the native parser, its parse errors
+    read from a one-file Program, a source file no longer carrying them.
+
 ## 0.6.1
 
 ### Breaking changes

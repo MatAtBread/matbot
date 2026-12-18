@@ -510,11 +510,11 @@ function reviveScript(src) {
 // Append a (revived) script and resolve when it's ready. External scripts resolve on load/error (so
 // an offline file:// CDN miss degrades rather than hangs); inline scripts execute synchronously.
 function runScript(src) {
-  return new Promise(resolve => {
+  return /** @type {Promise<void>} */ (new Promise(resolve => {
     const s = reviveScript(src);
     if (s.src) { s.onload = () => resolve(); s.onerror = () => resolve(); document.head.appendChild(s); }
     else { document.head.appendChild(s); resolve(); }
-  });
+  }));
 }
 
 async function mountUI() {
