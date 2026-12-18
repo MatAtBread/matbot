@@ -2528,7 +2528,8 @@ function renderMarker(part) {
     note.classList.add('marker-prompt');
     const icon = document.createElement('span');
     icon.className = 'marker-icon';
-    icon.textContent = data.outcome === 'answered' ? '💬' : data.outcome === 'cancelled' ? '✕' : '⏸';
+    // `pending` is this page's own, never core's: where a question floating over the page was asked.
+    icon.textContent = data.outcome === 'answered' ? '💬' : data.outcome === 'cancelled' ? '✕' : data.outcome === 'pending' ? '❔' : '⏸';
     note.appendChild(icon);
     const body = document.createElement('div');
     body.className = 'marker-prompt-body';
@@ -2546,10 +2547,12 @@ function renderMarker(part) {
     } else {
       a.textContent = data.outcome === 'answered'  ? 'You answered. What you typed is not kept.'
                     : data.outcome === 'cancelled' ? 'You cancelled it.'
+                    : data.outcome === 'pending'   ? 'Waiting for your answer…'
                     : `Nobody was there to ask, so it was ${data.allowed ? 'allowed' : 'refused'} by default.`;
     }
     body.appendChild(a);
     note.appendChild(body);
+    if (data.outcome === 'pending') note.classList.add('pending');
     return note;
   }
 
@@ -2980,6 +2983,7 @@ async function resyncSession(sid) {
 }
 
 async function connectSessionStream(sid) {
+  retireFloats(sid);
   if (streamAc) streamAc.abort();
   streamAc = new AbortController();
   streamSessionId = sid;
@@ -3815,16 +3819,20 @@ async function renderTurn(sid, traceId) {
         case 'prompt': {
           removeLoading();
           const dialog = makePromptDialog(ev);
-          askedBlocks.push(dialog.block);
+          // The question floats over the conversation; here, where it was asked, a note waits for the
+          // `matbot-prompt` marker that records what came of it, and is replaced by it.
+          const asked = renderMarker({ creator: 'matbot-prompt', data: { question: dialog.block.dataset.question, outcome: 'pending' } });
+          asked.dataset.question = dialog.block.dataset.question;
+          askedBlocks.push(asked);
+          turnWrap.appendChild(asked);
           livePrompt = { promptId: ev.promptId, dismiss: dialog.dismiss };
-          turnWrap.appendChild(dialog.block);
-          // Prompt requires user attention — scroll to show it.
+          // The context it asks about is usually just above: keep it in view.
           if (!isScrollSuppressed()) {
             programmaticScrollTo(() => {
               messagesEl.scrollTop = messagesEl.scrollHeight;
             });
           }
-          dialog.focus();
+          floatPrompt(dialog, { sid, promptId: ev.promptId });
           const answered = dialog.answered;
           // Deliberately NOT awaited: this loop must keep consuming the turn's events while the dialog is
           // up. Parking here stalls everything behind it — including the `prompt-resolved` that retires
@@ -3954,6 +3962,8 @@ async function renderTurn(sid, traceId) {
     // Don't markStarted() here — a turn that was only queued then cancelled must not spawn an empty
     // assistant wrap. Just clear any loading dots that are still showing.
     if (loadingEl) { loadingEl.remove(); loadingEl = null; }
+    // A question the turn left behind, released at its end, has no marker coming, and waits for nothing now.
+    for (const b of askedBlocks.splice(0)) b.remove();
     if (progress) { progress.el.remove(); progress = null; }
     refreshSessions();
     // If the output extends below the viewport fold, morph the send button
@@ -4974,6 +4984,7 @@ async function runEphemeral(text) {
   let sessionId;
   let reply = '';
   let failure;
+  let finished = false;
   /** @type {{ promptId?: string, dismiss: () => void } | null} */
   let live = null;
   for await (const ev of T.ephemeral({ content: text, provider })) {
@@ -4999,26 +5010,46 @@ async function runEphemeral(text) {
       case 'error':      failure = ev.error; break;
       case 'aborted':    failure = ev.reason === 'user-abort' ? 'Cancelled.' : ev.reason; break;
       case 'cancelled':  failure = 'Cancelled.'; break;
+      case 'done':       finished = true; break;
     }
   }
   live?.dismiss();
+  // A stop (its question's ✕) ends the stream, with no terminal of the turn's to say so.
+  if (failure === undefined && !finished) failure = 'Cancelled.';
   if (failure !== undefined) throw new Error(failure);
   return reply.trim();
 }
 
-// Questions drawn over the page, not in a conversation: centred, but not modal, so what is underneath stays
-// visible and scrollable. Each goes when it settles.
-function floatPrompt(dialog) {
+// Questions drawn over the page: centred, but not modal, so the conversation underneath stays visible and
+// scrollable, which matters for a gate, whose context is usually the tool call just above. Each has its own ✕
+// and goes when it settles. Several stack: the server still shows one per session at a time, so more than one
+// is a conversation's and ephemeral turns'. A conversation's (`owner.sid`) is shown only while it is open:
+// another opened retires it unanswered, and the server sends it again when it is reopened.
+/** @type {Map<string, { sid?: string, dismiss: () => void }>} */
+const floating = new Map();
+/** @param {{ sid?: string, promptId?: string }} [owner] */
+function floatPrompt(dialog, owner = {}) {
   let layer = document.getElementById('prompt-float');
   if (!layer) {
     layer = document.createElement('div');
     layer.id = 'prompt-float';
     document.body.appendChild(layer);
   }
+  // The same question sent again (a reconnect) replaces the one drawn before.
+  const key = owner.promptId ?? crypto.randomUUID();
+  floating.get(key)?.dismiss();
+  floating.set(key, { sid: owner.sid, dismiss: dialog.dismiss });
   dialog.block.classList.add('floating');
   layer.appendChild(dialog.block);
-  void dialog.answered.then(() => dialog.block.remove());
+  void dialog.answered.then(() => {
+    dialog.block.remove();
+    if (floating.get(key)?.dismiss === dialog.dismiss) floating.delete(key);
+  });
   dialog.focus();
+}
+// Every conversation's question but `sid`'s goes; an ephemeral turn's (no `sid`) stays wherever the user is.
+function retireFloats(sid) {
+  for (const f of [...floating.values()]) if (f.sid !== undefined && f.sid !== sid) f.dismiss();
 }
 
 async function askInputs(verb) {

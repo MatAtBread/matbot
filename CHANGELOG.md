@@ -54,10 +54,11 @@ churn and less likely to affect a consumer who doesn't use them.
   (for `axes`, the label of each axis) or a `confirm`'s Yes or No. Anything typed, whether a `text` or
   `password` field, a free question or a select's "Other…", is recorded as answered, without the value.
   A question a sub-turn asks through its caller's channel is recorded once, in the caller's conversation.
-- **`PermissionContext.ephemeral`: the session is gone when the run ends** (#135). Stated by the runner that
-  `services.ephemeral()` makes (and `SessionRunnerDeps.ephemeral`, `RunSessionOpts.ephemeral`). The default
-  policy offers no *for this session* lifetime there: the id never comes back, so the grant would be a
-  one-time answer that left an entry behind. `runEphemeralTurn` takes a `traceId`, for a caller whose prompt
+- **`services.ephemeral({ transient: true })`: a run whose sessions are made for it** (#135). Its turns state
+  `PermissionContext.transient` (through `SessionRunnerDeps.transient` and `RunSessionOpts.transient`), and the
+  default policy offers no *for this session* lifetime there: the id never comes back, so the grant would be
+  a one-time answer that left an entry behind. It is opt-in, because a sub-turn's run works under its
+  caller's id, where a session answer is meant to hold. `runEphemeralTurn` takes a `traceId`, for a caller whose prompt
   carries it.
 
 ### Bug fixes
@@ -183,6 +184,11 @@ churn and less likely to affect a consumer who doesn't use them.
   events, questions included, stream back on the request, starting with `{ type: 'ephemeral', sessionId }`.
   The questions are answered and the turn stopped through the usual `/sessions/:id/prompt` and `/abort`, and
   closing the stream stops it too. The transports gain `ephemeral(body, signal)`, in-process as well.
+- **`frontend-web`: a question floats over the page** (#135). It is centred but not modal, so the conversation
+  underneath, usually the tool call it asks about, stays visible and scrollable. Each has its own red ✕.
+  Where it was asked, the conversation shows *Waiting for your answer…*, replaced by the answer's marker.
+  A conversation's question is shown only while that conversation is open: opening another retires it
+  unanswered, and it is asked again on return. An ephemeral turn's question shows wherever the user is.
 - **`frontend-web`: an answered question stays in the conversation** (#135). The `matbot-prompt` marker is
   drawn where the dialog was, in its place once the question settles, showing the question and then the
   answer: the label picked, *answered* for something typed, *cancelled*, or, with nobody there, what was

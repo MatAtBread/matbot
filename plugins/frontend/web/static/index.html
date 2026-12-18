@@ -1324,6 +1324,7 @@
     /* A question a turn asked and its outcome: where the dialog was, so left-aligned and boxed like it. */
     .marker-note.marker-prompt {
       align-self: flex-start;
+      width: fit-content;
       align-items: flex-start;
       max-width: 500px;
       border-radius: 8px;
@@ -2170,6 +2171,10 @@
     .prompt-block.settled { opacity: 0.6; }
     .prompt-note { margin-top: 8px; font-size: 0.82em; color: var(--amber-800); font-style: italic; }
     .prompt-cancel-x:hover    { background: var(--amber-200); }
+    /* A floating question's stop. */
+    .prompt-block.floating .prompt-cancel-x { color: var(--red-600); font-weight: 700; }
+    .prompt-block.floating .prompt-cancel-x:hover { background: var(--red-100); }
+    .marker-note.marker-prompt.pending { border-style: dashed; }
     .prompt-cancel-x:disabled { opacity: 0.4; cursor: not-allowed; }
     .prompt-question {
       font-size: 0.93em;
