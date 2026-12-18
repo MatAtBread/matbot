@@ -4,7 +4,7 @@
     "node",
     "browser"
   ],
-  "version": "0.6.0",
+  "version": "0.6.1",
   "engines": {
     "node": ">=24.0.0"
   },
@@ -62,6 +62,7 @@
     "@matatbread/matbot-triggers": "workspace:^",
     "@matatbread/matbot-tool-workspace": "workspace:^",
     "@matatbread/matbot-storage-profiles": "workspace:^",
-    "@matatbread/matbot-media-query": "workspace:^"
+    "@matatbread/matbot-media-query": "workspace:^",
+    "@matatbread/matbot-control-ui": "workspace:^"
   }
 }

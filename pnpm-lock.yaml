@@ -54,6 +54,9 @@ importers:
       '@matatbread/matbot-caching-tool-types':
         specifier: workspace:^
         version: link:../../plugins/caching-tool-types
+      '@matatbread/matbot-control-ui':
+        specifier: workspace:^
+        version: link:../../plugins/frontend/control-ui
       '@matatbread/matbot-detach-hook':
         specifier: workspace:^
         version: link:../../plugins/detach-hook
@@ -69,6 +72,9 @@ importers:
       '@matatbread/matbot-media-query':
         specifier: workspace:^
         version: link:../../plugins/media-query
+      '@matatbread/matbot-more-panels':
+        specifier: workspace:^
+        version: link:../../plugins/more-panels
       '@matatbread/matbot-parallel-map-reduce':
         specifier: workspace:^
         version: link:../../plugins/parallel-map-reduce
@@ -93,6 +99,12 @@ importers:
       '@matatbread/matbot-tool-types':
         specifier: workspace:^
         version: link:../../plugins/tool-types
+      '@matatbread/matbot-tool-workspace':
+        specifier: workspace:^
+        version: link:../../plugins/workspace
+      '@matatbread/matbot-triggers':
+        specifier: workspace:^
+        version: link:../../plugins/triggers
       '@types/node':
         specifier: 'catalog:'
         version: 22.19.19
@@ -302,6 +314,28 @@ importers:
         specifier: 'catalog:'
         version: 6.0.3
 
+  plugins/frontend/control-ui:
+    dependencies:
+      '@matatbread/matbot-control-ui-types':
+        specifier: workspace:^
+        version: link:../control-ui-types
+    devDependencies:
+      '@matatbread/matbot-plugin-api':
+        specifier: workspace:^
+        version: link:../../../plugin-api
+      typescript:
+        specifier: 'catalog:'
+        version: 6.0.3
+
+  plugins/frontend/control-ui-types:
+    devDependencies:
+      '@matatbread/matbot-plugin-api':
+        specifier: workspace:^
+        version: link:../../../plugin-api
+      typescript:
+        specifier: 'catalog:'
+        version: 6.0.3
+
   plugins/frontend/telegram:
     devDependencies:
       '@matatbread/matbot-core':
@@ -316,6 +350,9 @@ importers:
 
   plugins/frontend/web:
     devDependencies:
+      '@matatbread/matbot-control-ui':
+        specifier: workspace:^
+        version: link:../control-ui
       '@matatbread/matbot-core':
         specifier: workspace:^
         version: link:../../../core
@@ -451,6 +488,10 @@ importers:
         version: 6.0.3
 
   plugins/media-query:
+    dependencies:
+      '@matatbread/matbot-control-ui-types':
+        specifier: workspace:^
+        version: link:../frontend/control-ui-types
     devDependencies:
       '@matatbread/matbot-core':
         specifier: workspace:^
@@ -458,6 +499,25 @@ importers:
       '@matatbread/matbot-plugin-api':
         specifier: workspace:^
         version: link:../../plugin-api
+      typescript:
+        specifier: 'catalog:'
+        version: 6.0.3
+
+  plugins/more-panels:
+    dependencies:
+      '@matatbread/matbot-control-ui-types':
+        specifier: workspace:^
+        version: link:../frontend/control-ui-types
+    devDependencies:
+      '@matatbread/matbot-function-tools':
+        specifier: workspace:^
+        version: link:../function-tools
+      '@matatbread/matbot-plugin-api':
+        specifier: workspace:^
+        version: link:../../plugin-api
+      '@matatbread/matbot-tool-store':
+        specifier: workspace:^
+        version: link:../tool-store
       typescript:
         specifier: 'catalog:'
         version: 6.0.3
@@ -736,6 +796,10 @@ importers:
         version: link:../../plugin-api
 
   plugins/triggers:
+    dependencies:
+      '@matatbread/matbot-control-ui-types':
+        specifier: workspace:^
+        version: link:../frontend/control-ui-types
     devDependencies:
       '@matatbread/matbot-plugin-api':
         specifier: workspace:^
@@ -788,6 +852,10 @@ importers:
         version: 6.0.3
 
   plugins/workspace:
+    dependencies:
+      '@matatbread/matbot-control-ui-types':
+        specifier: workspace:^
+        version: link:../frontend/control-ui-types
     devDependencies:
       '@matatbread/matbot-plugin-api':
         specifier: workspace:^

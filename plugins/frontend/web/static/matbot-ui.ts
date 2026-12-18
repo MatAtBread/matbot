@@ -27,6 +27,7 @@ import '@matatbread/matbot-triggers';                 // trigger_action
 import '@matatbread/matbot-tool-workspace';           // workspace_action
 import '@matatbread/matbot-storage-profiles';         // profile_action, share
 import '@matatbread/matbot-media-query';              // media_action
+import '@matatbread/matbot-control-ui';               // control_ui
 import type {} from '../src/contracts.js';            // url_for_resource (this package's own; plugin.ts is Node)
 
 import type { ToolContracts, ToolProxy, ToolResultFor } from '@matatbread/matbot-plugin-api';
@@ -70,7 +71,9 @@ declare global {
      *  question for the user. */
     statusEvents(signal?: AbortSignal): AsyncIterable<SessionBusyStatus | { snapshot: SessionBusyStatus[] }>;
     notifications(signal?: AbortSignal): AsyncIterable<any>;
-    openFile(namespace: string, name: string): void;
+    /** Open a stored file in a new tab. False when it is missing or not viewable, which only the in-process
+     *  transport learns (it reads the bytes first); the node one opens the route, which says so itself. */
+    openFile(namespace: string, name: string): Promise<boolean>;
     /** A URL the page can point an <img>/<audio> at for one stored media file, or null when the store
      *  will not serve it. Asynchronous because the two transports answer it very differently: the node
      *  one returns a path to `GET /media/:id`, while in-process there is no HTTP route at all and the

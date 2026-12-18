@@ -72,14 +72,18 @@ function quoted(names: readonly string[]): string {
  * `provider list`'s rows, in registry order: a profile as `summarise` reports it, and an alias as its
  * target's row under its own name, marked with `alias` — one shape, so code reading a field off a row
  * needs no narrowing. A target that has gone (`revert` never refuses) leaves the alias listed, since
- * listing it is how it is found and repointed, with empty fields.
+ * listing it is how it is found and repointed, with empty fields. A profile with aliases lists them, so a
+ * reader sees what removing it would break without pairing rows up.
  */
 export function providerRows(
   entries:   ReadonlyMap<string, ProviderEntry>,
   summarise: (profile: ProviderConfig) => ProviderSummary,
 ): ProviderSummary[] {
   return [...entries.values()].map(e => {
-    if (!isProviderAlias(e)) return summarise(e);
+    if (!isProviderAlias(e)) {
+      const aliases = aliasesOf(entries, e.name);
+      return { ...summarise(e), ...(aliases.length > 0 ? { aliases } : {}) };
+    }
     const target = entries.get(e.alias);
     const row = target === undefined || isProviderAlias(target)
       ? { module: '', model: '', hasCredentials: false }

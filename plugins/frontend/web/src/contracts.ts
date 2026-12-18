@@ -4,6 +4,6 @@ import type { ToolContract } from '@matatbread/matbot-plugin-api';
 // tool's contract without taking Node.
 declare module '@matatbread/matbot-plugin-api' {
   interface ToolContracts {
-    url_for_resource: ToolContract<{ url: string | null }, { name: string }>;  // a server-relative URL PATH for the file, or null if not publicly viewable
+    url_for_resource: ToolContract<{ url: string | null }, { name: string }>;  // the node server's: a server-relative URL PATH; in-process: a `blob:` URL, live while the page is; null if not viewable
   }
 }

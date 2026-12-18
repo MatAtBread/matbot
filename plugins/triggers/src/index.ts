@@ -4,3 +4,4 @@ export { TriggerManager }                       from './manager.js';
 export { dispatchTrigger, renderResult }        from './dispatch.js';
 export { createTriggerActionTool, createTriggersConfigTool } from './tools.js';
 export { createTriggersPlugin, setupTriggers, plugin } from './plugin.js';
+export { triggersPanel }                         from './panel.js';

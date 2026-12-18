@@ -4,9 +4,15 @@ import type {
   ToolResultOf,
 } from '@matatbread/matbot-plugin-api';
 import { MEDIA_NAMESPACE } from '@matatbread/matbot-core';
+import { describeMedia } from './panel.js';
+
+export { mediaPanel } from './panel.js';
 
 export interface MediaFile {
   id:         string;
+  // What the file store finds it by, as for any file: so a reader opens it without knowing how media is kept.
+  namespace?: string;
+  name:       string;
   mimeType:   string;
   size:       number;
   createdAt:  string;
@@ -36,11 +42,11 @@ export const MAX_LIMIT     = 500;
 
 const NEWEST_FIRST: SortSpec[] = [{ field: 'createdAt', dir: 'desc' }];
 
-// The store's own name for a media file is its id on every backend, and its namespace is the one this tool
-// queries, so neither is reported; what the person called it is `originalName`.
+// What the person called it is `originalName`; `name` is the store's key, which is the id on every backend.
 function describe(m: FileMetaData): MediaFile {
   return {
-    id: m.id, mimeType: m.mimeType, size: m.size, createdAt: m.createdAt,
+    id: m.id, name: m.name, mimeType: m.mimeType, size: m.size, createdAt: m.createdAt,
+    ...(m.namespace !== undefined ? { namespace: m.namespace } : {}),
     ...(m.sessionId !== undefined ? { sessionId: m.sessionId } : {}),
     ...(m.messageId !== undefined ? { messageId: m.messageId } : {}),
     ...(m.allowed   !== undefined ? { allowed:   m.allowed   } : {}),
@@ -167,9 +173,15 @@ carrying it may since have moved to another session, or been removed.
   };
 }
 
+let withdrawPanel: (() => void) | undefined;
+
 export const plugin: MatbotPluginSpec = {
   apiVersion: PLUGIN_API_VERSION,
   async setup(services) {
     services.tools.register(createMediaActionTool(services));
+    withdrawPanel = describeMedia(services);
+  },
+  async teardown() {
+    withdrawPanel?.();
   },
 };

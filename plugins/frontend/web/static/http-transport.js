@@ -314,7 +314,9 @@
 
   function openFile(namespace, path) {
     const profileName = currentProfile();
-    window.open('/files/' + (profileName ? '~' + profileName + '/' : '') + namespace + '/' + path, '_blank');
+    const segments = path.split('/').map(encodeURIComponent).join('/');
+    window.open('/files/' + (profileName ? '~' + encodeURIComponent(profileName) + '/' : '') + encodeURIComponent(namespace) + '/' + segments, '_blank', 'noopener');
+    return Promise.resolve(true);
   }
 
   // The server route gates on the file's own `allowed` flag, so there is nothing to check here — the

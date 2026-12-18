@@ -29,7 +29,7 @@ export * from './contract-arms.js';
 // The plugin half of the machine: MatbotPlugin/MatbotServices/MatbotRuntime, the mount-table *consumer*
 // contract, and the API version a plugin declares. Host assembly is in ./host-machine.ts.
 export type * from './plugin.js';
-export { PLUGIN_API_VERSION } from './plugin.js';
+export { PLUGIN_API_VERSION, CURRENT_RUNTIME } from './plugin.js';
 
 // Ambient principal: read it, or establish one for an inbound request/message. Installing the carrier is
 // the host's job (`/host`).

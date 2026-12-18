@@ -23,11 +23,8 @@ let composerReadOnly = false; // true while viewing a session shared IN from ano
 let sending = false;          // current session busy? mirrors the server's 'session-busy' status
 const busySessions   = new Set();
 const promptingSessions = new Set(); // busy sessions parked on a question for the user
-const updatedFiles   = new Set();
-// path → owning profile id for files shared IN from another profile (read-only here). Refreshed with the
-// file list in one `share`/`owner`/`*` call; empty when profiles are inactive. Gates the per-file share UI.
-let   fileOwners     = {};
-// Same, for sessions shared IN: session id → owning profile id. Refreshed with the session list.
+// Session id → owning profile id for sessions shared IN from another profile (read-only here). Refreshed
+// with the session list in one `share`/`owner`/`*` call; empty when profiles are inactive.
 let   sessionOwners  = {};
 
 // ── Scroll control ────────────────────────────────────────────────────────────
@@ -307,7 +304,10 @@ function escHtml(s) {
 // points at this server is loaded through the embed bridge below instead of by `src`, so a dashboard keeps
 // its tool calls. `allow-popups-to-escape-sandbox` is deliberately absent: a popup it opens stays sandboxed.
 const EMBED_SANDBOX = 'allow-scripts allow-popups allow-forms';
+// `blob:` is allowed beside DOMPurify's own schemes because in-process that is what url_for_resource
+// returns; a blob: URL resolves only in the origin that minted it, so it names nothing from elsewhere.
 const PURIFY = {
+  ALLOWED_URI_REGEXP: /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|matrix|blob):|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i,
   ADD_TAGS:    ['iframe'],
   ADD_ATTR:    ['allowfullscreen', 'frameborder'],
   FORBID_TAGS: ['style', 'form', 'meta', 'base', 'link', 'object', 'embed'],
@@ -321,7 +321,7 @@ if (typeof DOMPurify !== 'undefined') {
     if (src === null) return;
     let url;
     try { url = new URL(src, location.href); } catch { node.removeAttribute('src'); return; }
-    if (url.origin !== location.origin) return;
+    if (url.origin !== location.origin || url.protocol === 'blob:') return;
     node.removeAttribute('src');
     node.setAttribute('data-mb-embed', url.pathname + url.search);
   });
@@ -594,7 +594,7 @@ async function apiListSessions() {
     const sessions = await callTool('session_action', { action: 'list' });
     sessionsBanner.style.display = 'none';
     // Ownership is a profiles concern the session tool knows nothing about — resolve the whole list's
-    // shared-in owners in one call, exactly as loadFiles() does, so every render can gate on it.
+    // shared-in owners in one call, so every render can gate on it.
     sessionOwners = {};
     if (profilesActive) {
       try {
@@ -746,439 +746,12 @@ async function apiNewSession() {
   return T.createSession();
 }
 
-// ── Workspace files ───────────────────────────────────────────────────────────
+// ── Formatting ────────────────────────────────────────────────────────────────
 
 function formatSize(bytes) {
   if (bytes < 1024) return bytes + ' B';
   if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
   return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
-}
-
-/** @param {ToolResult<'workspace_action', { action: 'list' }>} files */
-function renderFiles(files) {
-  const el = document.getElementById('file-list');
-  if (!el) return;
-  el.innerHTML = '';
-  if (!files || !files.length) {
-    const empty = document.createElement('div');
-    empty.style.cssText = 'color:var(--gray-400);font-size:12px;padding:4px 10px;';
-    empty.textContent = '(empty)';
-    el.appendChild(empty);
-    return;
-  }
-  for (const f of files) {
-    // `owner` is '' for the shared base/global partition, a profile id otherwise; absent ⇒ owned here.
-    const owner = fileOwners[f.name];
-    const sharedBy = owner ? 'shared by "' + owner + '"' : 'shared globally';
-    const div = document.createElement('div');
-    div.className = 'file-item' + (updatedFiles.has(f.name) ? ' updated' : '') + (owner != null ? ' shared-in' : '');
-    div.dataset.name = f.name;
-    div.title = f.name + (f.size !== undefined ? ' (' + formatSize(f.size) + ')' : '')
-      + (owner != null ? ' — ' + sharedBy + ', read-only here' : '');
-    div.onclick = () => {
-      updatedFiles.delete(f.name);
-      div.classList.remove('updated');
-      T.openFile('workspace', f.name);
-    };
-    const nameEl = document.createElement('span');
-    nameEl.className = 'file-name';
-    nameEl.textContent = f.name;
-    div.appendChild(nameEl);
-    if (f.size !== undefined) {
-      const sizeEl = document.createElement('span');
-      sizeEl.className = 'file-size';
-      sizeEl.textContent = formatSize(f.size);
-      div.appendChild(sizeEl);
-    }
-    // A file shared IN from another profile is read-only here — the backend rejects a write to it. Clicking
-    // it opens the raw bytes in a new tab, which can carry no banner of its own, so this row is the only
-    // place the state can be read: it gets its own always-visible line (outside the hover-only actions)
-    // naming the owner, plus a lock and an accent stripe. The share button is withheld too — you can't
-    // re-share what you don't own.
-    // Shared-in rows get a real second line holding the badge and the (hover-only) actions, so the
-    // actions stay right-aligned beside the owner text instead of wrapping onto a third line.
-    const line2 = owner != null ? document.createElement('div') : null;
-    if (line2) {
-      line2.className = 'file-line2';
-      div.appendChild(line2);
-    }
-    if (owner != null) {
-      const badge = document.createElement('span');
-      badge.className = 'file-ro-badge';
-      badge.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>';
-      const label = document.createElement('span');
-      label.textContent = sharedBy + ' · read-only';
-      badge.appendChild(label);
-      line2.appendChild(badge);
-    }
-    const actions = document.createElement('div');
-    actions.className = 'file-actions';
-    if (profilesActive && owner == null) {
-      const shareFileBtn = document.createElement('button');
-      shareFileBtn.className = 'file-action-btn file-share-btn';
-      shareFileBtn.title = 'Share with another profile';
-      shareFileBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/></svg>';
-      shareFileBtn.onclick = (e) => { e.stopPropagation(); openFileShareMenu(shareFileBtn, f.name); };
-      actions.appendChild(shareFileBtn);
-    }
-    const delBtn = document.createElement('button');
-    delBtn.className = 'file-action-btn';
-    delBtn.textContent = '\u00d7';
-    delBtn.title = owner != null ? 'Remove from my view (unshare)' : 'Delete';
-    delBtn.onclick = async (e) => {
-      e.stopPropagation();
-      try {
-        await callTool('workspace_action', { action: 'delete', name: f.name });
-        loadFiles();
-      } catch (err) {
-        alert('Delete failed: ' + err.message);
-      }
-    };
-    actions.appendChild(delBtn);
-    (line2 ?? div).appendChild(actions);
-    el.appendChild(div);
-  }
-}
-
-async function loadFiles() {
-  try {
-    const files = await callTool('workspace_action', { action: 'list' });
-    // The workspace tool is profile-agnostic — it lists whatever the routed file store returns (shared-in
-    // files included, via symlinks) with no ownership. Ownership is a profiles concern, so ask the `share`
-    // tool once for the whole `files` namespace's shared-in owners and gate the per-file UI on it.
-    fileOwners = {};
-    if (profilesActive) {
-      try {
-        const r = await callTool('share', { action: 'owner', namespace: 'files', id: '*' });
-        fileOwners = 'owners' in r ? r.owners : {};
-      } catch { fileOwners = {}; }
-    }
-    renderFiles(files);
-  } catch (e) {
-    const msg = String(e);
-    if (msg.includes('not found') || msg.includes('404')) {
-      const el = document.getElementById('file-list');
-      if (el) {
-        el.innerHTML = '';
-        const prompt = document.createElement('div');
-        prompt.className = 'plugin-prompt-banner';
-        prompt.style.display = 'block';
-        prompt.innerHTML = `Workspace plugin not loaded - workspace file management is unavailable.<button style="display:block;margin:6px 10px;padding:4px 12px;font-size:0.86em;color:#fff;background:#d97706;border:none;border-radius:5px;cursor:pointer;font-family:inherit;font-weight:500;">Enable workspace</button>`;
-        const btn = prompt.querySelector('button');
-        btn.onmouseover = () => { btn.style.background = '#b45309'; };
-        btn.onmouseout  = () => { btn.style.background = '#d97706'; };
-        btn.onclick = () => {
-          submit('Add the plugin named exactly @matatbread/matbot-tool-workspace to enable file management. First run the plugin discover_local action to check whether it is already available locally and add it from there; only if it is not found locally, install it from npm or github by that exact package name. Do not guess or try other name variations.');
-        };
-        el.appendChild(prompt);
-      }
-    } else {
-      renderFiles([]);
-    }
-  }
-}
-
-// Per-file share picker — mirrors the session share menu (setupShare) but for the `files` namespace, keyed
-// by the file's path (its id). Reuses the shared `#share-menu` element (only one menu is open at a time)
-// and its outside-click close, registered once in setupShare; the anchoring button's own click stops
-// propagation so opening doesn't immediately re-close. Targets are profiles that isolate `files`.
-async function openFileShareMenu(anchor, name) {
-  const menu = document.getElementById('share-menu');
-  if (!menu) return;
-  menu.innerHTML = '';
-  const loading = document.createElement('div');
-  loading.className = 'sm-title'; loading.textContent = 'Loading profiles…';
-  menu.appendChild(loading);
-  const r = anchor.getBoundingClientRect();
-  menu.style.left  = 'auto';
-  menu.style.right = (window.innerWidth - r.right) + 'px';
-  menu.style.top   = (r.bottom + 6) + 'px';
-  menu.hidden = false;
-
-  let profiles;
-  try { profiles = (await callTool('profile_action', { action: 'list' })).profiles; }
-  catch { menu.hidden = true; return; }
-  const active = currentProfileName();
-  const others = profiles.filter(p => p.name !== active);
-
-  menu.innerHTML = '';
-  const title = document.createElement('div');
-  title.className = 'sm-title';
-  title.textContent = others.length ? 'Share this file with:' : 'No other profiles to share into.';
-  menu.appendChild(title);
-
-  // Show every profile (the full list), but a file can only be shared into one that isolates `files` — a
-  // profile that doesn't read the shared base area, so there is nothing to share into. Those stay visible
-  // but disabled with the reason, rather than being dropped from the list.
-  for (const p of others) {
-    const canShare = (p.isolated || []).includes('files');
-    const item   = document.createElement('div');
-    item.className = 'pm-item' + (canShare ? '' : ' pm-disabled');
-    const nm     = document.createElement('span'); nm.className = 'pm-name';   nm.textContent = p.name;
-    const status = document.createElement('span'); status.className = 'sm-status';
-    item.appendChild(nm); item.appendChild(status);
-    if (canShare) {
-      item.addEventListener('click', async (e) => {
-        e.stopPropagation();
-        status.textContent = '…'; item.title = '';
-        try {
-          await callTool('share', { namespace: 'files', id: name, target: p.name });
-          status.textContent = '✓';
-        } catch (err) {
-          status.textContent = '✗'; item.title = String(err && err.message || err);
-        }
-      });
-    } else {
-      status.textContent = '—';
-      item.title = 'This profile does not isolate "files" — it reads the shared base files, so there is nothing to share into.';
-    }
-    menu.appendChild(item);
-  }
-}
-
-function makePluginLabel(name) {
-  const container = document.createElement('span');
-  container.className = 'plugin-name-label';
-  // Split at the last non-alpha char so the trailing word is always visible.
-  const idx = name.search(/[^a-zA-Z][a-zA-Z]+$/);
-  const prefix = document.createElement('span');
-  prefix.className = 'plugin-name-prefix';
-  const suffix = document.createElement('span');
-  suffix.className = 'plugin-name-suffix';
-  if (idx >= 0) {
-    prefix.textContent = name.slice(0, idx + 1); // includes the separator
-    suffix.textContent = name.slice(idx + 1);
-    container.appendChild(prefix);
-    container.appendChild(suffix);
-  } else {
-    prefix.textContent = name;
-    container.appendChild(prefix);
-  }
-  return container;
-}
-
-async function loadPlugins() {
-  let listResult;
-  try {
-    listResult = await callTool('plugin', { action: 'list' });
-  } catch {
-    return;
-  }
-  let localResult = [];
-  try {
-    localResult = await callTool('plugin', { action: 'discover_local' });
-  } catch { /* discover_local optional */ }
-  // Per-tool trigger counts drive the trigger icon on each tool row (blue = has triggers, grey = none).
-  // One `list` call, grouped by invoke.tool. If the triggers plugin isn't loaded the call throws and we
-  // pass null, so renderPlugins omits the icon entirely rather than showing an inert one.
-  let triggerCounts = null;
-  try {
-    const tr = await callTool('trigger_action', { action: 'list' });
-    triggerCounts = new Map();
-    for (const t of (Array.isArray(tr?.triggers) ? tr.triggers : [])) {
-      const tool = t?.invoke?.tool;
-      if (typeof tool === 'string') triggerCounts.set(tool, (triggerCounts.get(tool) ?? 0) + 1);
-    }
-  } catch { /* triggers plugin not loaded — no icons */ }
-  renderPlugins(listResult.loaded ?? [], Array.isArray(localResult) ? localResult : [], listResult.failed ?? [], triggerCounts);
-}
-
-// A plugin can run here only if its declared matbotRuntime includes the host runtime. The transport
-// reports it ('node' when served over HTTP, 'browser' for the in-process bundle); default 'node'.
-// An absent/empty declaration means "unknown" — allow it (the backend's load/rollback gate is the
-// real arbiter; we only suppress installs that are guaranteed to fail).
-const HOST_RUNTIME = T.hostRuntime || 'node';
-function runsHere(p) {
-  const rt = p && p.matbotRuntime;
-  if (!Array.isArray(rt) || rt.length === 0) return true;
-  return rt.includes(HOST_RUNTIME);
-}
-
-function renderPlugins(loaded, local, failed, triggerCounts) {
-  const el = document.getElementById('plugin-list');
-  if (!el) return;
-  el.innerHTML = '';
-
-  const loadedNames = new Set(loaded.map(p => p.name));
-
-  // Configured plugins the loader skipped (bad source, wrong runtime, setup() threw). Graceful failure
-  // keeps them out of `loaded`, but not silent: show them with a failed badge and the reason, plus a
-  // retry (reload) and a remove action. A fixed + reloaded plugin clears itself off the backend list.
-  for (const f of failed || []) {
-    const det = document.createElement('details');
-    det.className = 'plugin-entry plugin-entry-failed';
-    const sum = document.createElement('summary');
-    sum.title = f.error || 'Failed to load';
-    const main = document.createElement('div');
-    main.className = 'plugin-summary-main';
-    main.appendChild(makePluginLabel(f.name || f.specifier));
-    const badges = document.createElement('div');
-    badges.className = 'plugin-badges';
-    const badge = document.createElement('span');
-    badge.className = 'plugin-badge';
-    badge.dataset.type = 'failed';
-    badge.textContent = 'failed';
-    badges.appendChild(badge);
-    main.appendChild(badges);
-    sum.appendChild(main);
-    const actions = document.createElement('div');
-    actions.className = 'plugin-actions';
-    const retryBtn = document.createElement('button');
-    retryBtn.className = 'plugin-action-btn';
-    retryBtn.textContent = '↻';
-    retryBtn.title = 'Retry load';
-    retryBtn.onclick = (e) => {
-      e.stopPropagation();
-      closeSidebar();
-      submit(`Reload the plugin '${f.specifier}'`);
-    };
-    const removeBtn = document.createElement('button');
-    removeBtn.className = 'plugin-action-btn remove';
-    removeBtn.textContent = '×';
-    removeBtn.title = 'Remove from configuration';
-    removeBtn.onclick = (e) => {
-      e.stopPropagation();
-      closeSidebar();
-      submit(`Remove the plugin '${f.specifier}'`);
-    };
-    actions.appendChild(retryBtn);
-    actions.appendChild(removeBtn);
-    sum.appendChild(actions);
-    det.appendChild(sum);
-    const body = document.createElement('div');
-    body.className = 'plugin-tool-list';
-    const reason = document.createElement('div');
-    reason.className = 'plugin-fail-reason';
-    reason.textContent = f.error || 'Failed to load.';
-    body.appendChild(reason);
-    if (f.name && f.specifier && f.name !== f.specifier) {
-      const spec = document.createElement('div');
-      spec.className = 'plugin-fail-reason';
-      spec.textContent = f.specifier;
-      body.appendChild(spec);
-    }
-    det.appendChild(body);
-    el.appendChild(det);
-  }
-
-  for (const p of loaded) {
-    const det = document.createElement('details');
-    det.className = 'plugin-entry';
-    const sum = document.createElement('summary');
-    if (p.description) sum.title = p.description;
-    const main = document.createElement('div');
-    main.className = 'plugin-summary-main';
-    main.appendChild(makePluginLabel(p.name));
-    const types = p.types ?? [];
-    const displaced = p.displaced ?? [];
-    if (types.length || displaced.length) {
-      const badges = document.createElement('div');
-      badges.className = 'plugin-badges';
-      for (const ty of types) {
-        const isService = ty.startsWith('service:');
-        const badge = document.createElement('span');
-        badge.className = 'plugin-badge';
-        badge.dataset.type = isService ? 'service' : ty;
-        badge.textContent = isService ? ty.slice('service:'.length) : ty;
-        if (isService) badge.title = ty;
-        badges.appendChild(badge);
-      }
-      // Registered, but another plugin's registration is the one in force (a displaced storage backend).
-      for (const key of displaced) {
-        const badge = document.createElement('span');
-        badge.className = 'plugin-badge displaced';
-        badge.textContent = key;
-        badge.title = `${key}: registered by this plugin, but another now provides it`;
-        badges.appendChild(badge);
-      }
-      main.appendChild(badges);
-    }
-    sum.appendChild(main);
-    if (p.specifier) {
-      const actions = document.createElement('div');
-      actions.className = 'plugin-actions';
-      const removeBtn = document.createElement('button');
-      removeBtn.className = 'plugin-action-btn remove';
-      removeBtn.textContent = '×';
-      removeBtn.title = 'Remove plugin';
-      removeBtn.onclick = (e) => {
-        e.stopPropagation();
-        closeSidebar();
-        // The canonical name is the unambiguous handle for a LOADED plugin — the tool maps it back to
-        // whatever matbot.yaml says, so this works whether the entry is a name, a path or a URL. (A
-        // FAILED plugin is not registered, so those rows keep addressing the config entry itself.)
-        // Direct submit so it queues during a turn instead of being blocked by the input.
-        submit(`Remove the plugin '${p.name || p.specifier}'`);
-      };
-      actions.appendChild(removeBtn);
-      sum.appendChild(actions);
-    }
-    det.appendChild(sum);
-    const tools = p.tools ?? [];
-    if (tools.length) {
-      const toolList = document.createElement('div');
-      toolList.className = 'plugin-tool-list';
-      for (const t of tools) {
-        const name = typeof t === 'string' ? t : t.name;
-        const desc = typeof t === 'object' && t !== null ? t.description : undefined;
-        const row = document.createElement('div');
-        row.className = 'plugin-tool-row';
-        const label = document.createElement('span');
-        label.className = 'plugin-tool-name';
-        label.textContent = name;
-        if (desc) label.title = desc;
-        row.appendChild(label);
-        // The trigger icon is only meaningful when the triggers plugin is loaded (else there's nothing
-        // to manage). triggerCounts is null in that case; grey vs. blue is driven by the per-tool count.
-        if (triggerCounts) row.appendChild(makeTriggerIcon(name, triggerCounts.get(name) ?? 0));
-        toolList.appendChild(row);
-      }
-      det.appendChild(toolList);
-    }
-    el.appendChild(det);
-  }
-
-  for (const p of local) {
-    if (loadedNames.has(p.name)) continue;
-    const row = document.createElement('div');
-    row.className = 'plugin-entry-inactive';
-    // This is the node-hosted web frontend, so a plugin whose declared matbotRuntime excludes 'node'
-    // can never activate here. Show it struck-through with no add button rather than offering an
-    // install that would only fail (and roll back) on the runtime gate.
-    const compatible = runsHere(p);
-    if (!compatible) row.classList.add('plugin-incompatible');
-    const runtimeNote = !compatible ? `requires runtime: ${(p.matbotRuntime ?? []).join(', ')} — cannot run on this host` : '';
-    if (p.description || runtimeNote) row.title = [p.description, runtimeNote].filter(Boolean).join(' — ');
-    row.appendChild(makePluginLabel(p.name));
-    if (compatible) {
-      const actions = document.createElement('div');
-      actions.className = 'plugin-actions';
-      const addBtn = document.createElement('button');
-      addBtn.className = 'plugin-action-btn add';
-      addBtn.textContent = '+';
-      addBtn.title = 'Add plugin';
-      addBtn.onclick = (e) => {
-        e.stopPropagation();
-        closeSidebar();
-        // Name a LOCAL discovery by its package name, not the path it was found at: the name resolves
-        // here and in an installed deployment, and it is what the tool records either way. A cached
-        // remote keeps its URL — that URL *is* how it resolves.
-        const spec = p.source?.type === 'local' && p.name ? p.name : p.specifier;
-        // Direct submit so it queues during a turn instead of being blocked by the input.
-        submit(`Add the plugin '${spec}'`);
-      };
-      actions.appendChild(addBtn);
-      row.appendChild(actions);
-    }
-    el.appendChild(row);
-  }
-
-  if (!loaded.length && !local.length && !(failed || []).length) {
-    const empty = document.createElement('div');
-    empty.style.cssText = 'color:var(--gray-400);font-size:12px;padding:4px 10px;';
-    empty.textContent = '(none)';
-    el.appendChild(empty);
-  }
 }
 
 // ── Skills ──────────────────────────────────────────────────────────────────
@@ -1443,7 +1016,7 @@ function renderSkillMetadata(catalogue, knowledge) {
 // A trigger's conditions say WHEN it is relevant; its cool-down says how often it may ACT on that —
 // a rule can be correctly matched turn after turn while firing every time is a spin rather than a
 // service (a critique trigger matches the very response it caused). Two integers, both optional:
-// blank is unlimited, which stays the default. Shared by the skill editor and the tool-trigger cards.
+// blank is unlimited, which stays the default.
 function makeCooldownFields(cooldown) {
   const wrap = document.createElement('div');
   wrap.className = 'trigger-cooldown';
@@ -1742,14 +1315,6 @@ if (skillEditorOverlay) {
   });
 }
 
-// ── Tool-trigger manager ──────────────────────────────────────────────────────
-// The trigger icon on every tool row opens this modal, which lists/edits the triggers that invoke that
-// tool (via trigger_action's query/add/update/remove keyed on invoke.tool). A skill's load-trigger is
-// edited in the skill editor; this is the general surface for every other tool (and works for those too).
-
-// Material "flash on" bolt — inherits currentColor so the .empty class can grey it out.
-const BOLT_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M11 21h-1l1-7H7.5c-.58 0-.57-.32-.38-.66.19-.34.05-.08.07-.12C8.48 10.94 10.42 7.54 13 3h1l-1 7h3.5c.49 0 .56.33.47.51l-.07.15C12.96 17.55 11 21 11 21z"/></svg>';
-
 // ── About overlay ────────────────────────────────────────────────────────────
 // Clicking the version runs about_matbot over HTTP. Re-run on each open rather than reusing the copy
 // taken at boot: the interesting half is the system prompt, which changes while the page is up — a
@@ -1857,209 +1422,6 @@ if (aboutOverlay) {
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && aboutOverlay.classList.contains('open')) aboutOverlay.classList.remove('open');
   });
-}
-
-const toolTriggerOverlay = document.getElementById('tool-trigger-overlay');
-const toolTriggerTitle   = document.getElementById('tool-trigger-title');
-const toolTriggerCards   = document.getElementById('tool-trigger-cards');
-const toolTriggerError   = document.getElementById('tool-trigger-error');
-const toolTriggerSave    = document.getElementById('tool-trigger-save');
-let toolTriggerTool = null;
-let toolTriggerOriginals = [];   // triggers as loaded, so save can remove the ones whose card was deleted
-
-function makeTriggerIcon(toolName, count) {
-  const btn = document.createElement('button');
-  btn.className = count > 0 ? 'tool-trigger-icon' : 'tool-trigger-icon empty';
-  btn.innerHTML = BOLT_SVG;
-  btn.title = count > 0
-    ? `${count} trigger${count === 1 ? '' : 's'} — click to manage`
-    : 'No triggers — click to add one';
-  // The row is otherwise inert; stop propagation so a future row click handler wouldn't also fire.
-  btn.onclick = (e) => { e.stopPropagation(); openToolTriggers(toolName); };
-  return btn;
-}
-
-// One card = one trigger: its enabled toggle, the params passed to the tool on fire (JSON, since params
-// are tool-specific and can't be formed), and its OR-ed conditions (reusing the skill editor's row). A
-// card with no id is a new trigger; deleting a card drops the trigger on save.
-function makeToolTriggerCard(trigger) {
-  const card = document.createElement('div');
-  card.className = 'tt-card';
-  if (trigger?.id) card.dataset.triggerId = trigger.id;
-
-  const head = document.createElement('div');
-  head.className = 'tt-card-head';
-  const enabledLbl = document.createElement('label');
-  enabledLbl.className = 'tt-enabled';
-  const cb = document.createElement('input');
-  cb.type = 'checkbox';
-  cb.checked = trigger ? trigger.enabled !== false : true;
-  const enabledTxt = document.createElement('span');
-  enabledTxt.textContent = 'Enabled';
-  enabledLbl.append(cb, enabledTxt);
-  const del = document.createElement('button');
-  del.className = 'tt-card-del';
-  del.textContent = 'Delete trigger';
-  del.title = 'Remove this trigger on Save';
-  del.onclick = () => card.remove();
-  head.append(enabledLbl, del);
-  card.appendChild(head);
-
-  const pLbl = document.createElement('label');
-  pLbl.className = 'tt-field-label';
-  pLbl.textContent = 'Parameters (JSON) — passed to the tool when it fires';
-  const params = document.createElement('textarea');
-  params.className = 'tt-params';
-  params.rows = 2;
-  params.spellcheck = false;
-  params.placeholder = '{ } — leave blank for none';
-  const p = trigger?.invoke?.params;
-  params.value = p !== undefined && p !== null ? JSON.stringify(p, null, 2) : '';
-  card.append(pLbl, params);
-
-  const cLbl = document.createElement('label');
-  cLbl.className = 'tt-field-label';
-  cLbl.textContent = 'Conditions — fire when ANY matches';
-  const conds = document.createElement('div');
-  conds.className = 'tt-conditions';
-  const list = Array.isArray(trigger?.conditions) ? trigger.conditions : [];
-  if (list.length) for (const c of list) conds.appendChild(makeTriggerRow(c));
-  else conds.appendChild(makeTriggerRow());   // start a new trigger with one editable row
-  card.append(cLbl, conds);
-
-  card.appendChild(makeCooldownFields(trigger?.cooldown));
-
-  const addCond = document.createElement('button');
-  addCond.className = 'tt-add-cond skill-editor-btn';
-  addCond.textContent = '+ Add condition';
-  addCond.onclick = () => {
-    const row = makeTriggerRow();
-    conds.appendChild(row);
-    row.querySelector('.trigger-text').focus();
-  };
-  card.appendChild(addCond);
-  return card;
-}
-
-async function openToolTriggers(toolName) {
-  toolTriggerTool = toolName;
-  toolTriggerOriginals = [];
-  toolTriggerError.textContent = '';
-  toolTriggerTitle.textContent = 'Triggers · ';
-  const toolSpan = document.createElement('span');
-  toolSpan.className = 'tt-tool';
-  toolSpan.textContent = toolName;
-  toolTriggerTitle.appendChild(toolSpan);
-  toolTriggerCards.innerHTML = '';
-  toolTriggerSave.disabled = false;
-  toolTriggerOverlay.classList.add('open');
-  try {
-    const res = await callTool('trigger_action', { action: 'query', tool: toolName });
-    const trigs = Array.isArray(res?.triggers) ? res.triggers : [];
-    toolTriggerOriginals = trigs;
-    if (trigs.length) for (const t of trigs) toolTriggerCards.appendChild(makeToolTriggerCard(t));
-    else toolTriggerCards.appendChild(makeToolTriggerCard());   // land ready to author the first one
-  } catch (err) {
-    toolTriggerError.textContent = 'Failed to load triggers: ' + (err?.message ?? err);
-  }
-}
-
-// Reconcile the cards against what was loaded: update/add cards that have conditions, remove any original
-// whose card was deleted or emptied. Always pass `tool` on update so the invoke is rebuilt — that's how
-// clearing the params field clears the stored params (tools.ts rebuilds invoke from tool + params).
-async function saveToolTriggers() {
-  const keptIds = new Set();
-  for (const card of toolTriggerCards.querySelectorAll('.tt-card')) {
-    const id = card.dataset.triggerId || null;
-    const conditions = [];
-    for (const row of card.querySelectorAll('.trigger-row')) {
-      const kind = row.querySelector('.trigger-kind').value;
-      const rule = row.querySelector('.trigger-text').value.trim();
-      if (!rule) continue;   // an empty row is a no-op, not a condition
-      conditions.push({ kind, rule });
-    }
-    const raw = card.querySelector('.tt-params').value.trim();
-    let params;
-    if (raw) {
-      try { params = JSON.parse(raw); }
-      catch { throw new Error('Parameters must be valid JSON (or left blank).'); }
-    }
-    const enabled = card.querySelector('.tt-enabled input').checked;
-    // null on update clears every limit, so emptying both boxes means unlimited rather than "leave
-    // the stored cool-down alone"; on add there is nothing to clear, so it is simply omitted.
-    const cooldown = readCooldown(card);
-
-    if (!conditions.length) continue;   // no conditions ⇒ never fires; not persisted (removed below if it had an id)
-    if (id) {
-      keptIds.add(id);
-      await callTool('trigger_action', {
-        action: 'update', id, conditions, tool: toolTriggerTool, enabled, cooldown,
-        ...(params !== undefined ? { params } : {}),
-      });
-    } else {
-      await callTool('trigger_action', {
-        action: 'add', conditions, tool: toolTriggerTool, enabled,
-        ...(params !== undefined ? { params } : {}),
-        ...(cooldown ? { cooldown } : {}),
-      });
-    }
-  }
-  for (const t of toolTriggerOriginals) {
-    if (!keptIds.has(t.id)) await callTool('trigger_action', { action: 'remove', id: t.id });
-  }
-}
-
-function closeToolTriggers() {
-  toolTriggerOverlay.classList.remove('open');
-  toolTriggerTool = null;
-}
-
-if (toolTriggerOverlay) {
-  toolTriggerOverlay.addEventListener('click', (e) => {
-    if (e.target === toolTriggerOverlay) closeToolTriggers();
-  });
-  document.getElementById('tool-trigger-close').onclick  = closeToolTriggers;
-  document.getElementById('tool-trigger-cancel').onclick = closeToolTriggers;
-  document.getElementById('tool-trigger-add').onclick = () => {
-    const card = makeToolTriggerCard();
-    toolTriggerCards.appendChild(card);
-    card.querySelector('.trigger-text')?.focus();
-  };
-  toolTriggerSave.onclick = async () => {
-    if (toolTriggerTool === null) return;
-    toolTriggerSave.disabled = true;
-    toolTriggerError.textContent = '';
-    try {
-      await saveToolTriggers();
-    } catch (err) {
-      toolTriggerError.textContent = 'Failed to save: ' + (err?.message ?? err);
-      toolTriggerSave.disabled = false;
-      return;
-    }
-    closeToolTriggers();
-    loadPlugins();   // refresh the icon states (counts changed)
-  };
-  document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && toolTriggerOverlay.classList.contains('open')) closeToolTriggers();
-  });
-}
-
-async function uploadFiles(fileList) {
-  const files = Array.from(fileList);
-  if (!files.length) return;
-  for (const file of files) {
-    try {
-      const buffer = await file.arrayBuffer();
-      const bytes = new Uint8Array(buffer);
-      const CHUNK = 0x8000;
-      let bin = '';
-      for (let i = 0; i < bytes.length; i += CHUNK) bin += String.fromCharCode(...bytes.subarray(i, i + CHUNK));
-      await callTool('workspace_action', { action: 'write', name: file.name, content: btoa(bin), encoding: 'base64' });
-    } catch (err) {
-      alert('Upload failed for ' + file.name + ': ' + err.message);
-    }
-  }
-  loadFiles();
 }
 
 // ── DOM builders ──────────────────────────────────────────────────────────────
@@ -3436,7 +2798,6 @@ async function openSession(id, scrollTarget, origin = 'user') {
   // One persistent stream for this session; it replays any in-progress turn and carries all future
   // turns. Renders happen via renderTurn() keyed by traceId.
   connectSessionStream(id);
-  loadFiles();
   inputEl.focus();
 }
 
@@ -4508,7 +3869,6 @@ async function renderTurn(sid, traceId) {
           const perProvider = usageByProvider(ev.session?.messages, traceId);
           const turnFooter  = makeTurnFooter(perProvider, turnTimestamp(ev.session?.messages, traceId));
           if (turnWrap && turnFooter) turnWrap.appendChild(turnFooter);
-          loadFiles();
           // Back-fill the index on dividers and user bubbles drawn live without one, so a cut/fork from the
           // divider and a double-click edit address the stored message. Not from a parallel turn's copy,
           // whose indexes are not the session's: a cut or fork from that divider would miss.
@@ -4555,7 +3915,6 @@ async function renderTurn(sid, traceId) {
     if (loadingEl) { loadingEl.remove(); loadingEl = null; }
     if (progress) { progress.el.remove(); progress = null; }
     refreshSessions();
-    loadFiles();
     // If the output extends below the viewport fold, morph the send button
     // into a ▼ down-arrow so the user can jump to the bottom with one click.
     maybeShowScrollDown();
@@ -4807,12 +4166,11 @@ async function init() {
   if (location.hash) {
     await initProfiles();
   } else {
-    // Nothing to adopt: let the shell come up and wire the profile UI in when the answer arrives. The two
-    // panels that render ownership have already loaded by then with profilesActive false, so re-read them.
+    // Nothing to adopt: let the shell come up and wire the profile UI in when the answer arrives. The
+    // session list renders ownership and has already loaded by then with profilesActive false, so re-read it.
     void initProfiles().then(() => {
       if (!profilesActive) return;
       void refreshSessions();
-      loadFiles();
     });
   }
 
@@ -4940,22 +4298,20 @@ async function init() {
       return () => { if (timer) return; timer = setTimeout(() => { timer = null; fn(); }, ms); };
     };
     const refreshSkills   = debounced(loadSkills);
-    const refreshPlugins  = debounced(loadPlugins);
-    const refreshFiles    = debounced(loadFiles);
     // A session appearing or vanishing — a second browser on this profile creating one, a fork, a
     // session shared in from another profile. Not debounced here: it shares the module-level
     // `refreshSessions`, so a change this browser just made coalesces with the refresh its own click
     // already scheduled instead of paying for a second full list.
 
     for await (const n of T.notifications(new AbortController().signal)) {
+      panelsNotified(n);
       // A notification kind is `<package>#<Interface>` — globally unique, because a bridged instance or a
       // plugin this build has never seen can publish one. plugin-api exports these two as consts for TS
       // consumers; this is a plain script, so they are spelled out.
       switch (n.kind) {
         case '@matatbread/matbot-plugin-api#ItemChange':
           switch (n.namespace) {
-            case 'files':    onFileChanged(n, refreshFiles); break;
-            case 'skills':   refreshSkills();                break;
+            case 'skills':   refreshSkills(); break;
             case 'sessions':
               refreshSessions();
               if (n.id === currentSessionId) void refreshTurnFooters();
@@ -4968,52 +4324,29 @@ async function init() {
         case '@matatbread/matbot-plugin-api#SessionAppend':
           if (n.sessionId === currentSessionId) void showAppended(n.sessionId, n.messageIds ?? []);
           break;
-        // Tool churn refreshes skills (skills are tools, and one may be registered out of band — e.g.
-        // the Drive backend restoring matbot-skills at boot); plugin churn refreshes the plugins panel,
-        // covering the tool-less plugins the tool registry can't see.
+        // Tool churn refreshes skills: skills are tools, and one may be registered out of band (the Drive
+        // backend restoring matbot-skills at boot).
         //
         // A `services` change is the mount table announcing that a registry service was replaced. Only
-        // StorageBackend concerns this UI, and it concerns all of it: every panel below lists documents
-        // or files read out of the system of record, and swapping it invalidates the lot at once without
-        // writing anything — so no per-item ItemChange arrives to say so. Re-read everything rather than
-        // waiting for an unrelated change to happen past and refresh a panel by luck.
+        // StorageBackend concerns this UI, and it concerns all of it: the lists below are read out of the
+        // system of record, and swapping it invalidates the lot at once without writing anything, so no
+        // per-item ItemChange arrives to say so. Re-read rather than wait for an unrelated change.
+        // Described panels follow both in panelsNotified.
         case '@matatbread/matbot-plugin-api#RegistryChange':
-          // Every panel here is rendered from a tool's output, so all of them follow tool churn — a plugin
-          // arriving or leaving changes what they should show. Each refresher is debounced, so a boot's
-          // burst of registrations collapses to one pass per panel.
           if (n.registry === 'tools') {
-            refreshSkills(); refreshFiles(); refreshSessions(); syncCapabilities();
-            // A "plugin not loaded" notice is derived state too, and the one banner not attached to a panel
-            // that re-reads had no way to go away — it sat there contradicting a feature that now works.
-            // Keyed on the name so it is not dismissed while still true: the workspace banner self-heals
-            // because refreshFiles redraws its panel, and this one has no panel to redraw.
+            refreshSkills(); refreshSessions(); syncCapabilities();
+            // A "plugin not loaded" notice is derived state too, and this banner has no list that re-reads
+            // to take it away. Keyed on the name so it is not dismissed while still true.
             if (n.name === 'session_edit' && n.operation === 'added') {
               document.getElementById('edit-session-banner')?.remove();
             }
           }
-          else if (n.registry !== 'services')                             refreshPlugins();
-          else if (n.name === 'StorageBackend') { refreshSessions(); refreshSkills(); refreshFiles(); }
+          else if (n.registry === 'services' && n.name === 'StorageBackend') { refreshSessions(); refreshSkills(); }
           break;
         default: break;
       }
     }
   })();
-
-  // A file changed. The workspace panel shows one content namespace, so ignore the rest. An already-
-  // listed row updates in place from the advisory `detail` (cosmetic only — size and the updated dot);
-  // anything else re-lists, which is also how a first share, a copy, or a delete reaches the list.
-  function onFileChanged(n, refreshFiles) {
-    if (n.operation === 'deleted') { refreshFiles(); return; }
-    const meta = n.detail || {};
-    if (meta.namespace !== 'workspace') return;
-    const { name } = meta;
-    const item = document.getElementById('file-list')?.querySelector('[data-name="' + CSS.escape(name) + '"]');
-    updatedFiles.add(name);
-    if (!item) { refreshFiles(); return; }
-    item.classList.add('updated');
-    const sizeEl = item.querySelector('.file-size');
-    if (sizeEl && meta.size !== undefined) sizeEl.textContent = formatSize(meta.size);
-  }
 
   renderSessions(sessions);
 
@@ -5038,36 +4371,544 @@ async function init() {
     showEmpty();
     setBusyState(false);
   }
-  loadFiles();
-  loadPlugins();
   loadSkills();
+  void loadPanelList();
 }
 
-// ── File drag-drop + upload button ───────────────────────────────────────────
+// ── Activity bar and described panels ───────────────────────────────────────────
+//
+// The icon strip chooses what the column beside it shows: Conversations (the session list, and the
+// default), Skills (the skill list and its editor), and one icon per panel described to the FrontendControlUI
+// registry of the control-ui plugin. A described panel is JSON: which tool call lists its rows, how a row's
+// fields are shown, and what can be done to a row, as a tool call or a prompt submitted to the open
+// conversation. control_ui resolves a panel and runs its verbs; what follows draws the result and knows no panel
+// by name. How it draws each slot is tabled in plugins/frontend/control-ui/README.md: keep the two in step.
 
-const filesSectionEl = document.querySelector('[data-section="files"]');
-if (filesSectionEl) {
-  filesSectionEl.addEventListener('dragover', (e) => {
-    e.preventDefault();
-    filesSectionEl.classList.add('drop-over');
-  });
-  filesSectionEl.addEventListener('dragleave', (e) => {
-    if (!filesSectionEl.contains(e.relatedTarget)) filesSectionEl.classList.remove('drop-over');
-  });
-  filesSectionEl.addEventListener('drop', (e) => {
-    e.preventDefault();
-    filesSectionEl.classList.remove('drop-over');
-    if (e.dataTransfer?.files.length) uploadFiles(e.dataTransfer.files);
-  });
+const LS_VIEW = 'sidebarView';
+const activityBarEl = document.getElementById('activity-bar');
+const panelViewEl   = document.getElementById('panel-view');
+const ICON_CHATS  = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>';
+const ICON_SKILLS = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>';
+
+/** @type {any[]} */
+let describedPanels = [];
+/** The names of the panels to offer: a group's tool is registered, or the panel says how to get one. */
+let shownPanels = new Set();
+/** Whether `control_ui list` failed: no panels, and the strip offers to add the plugin that has them. */
+let panelsMissing = false;
+let activeView = localStorage.getItem(LS_VIEW) || 'conversations';
+/** A filtered link's target: only the rows whose paths equal these values. */
+let panelFilter = null;
+/** An id link's target: the row to select once the panel is drawn. */
+let panelSelect = null;
+/** The outcome of the last verb, shown until the view changes. */
+let panelStatus = null;
+/** Per panel, the grouping chosen from its view's options ('' for none), kept across visits. */
+const LS_GROUP = 'panelGroup:';
+const panelGroup = name => { try { return localStorage.getItem(LS_GROUP + name) ?? undefined; } catch { return undefined; } };
+const setPanelGroup = (name, path) => { try { if (path === undefined) localStorage.removeItem(LS_GROUP + name); else localStorage.setItem(LS_GROUP + name, path); } catch { /* private mode */ } };
+let panelRender = 0;
+
+// ── The registry ──
+
+async function loadPanelList() {
+  try {
+    const listed = await callTool('control_ui', { action: 'list' });
+    describedPanels = Array.isArray(listed.panels) ? listed.panels : [];
+    shownPanels = new Set(listed.shown ?? []);
+    panelsMissing = false;
+  } catch {
+    describedPanels = [];                                 // no control-ui plugin: Conversations and Skills only
+    shownPanels = new Set();
+    panelsMissing = true;
+  }
+  renderActivityBar();
+  showView(activeView);
 }
 
-document.getElementById('upload-btn')?.addEventListener('click', (e) => {
-  e.stopPropagation();
-  document.getElementById('upload-input')?.click();
-});
-document.getElementById('upload-input')?.addEventListener('change', function() {
-  if (this.files?.length) { uploadFiles(this.files); this.value = ''; }
-});
+const panelByName = name => describedPanels.find(p => p.name === name);
+const panelShown  = p => shownPanels.has(p.name);
+
+function renderActivityBar() {
+  activityBarEl.innerHTML = '';
+  const add = (key, icon, title, svg) => {
+    const btn = document.createElement('button');
+    btn.className = 'activity-btn';
+    btn.dataset.view = key;
+    btn.setAttribute('role', 'tab');
+    btn.title = title;
+    btn.setAttribute('aria-label', title);
+    if (svg) btn.innerHTML = icon; else btn.textContent = icon;
+    btn.onclick = () => { panelFilter = null; panelSelect = null; showView(key); };
+    activityBarEl.appendChild(btn);
+  };
+  add('conversations', ICON_CHATS, 'Conversations', true);
+  add('skills', ICON_SKILLS, 'Skills', true);
+  for (const p of describedPanels.filter(panelShown)) {
+    add('panel:' + p.name, p.icon || (p.title || p.name).slice(0, 1).toUpperCase(), p.title || p.name, false);
+  }
+  if (panelsMissing) {
+    const prompt = 'Add the plugin @matatbread/matbot-control-ui';
+    const btn = document.createElement('button');
+    btn.className = 'activity-btn activity-add';
+    btn.title = prompt + ', for the plugins, providers, permissions and files panels';
+    btn.setAttribute('aria-label', prompt);
+    btn.textContent = '+';
+    btn.onclick = () => { closeSidebar(); void submit(prompt); };
+    activityBarEl.appendChild(btn);
+  }
+}
+
+function showView(key) {
+  const panel = key.startsWith('panel:') ? panelByName(key.slice(6)) : undefined;
+  if (key.startsWith('panel:') && (!panel || !panelShown(panel))) key = 'conversations';
+  if (key !== activeView) panelStatus = null;
+  activeView = key;
+  try { localStorage.setItem(LS_VIEW, key); } catch { /* private mode */ }
+  for (const b of activityBarEl.querySelectorAll('.activity-btn')) {
+    const on = b.dataset.view === key;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-selected', String(on));
+  }
+  const view = panel ? 'panel' : key;
+  for (const v of /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('#sidebar-body > .sidebar-view'))) v.hidden = v.dataset.view !== view;
+  if (panel) void renderPanel(panel);
+}
+
+/** A change elsewhere: redraw the open panel when it names that namespace or registry in `refresh`. */
+const refreshOpenPanel = (() => {
+  let timer = null;
+  return () => {
+    if (timer) return;
+    timer = setTimeout(() => {
+      timer = null;
+      const p = activeView.startsWith('panel:') ? panelByName(activeView.slice(6)) : undefined;
+      if (p) void renderPanel(p);
+    }, 150);
+  };
+})();
+
+const refreshPanelList = (() => {
+  let timer = null;
+  return () => { if (!timer) timer = setTimeout(() => { timer = null; void loadPanelList(); }, 150); };
+})();
+
+function panelsNotified(n) {
+  switch (n.kind) {
+    case '@matatbread/matbot-plugin-api#RegistryChange':
+      // A panel described or withdrawn, or a tool arriving or leaving: which icons, groups and verbs show.
+      if (n.registry === 'panels' || n.registry === 'tools') { refreshPanelList(); return; }
+      if (n.registry === 'services' && n.name === 'StorageBackend') { refreshOpenPanel(); return; }
+      if (openPanelRefreshes(n.registry)) refreshOpenPanel();
+      return;
+    case '@matatbread/matbot-plugin-api#ItemChange':
+      if (openPanelRefreshes(n.namespace)) refreshOpenPanel();
+      return;
+    default: return;
+  }
+}
+
+function openPanelRefreshes(name) {
+  const p = activeView.startsWith('panel:') ? panelByName(activeView.slice(6)) : undefined;
+  return p !== undefined && Array.isArray(p.refresh) && p.refresh.includes(name);
+}
+
+// ── A view ──
+// `control_ui view` lists the panel, settles its conditions and placeholders, and returns what each row
+// shows; `control_ui run` runs a verb by the ref the view gave it. Nothing here reads a description.
+
+/** What only this page knows, for `$session` and `$profile`. */
+const cpContext = () => ({ session: currentSessionId ?? undefined, profile: currentProfileName() ?? undefined });
+
+async function renderPanel(panel) {
+  const gen = ++panelRender;
+  const filter = panelFilter?.panel === panel.name ? panelFilter.where : null;
+  const group = panelGroup(panel.name);
+  let view = null, failure = null;
+  try {
+    view = await callTool('control_ui', { action: 'view', panel: panel.name, ...(filter ? { where: filter } : {}), ...(group !== undefined ? { group } : {}), context: cpContext() });
+  } catch (e) {
+    failure = String(e?.message ?? e);
+  }
+  // A grouping kept from before the panel changed comes back as the default: keep the one used.
+  if (view && group !== undefined && (view.grouping?.current ?? '') !== group) setPanelGroup(panel.name, undefined);
+  if (gen !== panelRender || activeView !== 'panel:' + panel.name) return;
+
+  panelViewEl.innerHTML = '';
+  const list = document.createElement('div');
+  list.className = 'sidebar-list cp-list';
+  // `$visible`: the rows shown now, so not those in a closed section. Read when the verb runs.
+  const visible = () => [...list.querySelectorAll(':scope > .cp-row, :scope > details.cp-section[open] > .cp-row')].map(el => el.dataset.cpId);
+
+  const head = document.createElement('div');
+  head.className = 'view-heading';
+  const title = document.createElement('span');
+  title.className = 'view-title';
+  title.textContent = view?.title ?? panel.title ?? panel.name;
+  head.appendChild(title);
+  const verbs = document.createElement('span');
+  verbs.className = 'cp-verbs';
+  for (const v of (view?.verbs ?? []).filter(cpCanRun)) verbs.appendChild(verbButton(v, () => runVerb(panel, v, { visible: visible() })));
+  if (view?.grouping) {
+    const pick = document.createElement('select');
+    pick.className = 'cp-group-by';
+    pick.title = 'Group by';
+    for (const o of [...view.grouping.options, { path: '', label: 'no groups' }]) {
+      const opt = document.createElement('option');
+      opt.value = o.path;
+      opt.textContent = o.path === '' ? o.label : o.kind === 'date' ? o.label + ', newest first'
+        : o.kind === 'size' || o.kind === 'number' ? o.label + ', largest first' : 'by ' + o.label;
+      pick.appendChild(opt);
+    }
+    pick.value = view.grouping.current ?? '';
+    pick.onchange = () => { setPanelGroup(panel.name, pick.value); void renderPanel(panel); };
+    head.appendChild(pick);
+  }
+  head.appendChild(verbs);
+  panelViewEl.appendChild(head);
+
+  if (filter) {
+    const chip = document.createElement('div');
+    chip.className = 'cp-filter';
+    chip.textContent = Object.entries(filter).map(([p, v]) => `${p} = ${v}`).join(', ');
+    const clear = document.createElement('button');
+    clear.textContent = '×';
+    clear.title = 'Show every row';
+    clear.onclick = () => { panelFilter = null; void renderPanel(panel); };
+    chip.appendChild(clear);
+    panelViewEl.appendChild(chip);
+  }
+  const status = failure !== null ? { text: failure, error: true } : panelStatus?.panel === panel.name ? panelStatus : null;
+  if (status) {
+    const st = document.createElement('div');
+    st.className = 'cp-status' + (status.error ? ' error' : '');
+    st.textContent = status.text;
+    panelViewEl.appendChild(st);
+  }
+  if (!view) return;
+
+  if (view.groups.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'cp-empty';
+    empty.textContent = 'Not available here.';
+    list.appendChild(empty);
+    if (view.absent) {
+      const absent = view.absent;
+      list.appendChild(verbButton({ name: absent, icon: '+' }, async () => { closeSidebar(); await submit(absent); }, true));
+    }
+  }
+  for (const g of view.groups) {
+    const count = g.sections ? g.sections.reduce((n, s) => n + s.rows.length, 0) : g.rows.length;
+    if (g.label && (count > 0 || g.error)) {
+      const label = document.createElement('div');
+      label.className = 'cp-group-label';
+      label.textContent = g.label;
+      list.appendChild(label);
+    }
+    if (g.error) {
+      const err = document.createElement('div');
+      err.className = 'cp-status error';
+      err.textContent = g.error;
+      list.appendChild(err);
+      continue;
+    }
+    for (const s of g.sections ?? []) {
+      const section = document.createElement('details');
+      section.className = 'cp-section';
+      if (filter) section.open = true;
+      const sh = document.createElement('summary');
+      sh.className = 'cp-section-head';
+      const name = document.createElement('span');
+      name.className = 'cp-section-name';
+      name.textContent = s.key === null ? '(none)' : s.kind === 'session' ? cpSessionTitle(s.key) : s.key;
+      if (s.key !== null) name.title = s.key;
+      const n = document.createElement('span');
+      n.className = 'cp-section-count';
+      n.textContent = String(s.rows.length);
+      sh.append(name);
+      const sverbs = s.verbs.filter(cpCanRun);
+      if (sverbs.length > 0) {
+        const actions = document.createElement('span');
+        actions.className = 'plugin-actions';
+        for (const v of sverbs) actions.appendChild(verbButton(v, () => runVerb(panel, v, { key: s.key, ...(filter ? { where: filter } : {}) })));
+        sh.appendChild(actions);
+      }
+      sh.appendChild(n);
+      section.appendChild(sh);
+      for (const r of s.rows) section.appendChild(renderItem(panel, r));
+      list.appendChild(section);
+    }
+    for (const r of g.rows) list.appendChild(renderItem(panel, r));
+    if (count === 0 && (view.groups.length === 1 || filter)) {
+      const empty = document.createElement('div');
+      empty.className = 'cp-empty';
+      empty.textContent = filter ? 'None match.' : 'Nothing here yet.';
+      list.appendChild(empty);
+    }
+  }
+  panelViewEl.appendChild(list);
+
+  if (panelSelect?.panel === panel.name) {
+    const el = list.querySelector('[data-cp-id="' + CSS.escape(panelSelect.id) + '"]');
+    if (el) {
+      for (let d = el.parentElement?.closest('details'); d; d = d.parentElement?.closest('details')) d.open = true;
+      el.classList.add('cp-selected');
+      el.scrollIntoView({ block: 'nearest' });
+    }
+  }
+}
+
+// ── A row ──
+
+function cpDate(v) {
+  const d = new Date(v);
+  if (isNaN(d.getTime())) return { text: String(v), full: String(v) };
+  const s = (Date.now() - d.getTime()) / 1000;
+  const text = s < 0 ? d.toLocaleDateString() : s < 60 ? 'now' : s < 3600 ? `${Math.floor(s / 60)}m` : s < 86400 ? `${Math.floor(s / 3600)}h`
+    : s < 7 * 86400 ? `${Math.floor(s / 86400)}d` : d.toLocaleDateString();
+  return { text, full: d.toLocaleString() };
+}
+
+// A badge's colour comes from its text, so one word is one colour in every row and every panel: an FNV-1a
+// hash picks one of 27 RGB points (three levels a channel), mixed toward the theme's background and ink.
+function cpTint(text) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
+  h >>>= 0;
+  const level = n => [0, 128, 255][n % 3];
+  return `rgb(${level(h)} ${level(Math.floor(h / 3))} ${level(Math.floor(h / 9))})`;
+}
+
+// A style is a class, but for a colour, which is a hint: it tints as a badge's hashed colour does, mixed toward
+// the theme, and one the browser does not take for a colour is passed over. Returns whether it tinted.
+function cpStyle(el, styles) {
+  let tinted = false;
+  for (const st of styles) {
+    if (!st.startsWith('color:')) { el.classList.add('cp-' + st); continue; }
+    const c = st.slice('color:'.length).trim();
+    if (!CSS.supports('color', c)) continue;
+    el.style.setProperty('--cp-tint', c);
+    el.classList.add('cp-tinted');
+    tinted = true;
+  }
+  return tinted;
+}
+
+function cpBadge(f) {
+  const text = String(f.value);
+  const span = document.createElement('span');
+  span.className = 'cp-badge';
+  span.textContent = text;
+  if (!cpStyle(span, f.styles) && !f.styles.includes('error')) span.style.setProperty('--cp-tint', cpTint(text));
+  span.title = f.title && f.title !== text ? `${f.title}: ${text}` : text;
+  return span;
+}
+
+function renderItem(panel, r) {
+  const codes = r.fields.filter(f => f.kind === 'code');
+  const expandable = r.children.length > 0 || codes.length > 0 || r.links.length > 0;
+
+  const el = document.createElement(expandable ? 'details' : 'div');
+  el.className = 'cp-row';
+  el.dataset.cpId = r.id;
+  const line = document.createElement(expandable ? 'summary' : 'div');
+  line.className = 'cp-line';
+  const main = document.createElement('div');
+  main.className = 'cp-main';
+  const top = document.createElement('div');
+  top.className = 'cp-top';
+  main.appendChild(top);
+  const badges = document.createElement('div');
+  badges.className = 'cp-badges';
+
+  for (const f of r.fields) {
+    const span = document.createElement('span');
+    switch (f.kind) {
+      case 'badge':   badges.appendChild(cpBadge(f)); continue;
+      case 'label':   span.className = 'cp-label'; span.textContent = String(f.value); break;
+      case 'id':      span.className = 'cp-id';    span.textContent = String(f.value); break;
+      case 'size':    span.className = 'cp-meta';  span.textContent = typeof f.value === 'number' ? formatSize(f.value) : String(f.value); break;
+      case 'number':  span.className = 'cp-meta';  span.textContent = typeof f.value === 'number' ? f.value.toLocaleString() : String(f.value); break;
+      case 'date': {
+        const d = cpDate(f.value);
+        span.className = 'cp-meta';
+        span.textContent = d.text;
+        span.title = d.full;
+        break;
+      }
+      default: continue;                                  // text and session are the row's tooltip; code is drawn in the body
+    }
+    cpStyle(span, f.styles);
+    if (f.title) span.title = span.title ? `${f.title}: ${span.title}` : f.title;
+    top.appendChild(span);
+  }
+  if (badges.childElementCount) main.appendChild(badges);
+  line.appendChild(main);
+  // Text is not drawn: a description is too long for a sidebar line, so hovering the row shows it. So is a
+  // conversation's title, which says little there; a verb opens it.
+  const full = r.fields.filter(f => f.kind === 'text' || f.kind === 'session')
+    .map(f => (f.title ? f.title + ': ' : '') + (f.kind === 'session' ? cpSessionTitle(String(f.value)) : f.value));
+  if (full.length) line.title = full.join('\n');
+
+  // Verbs come in order of preference. The first is also a click on the label, but only when it opens
+  // something: a label is clicked casually, and must not delete or reload.
+  const verbs = r.verbs.filter(cpCanRun);
+  const first = verbs[0];
+  if (first?.opens) {
+    el.classList.add('cp-opens');
+    const label = top.querySelector('.cp-label') ?? top.firstElementChild;
+    if (label) label.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); void runVerb(panel, first, { selected: r.id }); });
+  }
+  if (verbs.length > 0) {
+    const actions = document.createElement('span');
+    actions.className = 'plugin-actions';
+    for (const v of verbs) actions.appendChild(verbButton(v, () => runVerb(panel, v, { selected: r.id })));
+    line.appendChild(actions);
+  }
+  el.appendChild(line);
+
+  for (const f of codes) {
+    const pre = document.createElement('pre');
+    pre.className = 'cp-code';
+    pre.textContent = String(f.value);
+    cpStyle(pre, f.styles);
+    if (f.title) pre.title = f.title;
+    el.appendChild(pre);
+  }
+  if (r.links.length > 0) {
+    const box = document.createElement('div');
+    box.className = 'cp-links';
+    for (const l of r.links) box.appendChild(renderLink(l));
+    el.appendChild(box);
+  }
+  if (r.children.length > 0) {
+    const box = document.createElement('div');
+    box.className = 'cp-children';
+    for (const k of r.children) box.appendChild(renderItem(panel, k));
+    el.appendChild(box);
+  }
+  return el;
+}
+
+const cpSessionTitle = sid => sessionListEl.querySelector('[data-sid="' + CSS.escape(sid) + '"] .session-label')?.textContent || 'a conversation';
+
+// A frontend draws only the verbs it can carry out. This one opens URLs, conversations and files, so all of
+// them, for now: the rule is here so a new kind of `opens` is left out until it is handled.
+const cpCanRun = v => v.opens === undefined || v.opens === 'url' || v.opens === 'session' || v.opens === 'file';
+
+function renderLink(l) {
+  const btn = document.createElement('button');
+  btn.className = 'cp-link';
+  btn.textContent = l.count !== undefined ? `${l.text} ${l.count}` : l.text;
+  if (l.count === 0) btn.classList.add('cp-none');
+  btn.onclick = e => {
+    e.stopPropagation();
+    panelFilter = l.where ? { panel: l.panel, where: l.where } : null;
+    panelSelect = !l.where && l.id !== undefined ? { panel: l.panel, id: l.id } : null;
+    showView('panel:' + l.panel);
+  };
+  return btn;
+}
+
+function verbButton(verb, run, wide = false) {
+  const btn = document.createElement('button');
+  btn.className = 'plugin-action-btn cp-verb';
+  btn.textContent = wide ? `${verb.icon ?? ''} ${verb.name}`.trim() : (verb.icon || verb.name);
+  btn.title = verb.name;
+  btn.onclick = e => { e.preventDefault(); e.stopPropagation(); void run(); };
+  return btn;
+}
+
+// ── A verb ──
+
+/** @param {{ selected?: string, visible?: string[], key?: string | null, where?: Record<string, string> }} req */
+async function runVerb(panel, verb, req) {
+  let input;
+  if (verb.input) {
+    input = await askInputs(verb);
+    if (!input) return;
+  }
+  panelStatus = { panel: panel.name, text: `${verb.name}…`, error: false };
+  try {
+    const out = await callTool('control_ui', { action: 'run', panel: panel.name, verb: verb.ref, ...req, ...(input ? { input } : {}), context: cpContext() });
+    panelStatus = null;
+    switch (out.kind) {
+      case 'prompt':
+        // The model does the work, so a gate can ask and be answered in the conversation.
+        closeSidebar();
+        await submit(out.text);
+        return;
+      case 'open':
+        window.open(out.url, '_blank', 'noopener');
+        return;
+      case 'session':
+        closeSidebar();
+        await openSession(out.id);
+        return;
+      case 'file':
+        if (!await T.openFile(out.namespace, out.name)) throw new Error(`"${out.name}" is not there, or not viewable.`);
+        return;
+      default:
+        if (out.message !== undefined) panelStatus = { panel: panel.name, text: out.message, error: false };
+    }
+  } catch (e) {
+    panelStatus = { panel: panel.name, text: String(e?.message ?? e), error: true };
+  }
+  if (activeView === 'panel:' + panel.name) await renderPanel(panel);
+}
+
+async function askInputs(verb) {
+  const dlg = /** @type {HTMLDialogElement} */ (document.getElementById('cp-input'));
+  dlg.innerHTML = '';
+  const form = document.createElement('form');
+  form.method = 'dialog';
+  const h = document.createElement('h3');
+  h.textContent = verb.name;
+  form.appendChild(h);
+  const controls = {};
+  for (const [name, inp] of Object.entries(verb.input)) {
+    const label = document.createElement('label');
+    label.textContent = inp.prompt;
+    let control;
+    if (inp.choices) {
+      control = document.createElement('select');
+      for (const o of inp.choices) {
+        const opt = document.createElement('option');
+        opt.value = o.value;
+        opt.textContent = o.text;
+        control.appendChild(opt);
+      }
+    } else {
+      control = document.createElement('input');
+      control.type = 'text';
+      control.required = true;
+    }
+    if (inp.default !== undefined) control.value = inp.default;
+    controls[name] = control;
+    label.appendChild(control);
+    form.appendChild(label);
+  }
+  const buttons = document.createElement('div');
+  buttons.className = 'cp-buttons';
+  const cancel = document.createElement('button');
+  cancel.value = 'cancel';
+  cancel.textContent = 'Cancel';
+  cancel.formNoValidate = true;
+  const ok = document.createElement('button');
+  ok.value = 'ok';
+  ok.textContent = verb.name;
+  buttons.append(cancel, ok);
+  form.appendChild(buttons);
+  dlg.appendChild(form);
+  dlg.returnValue = '';
+  return new Promise(resolve => {
+    dlg.onclose = () => resolve(dlg.returnValue === 'ok'
+      ? Object.fromEntries(Object.entries(controls).map(([k, c]) => [k, c.value]))
+      : null);
+    dlg.showModal();
+    Object.values(controls)[0]?.focus();
+  });
+}
 
 window.addEventListener('hashchange', async () => {
   // Mirror the load-time parse in initProfiles. A profile that differs from the active one is a switch —
@@ -5206,7 +5047,7 @@ function syncCapabilities() {
     try {
       if (!profilesActive) {
         await initProfiles();                          // probes; a 404 leaves it off and costs nothing
-        if (profilesActive) { refreshSessions(); loadFiles(); }
+        if (profilesActive) refreshSessions();
         return;
       }
       try { await callTool('profile_action', { action: 'list' }); }
@@ -5397,7 +5238,6 @@ function withdrawProfiles() {
   if (menu) menu.hidden = true;
   updateHeaderBtns();
   refreshSessions();
-  loadFiles();
 }
 
 // ── Sharing (chat-header) ─────────────────────────────────────────────────────────
@@ -5546,7 +5386,7 @@ async function openSessionFiles(menu) {
   menu.innerHTML = '';
   addSessionFiles(menu, 'Workspace', work, f => ({
     label: f.name, name: f.name, size: f.size, title: f.name + ' · ' + f.mimeType,
-    remove: async () => { await callTool('workspace_action', { action: 'delete', name: f.name }); loadFiles(); },
+    remove: async () => { await callTool('workspace_action', { action: 'delete', name: f.name }); },
   }));
   // A media file's name in the store is its id; what the person called it is `originalName`.
   addSessionFiles(menu, 'Attached', media, m => ({
@@ -5607,7 +5447,7 @@ async function openSessionFile(item, row) {
   // url_for_resource is the node server's: in-process there is no route to name, so the transport
   // materialises the bytes itself.
   if (T.hostRuntime !== 'node') {
-    if (!item.fileId) { T.openFile('workspace', item.name); return; }
+    if (!item.fileId) { void T.openFile('workspace', item.name); return; }
     const url = await T.mediaUrl(item.fileId).catch(() => null);
     if (url) window.open(url, '_blank', 'noopener'); else alert('"' + item.label + '" is not viewable.');
     return;

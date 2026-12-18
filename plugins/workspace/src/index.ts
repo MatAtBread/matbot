@@ -3,12 +3,16 @@ import type {
   ToolResultOf, MatbotPluginSpec, MatbotMachine, MimeType,
 } from '@matatbread/matbot-plugin-api';
 import { PLUGIN_API_VERSION, StoreQueryError, tryCurrentPrincipal, ItemChangeKind, collectBytes, decodeBase64, encodeBase64, findAttachment, listAttachments, textOf } from '@matatbread/matbot-plugin-api';
+import { describeFiles } from './panel.js';
+
+export { filesPanel } from './panel.js';
 
 // Set in setup(); announces this tool's own writes and deletes. A file store's `watch` may also see a
 // write (the filesystem one does) — a duplicate notification is harmless, since a consumer re-queries
 // rather than applying a delta — but a DELETE is announced here or nowhere: the filesystem watch cannot
 // express one, and a backend need not implement watch at all. No-op before setup.
 let announceFile: (id: string, operation: 'saved' | 'deleted', name: string) => void = () => {};
+let withdrawPanel: (() => void) | undefined;
 
 // Where what a person attached is kept, which is not this tool's own store. Read per call, as it is swapped.
 let mediaStore: () => MediaStore | undefined = () => undefined;
@@ -508,5 +512,9 @@ export const plugin: MatbotPluginSpec = {
         ...(principal !== undefined ? { principal } : {}),
       });
     };
+    withdrawPanel = describeFiles(services);
+  },
+  async teardown() {
+    withdrawPanel?.();
   },
 };

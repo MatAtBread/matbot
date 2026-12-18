@@ -16,7 +16,7 @@ const PNG  = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 async function setup(attached: { name: string; mimeType: string; bytes: Uint8Array }[]) {
   const media: FileStore = new MemoryFileStore();
   const files: FileStore = new MemoryFileStore();
-  await workspacePlugin.setup!({ MediaStore: media, Notifier: { notify: () => {} }, isSubAgent: () => false } as unknown as MatbotMachine);
+  await workspacePlugin.setup!({ MediaStore: media, Notifier: { notify: () => {} }, isSubAgent: () => false, mounted: { observe() {} } } as unknown as MatbotMachine);
   const content = [];
   for (const a of attached) {
     const h = await media.put(undefined, a.mimeType as MimeType, (async function* () { yield a.bytes; })(), { namespace: 'session-media' });

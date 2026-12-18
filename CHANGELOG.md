@@ -9,6 +9,67 @@ filled**, and **Bug fixes** cover `core` (the contract consumers depend on);
 **Optional** covers new or updated plugins, frontends, and apps — more likely to
 churn and less likely to affect a consumer who doesn't use them.
 
+## Unreleased
+
+### API gaps filled
+
+- **`provider list` names each profile's aliases.** A profile's row carries `aliases`, the aliases that run on
+  it, so a reader sees what removing it would break without pairing rows up. Every host gets it from
+  `providerRows`.
+
+### Optional
+
+- **`control-ui` (new): panels as JSON descriptions, for any frontend.** The `FrontendControlUI` service holds
+  descriptions of a panel beside the conversation: which tool call lists its rows (with the fields they can be
+  grouped by), how each row's fields are
+  shown (`label`, `id`, `badge` — one per element of an array —, `date`, `size`, …, with the styles `error` and
+  `strike`, and a colour as a hint, `color: green`; permissions colour allow and deny), and what can be done to a row, to the panel, or to each section of a grouping: a tool call, a
+  prompt submitted to the session, opening a conversation, opening a stored file by its namespace and name
+  (`{ file: { namespace, name } }`, which each frontend opens its own way), or (for a section) a row's verb run
+  on each of its rows. A frontend leaves out a verb that opens what it cannot. A description registered later under the same name replaces the earlier one
+  until it is withdrawn. The `control_ui` tool lists them and checks one, its structure and, with tool-types
+  loaded, each call against the tool's contract. `view` resolves a panel where its tools are (every call made
+  once, conditions and placeholders settled, each row reduced to what is shown) and `run` runs one of its
+  verbs, so a frontend draws views and implements none of the format. Its types are a package of their own,
+  `control-ui-types`, which a plugin describing its own panel depends on by `import type`: types alone, never
+  loaded, and not a plugin. A typed panel names any tool it calls whose contract is not in scope
+  (`Panel<TypedCall<'some_tool'>>`), and every other call is held to its contract. A view is grouped as asked (a date, size or
+  number orders the rows instead), and lists the groupings the panel offers. It describes plugins, providers
+  and permissions itself; a section of permissions clears all of its own. Its last panel, Panels ⚙️, hides and
+  shows the others (`control_ui hide` / `show`): a hidden panel is not offered, viewed, run, linked to or
+  offered as choices, and its tools are not called; only `control_ui list` names it, as hidden. The names
+  hidden are a list, `hidden`, in control-ui's settings.
+- **`more-panels` (new): control-ui panels for other plugins' things.** A Functions panel lists what
+  `tool_function` has defined (functions, packages, session functions), each with its source; and each store
+  tool-store manages has a panel of its own, listing its documents, gained and lost as stores are created and
+  removed. It needs neither plugin to run, showing a panel only while its tool is registered.
+  `tool-store` exports its `StoreDef` and `StoreRecord` types.
+- **`triggers`, `tool-workspace`, `media-query`: each describes its own control-ui panel** (Triggers, Files,
+  Attachments), registered while control-ui is loaded and withdrawn when the plugin is. `media_action query`
+  reports each file's `name` and `namespace`, what the file store finds it by, so a reader opens an attachment
+  as it opens any file. A file or attachment
+  opens the conversation it came from, as does a section of them by conversation, which can also delete all
+  of its rows.
+  See plugins/frontend/control-ui/README.md.
+- **`frontend-web`: an icon strip beside the sidebar, as VS Code's.** Conversations is the first icon and the
+  default; Skills has its own, with the skill list and editor; and each panel the control-ui plugin describes
+  has one, drawn from `control_ui view`: rows with their fields, badges on a second line coloured by their
+  text, descriptions in the row's tooltip, the row's and a section's verbs on hover, inputs in a form, and links that open another panel filtered to the rows they count, or with one row selected. Without
+  control-ui the strip holds Conversations and Skills, and a + that asks for control-ui to be added.
+- **`frontend-web`: the built-in Workspace and Plugins sections are removed**, with the per-tool trigger
+  modal, in favour of the Files, Plugins and Triggers panels (the workspace plugin's, control-ui's and the
+  triggers plugin's). The page no longer re-lists the
+  workspace after every turn, or lists plugins and triggers at boot. Uploading to the workspace from the
+  sidebar and sharing a file with another profile go with them, for now (plugins/frontend/control-ui/README.md).
+- **`frontend-web`: `url_for_resource` in the browser bundle.** In-process it answers with a `blob:` URL of
+  the file, live while the page is open, so the model can give a link. A `blob:` link in a reply is kept by
+  the sanitiser. A panel's file verb opens a file through the page's own transport (the `/files/` route, or its
+  bytes in the bundle), and a file name with `#` or `?` in it now opens on the server.
+- **`frontend-web`: a gated tool called by the browser bundle's page is decided, not broken.** The page's own
+  tool calls had no `gate`, so any tool that asks one (`plugin add`, a panel's Delete) failed with
+  "ctx.gate is not a function". They now meet the gate as the server's tool route does: nobody is asked, a
+  standing answer decides, and the answer is held against the same `#http` session.
+
 ## 0.6.1
 
 ### Breaking changes

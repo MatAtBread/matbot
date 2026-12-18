@@ -43,7 +43,8 @@ test('media_action query finds session media only, newest first by default, by a
   const all = await query({});
   assert.equal(all.total, 3, 'the workspace file is not session media');
   assert.deepEqual(all.items.map(f => f.id), [jpeg.id, pdf.id, png.id]);
-  assert.deepEqual(Object.keys(all.items[0]!).sort(), ['allowed', 'createdAt', 'id', 'mimeType', 'sessionId', 'size']);
+  assert.deepEqual(Object.keys(all.items[0]!).sort(), ['allowed', 'createdAt', 'id', 'mimeType', 'name', 'namespace', 'sessionId', 'size']);
+  assert.ok(all.items.every(f => f.name === f.id && f.namespace !== undefined), 'what the file store finds it by, reported like any file\'s');
   assert.equal((all.items.find(f => f.id === png.id) as { originalName?: string }).originalName, 'image.png', 'what the person called it');
 
   const ids = async (where: unknown, more: Record<string, unknown> = {}) => (await query({ where, ...more })).items.map(f => f.id);
