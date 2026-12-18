@@ -12,10 +12,17 @@ import { mediaPanel, plugin as mediaPlugin } from '@matatbread/matbot-media-quer
 import ts from 'typescript';
 import { readdirSync, readFileSync } from 'node:fs';
 
-function machine(extra: Record<string, unknown> = {}): { m: MatbotMachine; notes: unknown[]; reg: Map<string, Tool> } {
+function machine(extra: Record<string, unknown> = {}): { m: MatbotMachine; notes: unknown[]; reg: Map<string, Tool>; stored: Map<string, unknown> } {
   const reg = new Map<string, Tool>();
   const notes: unknown[] = [];
+  const stored = new Map<string, unknown>();
   const m = Object.assign({
+    settings: () => ({
+      get: async (k: string) => stored.get(k),
+      set: async (k: string, v: unknown) => { stored.set(k, v); },
+      delete: async (k: string) => { stored.delete(k); },
+      entries: async () => Object.fromEntries(stored),
+    }),
     tools: {
       list: () => [...reg.values()],
       resolve: (n: string) => reg.get(n) ?? null,
@@ -28,7 +35,7 @@ function machine(extra: Record<string, unknown> = {}): { m: MatbotMachine; notes
     mounted: { observe() {} },
     register: async (k: string, v: unknown) => { (m as unknown as Record<string, unknown>)[k] = v; },
   }, extra) as unknown as MatbotMachine;
-  return { m, notes, reg };
+  return { m, notes, reg, stored };
 }
 
 const item = { id: 'id', fields: [{ path: 'name', as: 'label' }] };
@@ -40,7 +47,7 @@ test('control-ui: its own panels are well formed and registered, with the tool',
   const { m, reg } = machine();
   await plugin.setup!(m);
   const ui = (m as unknown as { FrontendControlUI: FrontendControlUI }).FrontendControlUI;
-  assert.deepEqual(ui.list().map(p => p.name), ['plugins', 'providers', 'gates'], 'only what every machine has');
+  assert.deepEqual(ui.list().map(p => p.name), ['plugins', 'providers', 'gates', 'panels'], 'only what every machine has');
   for (const p of ui.list()) assert.deepEqual(checkStructure(p).problems, [], p.name);
   assert.ok(reg.has('control_ui'));
 
@@ -48,8 +55,8 @@ test('control-ui: its own panels are well formed and registered, with the tool',
   const events = [];
   for await (const e of reg.get('control_ui')!.executor.execute({ action: 'list' }, {} as never)) events.push(e);
   const listed = (events.at(-1) as { value: { panels: Panel[]; registered: string[] } }).value;
-  assert.equal(listed.panels.length, 3);
-  assert.deepEqual(listed.registered, ['gate_action'], 'only the tools the panels call that are registered now');
+  assert.equal(listed.panels.length, 4);
+  assert.deepEqual(listed.registered, ['gate_action', 'control_ui'], 'only the tools the panels call that are registered now');
 });
 
 test('control-ui: a plugin describes its own panel, registered on the mount and withdrawn at its teardown', async () => {
@@ -61,9 +68,9 @@ test('control-ui: a plugin describes its own panel, registered on the mount and 
   (m as unknown as { mounted: unknown }).mounted = { observe: (o: { key: string }, h: (x: MatbotMachine) => void) => { if (o.key === 'FrontendControlUI') h(m); } };
   await mediaPlugin.setup!(m);
   await workspacePlugin.setup!(m);
-  assert.deepEqual(ui.list().map(p => p.name), ['plugins', 'providers', 'gates', 'media', 'files']);
+  assert.deepEqual(ui.list().map(p => p.name), ['plugins', 'providers', 'gates', 'media', 'files', 'panels'], 'the panels panel last');
   await mediaPlugin.teardown!();
-  assert.deepEqual(ui.list().map(p => p.name), ['plugins', 'providers', 'gates', 'files'], 'its icon goes with it');
+  assert.deepEqual(ui.list().map(p => p.name), ['plugins', 'providers', 'gates', 'files', 'panels'], 'its icon goes with it');
   await workspacePlugin.teardown!();
 });
 
@@ -309,6 +316,59 @@ test('control-ui: a later registration replaces, and withdrawing it restores the
   assert.deepEqual(notes.map(n => { const { name, operation, registry } = n as Record<string, string>; return [registry, name, operation]; }),
     [['panels', 'gates', 'added'], ['panels', 'gates', 'added'], ['panels', 'p', 'added'], ['panels', 'p', 'removed']]);
   assert.throws(() => ui.register({ name: 'bad', groups: [] } as unknown as Panel), PanelError);
+});
+
+test('control-ui: a hidden panel is not there but for list, and its tools are not called', async () => {
+  const { m, reg, notes, stored } = machine();
+  await plugin.setup!(m);
+  const ui = (m as unknown as { FrontendControlUI: FrontendControlUI }).FrontendControlUI;
+  let listings = 0;
+  reg.set('things', { name: 'things', description: '', inputSchema: { type: 'object' },
+    executor: { async *execute() { listings++; yield { type: 'result', value: { rows: [{ id: 'a', name: 'A' }] } }; } } });
+  ui.register(panel({ name: 'things', title: 'Things', groups: [{ list: { tool: 'things' }, rows: 'rows', item: { id: 'id', fields: [{ path: 'name', as: 'label' }] } }] }) as unknown as Panel);
+  ui.register(panel({ name: 'other', groups: [{ list: { tool: 'things' }, rows: 'rows', item: { id: 'id', fields: [{ path: 'name', as: 'label' }],
+    links: [{ panel: 'things', where: { id: '$selected' } }] } }],
+    verbs: [{ name: 'Pick', input: { which: { prompt: 'Which?', choices: { panel: 'things' } } }, do: 'Pick $input.which' }] }) as unknown as Panel);
+  const exec = async (req: Record<string, unknown>): Promise<{ type: string; value?: unknown; message?: string }> => {
+    let last: unknown;
+    for await (const e of reg.get('control_ui')!.executor.execute(req, { session: { id: 's1' }, signal: new AbortController().signal } as never)) last = e;
+    return last as { type: string; value?: unknown; message?: string };
+  };
+  type Listed = { panels: (Panel & { hidden?: boolean })[]; registered: string[]; shown: string[] };
+
+  notes.length = 0;
+  assert.deepEqual(await exec({ action: 'hide', panel: 'things' }), { type: 'result', value: { panel: 'things', hidden: true } });
+  assert.deepEqual(stored.get('hidden'), ['things'], 'kept in settings, as a list');
+  assert.deepEqual(notes.map(n => (n as { operation: string }).operation), ['removed'], 'gone, to a frontend');
+  await exec({ action: 'hide', panel: 'things' });
+  assert.equal(notes.length, 1, 'hiding it again changes nothing');
+
+  const listed = (await exec({ action: 'list' })).value as Listed;
+  assert.deepEqual(listed.panels.map(p => [p.name, p.hidden]),
+    [['plugins', false], ['providers', false], ['gates', false], ['things', true], ['other', false], ['panels', undefined]],
+    'list names every panel, saying which are hidden; the panels panel last, and not hideable');
+  assert.ok(!listed.shown.includes('things') && listed.shown.includes('other') && listed.shown.includes('panels'));
+
+  listings = 0;
+  assert.equal((await exec({ action: 'view', panel: 'things' })).message, 'No panel "things"');
+  assert.equal(listings, 0, 'its tools are not called');
+  const other = (await exec({ action: 'view', panel: 'other' })).value as PanelView;
+  assert.deepEqual(other.groups[0]!.rows[0]!.links, [], 'nor linked to');
+  assert.deepEqual(other.verbs[0]!.input!.which!.choices, [], 'nor offered as choices');
+  assert.equal((await exec({ action: 'run', panel: 'things', verb: 'groups.0.item.verbs.0', selected: 'a' })).message, 'No panel "things"');
+
+  const cog = (await exec({ action: 'view', panel: 'panels' })).value as PanelView;
+  const verbsOf = (id: string): string[] => cog.groups[0]!.rows.find(r => r.id === id)!.verbs.map(v => v.name);
+  assert.deepEqual([verbsOf('things'), verbsOf('other'), verbsOf('panels')], [['Show'], ['Hide'], []]);
+  assert.deepEqual(cog.groups[0]!.rows.find(r => r.id === 'things')!.fields.map(f => [f.kind, f.styles, f.value]),
+    [['label', ['strike'], 'Things'], ['badge', [], 'hidden'], ['text', [], 'things']]);
+  assert.equal((await exec({ action: 'hide', panel: 'panels' })).type, 'error', 'the panels panel cannot be hidden');
+  assert.equal((await exec({ action: 'hide', panel: 'nonesuch' })).message, 'No panel "nonesuch"');
+
+  const show = cog.groups[0]!.rows.find(r => r.id === 'things')!.verbs[0]!;
+  assert.deepEqual((await exec({ action: 'run', panel: 'panels', verb: show.ref, selected: 'things' })).value, { kind: 'done' });
+  assert.deepEqual(stored.get('hidden'), [], 'stored without it, which overrides an install\'s default');
+  assert.equal(((await exec({ action: 'view', panel: 'things' })).value as PanelView).groups[0]!.rows.length, 1);
 });
 
 test('control-ui: placeholders keep their type in params and are quoted in prompts', () => {

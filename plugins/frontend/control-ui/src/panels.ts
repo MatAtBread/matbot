@@ -1,6 +1,6 @@
 import type { Panel, SectionVerb, TypedCall } from './types.js';
 
-// The panels of what every machine has: plugins, providers and the permission gate. A plugin's own panel is
+// The panels of what every machine has: plugins, providers, the permission gate, and the panels themselves. A plugin's own panel is
 // that plugin's (triggers, workspace and media-query describe theirs). `plugin` and `provider` are in
 // plugin-api, so are typed; `single_turn` and `gate_action` are core's, which this plugin does not depend on,
 // so those calls are named untyped and left to `check`.
@@ -100,4 +100,26 @@ const gates: Panel<TypedCall<'gate_action'>> = {
   ],
 };
 
-export const OWN_PANELS: Panel[] = [plugins, providers, gates];
+// The panel that hides and shows the others, so it cannot be hidden itself: its row is the one without
+// `hidden`, on which neither verb's condition holds. The registry lists it last.
+export const PANELS_PANEL = 'panels';
+
+const panels: Panel<TypedCall> = {
+  name: PANELS_PANEL, title: 'Panels', icon: '⚙️',
+  refresh: ['panels'],
+  groups: [{ list: { tool: 'control_ui', params: { action: 'list' } }, rows: 'panels',
+    item: { id: 'name',
+      fields: [
+        { path: 'title', as: 'label', when: '!hidden' },
+        { path: 'title', as: ['label', 'strike'], when: 'hidden' },
+        { path: 'icon', as: 'id' },
+        { path: 'hidden', as: 'badge', when: 'hidden', title: 'hidden' },
+        { path: 'name', as: 'text', title: 'name' },
+      ],
+      verbs: [
+        { name: 'Show', icon: '👁', when: 'hidden', do: { tool: 'control_ui', params: { action: 'show', panel: '$selected' } } },
+        { name: 'Hide', icon: '⊘', when: 'hidden=false', do: { tool: 'control_ui', params: { action: 'hide', panel: '$selected' } } },
+      ] } }],
+};
+
+export const OWN_PANELS: Panel[] = [plugins, providers, gates, panels];

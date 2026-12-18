@@ -9,7 +9,7 @@ a message with buttons.
 
 A plugin describes its own tools, so its panel comes and goes with it; a supplementary plugin can also
 describe another's, almost as a theme. This plugin describes only what every machine has: plugins,
-providers and permissions ([src/panels.ts](src/panels.ts)). The triggers, workspace and media-query plugins
+providers and permissions, and Panels ⚙️, which hides and shows the others ([src/panels.ts](src/panels.ts)). The triggers, workspace and media-query plugins
 describe their own (Triggers, Files and Attachments, each in its `src/panel.ts`), which are the examples
 to copy.
 
@@ -36,16 +36,32 @@ A registration under a name already registered replaces it; withdrawing it resto
 change is a `RegistryChange` notification with `registry: 'panels'`, on which a frontend lists the panels
 again, so a plugin loaded or unloaded while a page is open adds or takes away its icon.
 
-The `control_ui` tool has four actions:
+The `control_ui` tool has six actions:
 
-- `list`: every panel; `registered`, the tools those panels call that are registered now; and `shown`, the
-  panels a frontend offers (rule 1).
+- `list`: every panel, each with `hidden`; `registered`, the tools the panels not hidden call that are
+  registered now; and `shown`, the panels a frontend offers (rule 1, and not hidden).
+- `hide`, `show`: hide a panel by name, or show it again (see [Hiding a panel](#hiding-a-panel)).
 - `check`: checks a description's structure, and each tool call against the live tool types when
   tool-types is loaded.
 - `view`: one panel resolved for drawing (see [Views](#views-what-a-frontend-draws)).
 - `run`: runs one of a view's verbs.
 
 A frontend needs only `list`, `view` and `run`: it draws views and never reads a description.
+
+### Hiding a panel
+
+A hidden panel is turned off, not merely left undrawn: to `view` and `run` there is no such panel, a link
+to it is not shown, an input whose `choices` are its rows has none, and none of its tools is called. Only
+`list` names it, with `hidden: true`, which is how the Panels panel offers to show it again. Each other
+panel's row in `list` has `hidden: false`; the Panels panel's has no `hidden`, as it cannot be hidden (`hide`
+refuses it), so neither its Show nor its Hide verb holds. The registry lists Panels last.
+
+The names hidden are one list, `hidden`, in this plugin's settings, read on every call: per profile where
+settings are, and kept across restarts. An install can hide some to begin with in `default_settings:`
+(`hidden: [workspace]` under this plugin's name); showing one stores the list without it, which overrides
+that default. Hiding or showing a panel is a `RegistryChange` (`removed` or `added`), so a frontend lists the
+panels again. The `FrontendControlUI` service's `list` and `get` are the whole registry, hidden panels
+included; its `hidden`, `hide` and `show` are what the tool uses.
 
 Contents:
 
@@ -232,15 +248,15 @@ fields with opposite conditions, one with the style and one without.
 
 `view` and `run` apply these, so a frontend gets them without implementing them.
 
-1. A group is shown only if its `list.tool` is registered. A panel is shown if any group is; if none is
-   and `absent` is set, it shows only the `absent` prompt, as a verb.
+1. A group is shown only if its `list.tool` is registered. A panel is shown if it is not hidden and any
+   group is; if none is and `absent` is set, it shows only the `absent` prompt, as a verb.
 2. A verb on an item is an item verb, one on the panel a panel verb, one on a grouping a section verb:
    placement is the only distinction. A verb whose call names an unregistered tool is hidden, as is an
    `each` whose named verb is; a prompt, `{ session }` or `{ file }` verb always shows. A section verb shows on every
    section of its grouping whose `{ key, count }` its `when` holds for, including "(none)" (`key` null):
    `"when": "key"` leaves that one out.
 3. After a verb's call succeeds the frontend asks for the view again. `refresh` is for changes made elsewhere.
-4. A link to an unregistered panel is hidden. A `where` link carries its match count. An `id` link leads to
+4. A link to an unregistered or hidden panel is not shown. A `where` link carries its match count. An `id` link leads to
    a row at any level of the target.
 5. A field whose value is missing, `null` or `""`, or whose `when` does not hold, is not shown.
 6. A failure is shown with its text; a missing tool is "not available". Nothing is retried.

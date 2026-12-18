@@ -184,6 +184,10 @@ export interface CheckReport {
   problems: Problem[];
 }
 
+/** A panel as `control_ui list` reports it: its description, and whether it is hidden. `hidden` is absent from
+ *  the one panel that cannot be hidden, the one that hides and shows the others. */
+export type ListedPanel = Panel & { hidden?: boolean };
+
 export interface Registration {
   /** Take this description back; one it replaced under the same name is current again. */
   withdraw(): void;
@@ -192,7 +196,11 @@ export interface Registration {
 /**
  * Producers register descriptions, consumers (frontends) list them. A later description of a name replaces
  * an earlier one until it is withdrawn, so a supplementary plugin can restyle another's panel, as a theme.
- * Changes are published as a `RegistryChange` with `registry: 'panels'`.
+ * Changes are published as a `RegistryChange` with `registry: 'panels'`, hiding and showing one included.
+ *
+ * `list` and `get` are the registry's whole content. A hidden panel is one the `control_ui` tool treats as not
+ * there: it is not offered, viewed or run, nor linked to or offered as an input's choices, and its tools are
+ * not called; only `control_ui list` names it, as hidden.
  */
 export interface FrontendControlUI {
   /** Refuses a description whose structure is wrong, naming every problem. */
@@ -201,6 +209,13 @@ export interface FrontendControlUI {
   get(name: string): Panel | undefined;
   /** What an author runs: the structure, and each call against the live tool types when they are loaded. */
   check(panel: unknown): Promise<CheckReport>;
+  /** The names of the hidden panels, registered now or not. Read from this plugin's settings each time, so
+   *  they are per profile where settings are. */
+  hidden(): Promise<Set<string>>;
+  /** Hide a registered panel. Refused for the panel that hides and shows the others. */
+  hide(name: string): Promise<void>;
+  /** Show a hidden panel again. */
+  show(name: string): Promise<void>;
 }
 
 declare module '@matatbread/matbot-plugin-api' {
@@ -211,8 +226,12 @@ declare module '@matatbread/matbot-plugin-api' {
     control_ui:
       // `registered`: which of the tools the panels call are registered now, so a frontend outside this process
       // can hide a group, verb or panel whose tool is absent without probing for it.
-      // `shown`: the names of panels with a group whose tool is registered, or an `absent` prompt.
-      | ToolContract<{ panels: Panel[]; registered: string[]; shown: string[] }, { action: 'list' }>
+      // `shown`: the names of panels not hidden with a group whose tool is registered, or an `absent` prompt.
+      // `panels`: every registered panel, hidden or not, each saying which. `registered` and `shown` leave the
+      // hidden ones out, as the other actions do.
+      | ToolContract<{ panels: ListedPanel[]; registered: string[]; shown: string[] }, { action: 'list' }>
+      | ToolContract<{ panel: string; hidden: boolean }, { action: 'show'; panel: string }>
+      | ToolContract<{ panel: string; hidden: boolean }, { action: 'hide'; panel: string }>
       | ToolContract<CheckReport, { action: 'check'; panel: unknown }>
       | ToolContract<PanelView,   { action: 'view'; panel: string; where?: Record<string, string>; group?: string; context?: ViewContext }>
       // `key`, and the view's `where`: the section a section's verb is run on.

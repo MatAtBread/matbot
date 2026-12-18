@@ -93,7 +93,7 @@ plugins/            — one directory per package, flat but for the frontend/pro
       web/         — HTTP+SSE server (node) + in-process (browser)
       telegram/    — Telegram bot frontend
       control-ui/  — FrontendControlUI: a registry of JSON panel descriptions (list a tool's results, act on a
-                     row) that every frontend renders its own way; control_ui list/check/view/run (its README).
+                     row) that every frontend renders its own way; control_ui list/show/hide/check/view/run (its README).
                      Describes the core panels; a plugin describes its own (triggers, workspace, media-query)
       control-ui-types/— the grammar, service and tool types alone, not a plugin (no matbotRuntime): what a
                      plugin describing its panel depends on, by `import type`, so nothing of it loads
