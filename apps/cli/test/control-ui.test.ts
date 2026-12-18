@@ -113,16 +113,17 @@ test('control-ui: view resolves a panel where its tools are, and run runs a verb
     groups: [{ list: { tool: 'things' }, rows: 'entries', by: ['gate', 'effect', 'n'], item: { id: 'id',
       fields: [
         { path: 'subject', as: 'label' }, { path: 'gate', as: 'id' }, { path: 'tags', as: 'badge' },
-        { path: 'gone', as: ['badge', 'strike'], title: 'gone' }, { path: 'effect', as: 'text', when: 'effect=deny', title: 'effect' },
+        { path: 'gone', as: ['badge', 'strike'], title: 'gone' }, { path: 'effect', as: 'text', when: { op: 'eq', field: 'effect', value: 'deny' }, title: 'effect' },
         { path: 'n', as: 'number', title: 'count' },
       ],
       verbs: [
-        { name: 'Only allowed', when: 'effect=allow', do: { tool: 'act', params: { id: '$selected', how: '$row.effect', session: '$session' } }, result: 'said' },
+        { name: 'Only allowed', when: { op: 'eq', field: 'effect', value: 'allow' }, do: { tool: 'act', params: { id: '$selected', how: '$row.effect', session: '$session' } }, result: 'said' },
         { name: 'Ask', do: 'Explain $row.subject' },
         { name: 'Absent', do: { tool: 'missing' } },
       ],
       links: [{ panel: 'things', text: 'Same gate', where: { gate: '$row.gate' } }] } }],
-    verbs: [{ name: 'Choose', input: { which: { prompt: 'Which?', choices: { panel: 'things' } } }, do: 'Pick $input.which' }],
+    verbs: [{ name: 'Choose', input: { which: { prompt: 'Which?', choices: { panel: 'things' } } }, do: 'Pick $input.which' },
+      { name: 'Clear shown', do: { tool: 'act', params: { id: '$visible' } }, result: 'said' }],
   });
   const exec = async (req: Record<string, unknown>): Promise<unknown> => {
     let last: unknown;
@@ -147,6 +148,10 @@ test('control-ui: view resolves a panel where its tools are, and run runs a verb
   assert.deepEqual(view.verbs[0]!.input!.which!.choices, [{ value: 'a', text: '/x' }, { value: 'b', text: '/y' }, { value: 'c', text: 'h' }, { value: 'd', text: 'nameless' }]);
 
   const filtered = await exec({ action: 'view', panel: 'things', where: { gate: 'http' } }) as PanelView;
+  ui.register({ name: 'kept', title: 'Kept', groups: [{ list: { tool: 'things' }, rows: 'entries', when: { op: 'and', clauses: [{ op: 'exists', field: 'gate', value: true }, { op: 'not', clause: { op: 'eq', field: 'gone', value: true } }] },
+    item: { id: 'id', fields: [{ path: 'subject', as: 'label' }] } }] });
+  const kept = await exec({ action: 'view', panel: 'kept' }) as PanelView;
+  assert.deepEqual(kept.groups[0]!.rows.map(r => r.id), ['a', 'b'], 'a group\'s when leaves out the rows it does not hold for');
   assert.deepEqual(filtered.groups[0]!.sections!.map(s => s.key), ['http']);
 
   assert.deepEqual(view.grouping, { options: [{ path: 'gate', label: 'gate', kind: 'id' }, { path: 'effect', label: 'effect', kind: 'text' },
@@ -171,6 +176,10 @@ test('control-ui: view resolves a panel where its tools are, and run runs a verb
     { kind: 'done', message: 'did a as allow in s1' }, '$row is read afresh by listing the verb\'s group');
   assert.deepEqual(await exec({ action: 'run', panel: 'things', verb: 'groups.0.item.verbs.1', selected: 'c' }), { kind: 'prompt', text: 'Explain "h"' });
   assert.deepEqual(await exec({ action: 'run', panel: 'things', verb: 'verbs.0', input: { which: 'b' } }), { kind: 'prompt', text: 'Pick "b"' });
+  const unshown = await exec({ action: 'run', panel: 'things', verb: 'verbs.1' }) as { message?: string };
+  assert.match(String(unshown.message ?? unshown), /no "visible" list/, 'a $visible verb is refused without the list, not run on every row');
+  assert.deepEqual(await exec({ action: 'run', panel: 'things', verb: 'verbs.1', visible: [] }), { kind: 'done', message: 'did  as undefined in undefined' },
+    'an empty list still runs');
   const err = await exec({ action: 'run', panel: 'things', verb: 'groups.0.item.verbs.2', selected: 'a' }) as { message?: string };
   assert.match(String(err.message ?? err), /not registered/);
 });
@@ -198,16 +207,16 @@ test('control-ui: a grouping\'s verbs act on each section: by its key, its rows,
     groups: [{ list: { tool: 'things' }, rows: 'entries', item: { id: 'id',
       fields: [{ path: 'subject', as: ['label', 'color: teal'] }, { path: 'gate', as: 'id' }, { path: 'n', as: 'number' }, { path: 'sid', as: 'session' }],
       verbs: [
-        { name: 'Open conversation', when: 'sid', do: { session: '$row.sid' } },
-        { name: 'Zap', when: '!gone', input: { why: { prompt: 'Why?' } }, do: { tool: 'zap', params: { id: '$selected', why: '$input.why' } } },
-        { name: 'Show', when: 'gate', do: { file: { namespace: 'logs', name: '$row.subject' } } },
+        { name: 'Open conversation', when: { op: 'exists', field: 'sid', value: true }, do: { session: '$row.sid' } },
+        { name: 'Zap', when: { op: 'not', clause: { op: 'eq', field: 'gone', value: true } }, input: { why: { prompt: 'Why?' } }, do: { tool: 'zap', params: { id: '$selected', why: '$input.why' } } },
+        { name: 'Show', when: { op: 'exists', field: 'gate', value: true }, do: { file: { namespace: 'logs', name: '$row.subject' } } },
       ] },
       by: [{ path: 'gate', verbs: [
-        { name: 'Open', when: 'key', do: { session: '$key' } },
+        { name: 'Open', when: { op: 'exists', field: 'key', value: true }, do: { session: '$key' } },
         { name: 'Bulk', do: { tool: 'bulk', params: { ids: '$rows', key: '$key' } }, result: 'said' },
         { name: 'Zap all', do: { each: 'Zap' } },
-        { name: 'Big', when: 'count=2', do: 'Look at $key' },
-        { name: 'Log', when: 'key', do: { file: { namespace: 'logs', name: '$key' } } },
+        { name: 'Big', when: { op: 'eq', field: 'count', value: 2 }, do: 'Look at $key' },
+        { name: 'Log', when: { op: 'exists', field: 'key', value: true }, do: { file: { namespace: 'logs', name: '$key' } } },
       ] }, 'n'] }],
   });
   const exec = async (req: Record<string, unknown>): Promise<unknown> => {
@@ -264,13 +273,13 @@ test('control-ui: the structure check names each problem where it is', () => {
   assert.deepEqual(at(panel({ verbs: [{ name: 'v', do: 'Install $input.spec' }] })), ['verbs.0.do'], 'an undeclared input');
   assert.deepEqual(at(panel({ verbs: [{ name: 'v', input: { spec: { prompt: '?' } }, do: 'Install $input.spec for $$5' }] })), []);
   assert.deepEqual(at(panel({ verbs: [{ name: 'v', do: 'Pay $amount' }] })), ['verbs.0.do'], 'a stray $');
-  assert.deepEqual(at(panel({ groups: [{ list: { tool: 't' }, rows: 'a[0]', item: { ...item, fields: [{ path: 'x', as: 'fancy', when: 'a=' }] } }] })),
+  assert.deepEqual(at(panel({ groups: [{ list: { tool: 't' }, rows: 'a[0]', item: { ...item, fields: [{ path: 'x', as: 'fancy', when: { op: 'eq', field: 'a', value: '' } }] } }] })),
     ['groups.0.rows', 'groups.0.item.fields.0.as']);
   assert.deepEqual(at(panel({ groups: [{ list: { tool: 't' }, rows: '', by: ['gate', 'a.b'], item }, { list: { tool: 't' }, rows: '', by: [''], item },
     { list: { tool: 't' }, rows: '', by: 'gate', item }, { list: { tool: 't' }, rows: '', by: [], item }] })),
     ['groups.1.by.0', 'groups.2.by', 'groups.3.by'], 'a list of paths, never the row itself');
-  assert.deepEqual(at(panel({ groups: [{ list: { tool: 't' }, rows: '', item: { ...item, fields: [{ path: 'x', as: 'badge', when: '!' }] } }] })),
-    ['groups.0.item.fields.0.when']);
+  assert.deepEqual(at(panel({ groups: [{ list: { tool: 't' }, rows: '', item: { ...item, fields: [{ path: 'x', as: 'badge', when: '!x' }] } }] })),
+    ['groups.0.item.fields.0.when'], 'a condition is a filter, not the old string form');
   const fields = (...fs: unknown[]): Record<string, unknown> => panel({ groups: [{ list: { tool: 't' }, rows: '', item: { ...item, fields: fs } }] });
   assert.deepEqual(at(fields({ path: 'x', as: ['label', 'strike', 'error'] }, { path: 'y', as: ['text'] })), []);
   assert.deepEqual(at(fields({ path: 'x', as: ['strike'] }, { path: 'y', as: ['label', 'id'] }, { path: 'z', as: ['label', 'bold'] }, { path: 'w', as: 'strike' })),
@@ -280,8 +289,16 @@ test('control-ui: the structure check names each problem where it is', () => {
   assert.deepEqual(at(fields({ path: 'x', as: ['badge', 'color: red; background: url(x)'] }, { path: 'y', as: ['badge', 'color: red', 'color: blue'] },
     { path: 'z', as: ['badge', 'background: red'] })),
     ['groups.0.item.fields.0.as', 'groups.0.item.fields.1.as', 'groups.0.item.fields.2.as'], 'a colour is one CSS colour, and nothing more');
-  assert.deepEqual(at(fields({ path: 'x', as: 'label', when: '!rt=$runtime' }, { path: 'y', as: 'label', when: 'rt=$selected' })),
-    ['groups.0.item.fields.1.when'], 'a condition compares with what is known without a row');
+  assert.deepEqual(at(fields({ path: 'x', as: 'label', when: { op: 'not', clause: { op: 'arrayContains', field: 'rt', value: '$runtime' } } },
+    { path: 'y', as: 'label', when: { op: 'arrayContains', field: 'rt', value: '$selected' } })),
+    ['groups.0.item.fields.1.when.value'], 'a condition compares with what is known without a row');
+  assert.deepEqual(at(fields({ path: 'x', as: 'label', when: { op: 'and', clauses: [{ op: 'exists', field: 'a', value: true }, { op: 'or', clauses: [{ op: 'eq', field: 'c', value: '$runtime' }, { op: 'eq', field: 'b', value: 3 }] }] } })), []);
+  assert.deepEqual(at(fields({ path: 'x', as: 'label', when: { op: 'and', clauses: [] } },
+    { path: 'y', as: 'label', when: { op: 'or', clauses: [{ op: 'exists', field: 'a', value: true }, { op: 'not', clause: { op: 'truthy', field: 'b' } }] } },
+    { path: 'z', as: 'label', when: { op: 'not', clause: { op: 'eq', field: 'b', value: null } } },
+    { path: 'v', as: 'label', when: { op: 'or', clauses: [{ op: 'eq', field: 'c', value: '$session' }, { op: 'in', field: 'c', value: ['a', '$row.x'] }] } })),
+    ['groups.0.item.fields.0.when.clauses', 'groups.0.item.fields.1.when.clauses.1.clause.op', 'groups.0.item.fields.2.when.clause.value',
+     'groups.0.item.fields.3.when.clauses.1.value'], 'a filter is checked as a store query is, and each placeholder where it sits');
 
   const verbed = { ...item, fields: [{ path: 'name', as: 'label' }, { path: 'n', as: 'number' }],
     verbs: [{ name: 'Del', do: { tool: 't', params: { id: '$selected' } } }, { name: 'Ask', do: 'Explain $selected' }] };
@@ -383,14 +400,19 @@ test('control-ui: placeholders keep their type in params and are quoted in promp
   assert.deepEqual(bindParams({ ids: '$visible', one: ['$selected'], t: '$row.invoke.tool', lit: '$$selected', n: 3 }, b),
     { ids: ['x', 'y'], one: ['a"b'], t: 'bash', lit: '$selected', n: 3 });
   assert.equal(bindPrompt('Remove $selected, not $$5 ($input.spec)', b), 'Remove "a\\"b", not $5 ("pkg")');
-  assert.equal(holds({ effect: 'deny' }, 'effect=deny'), true);
-  assert.equal(holds({ enabled: false }, '!enabled'), true);
-  assert.equal(holds({}, 'enabled'), false);
-  assert.equal(holds({ effect: 'deny' }, '!effect=deny'), false);
-  assert.equal(holds({ rt: ['node', 'browser'] }, 'rt=browser'), true, 'membership in an array');
-  assert.equal(holds({ rt: ['browser'] }, '!rt=$runtime', { runtime: 'node' }), true);
-  assert.equal(holds({ rt: ['node'] }, '!rt=$runtime', { runtime: 'node' }), false);
-  assert.equal(holds({ price: '$5' }, 'price=$$5'), true);
+  const eq = (field: string, value: string | number | boolean) => ({ op: 'eq', field, value }) as const;
+  assert.equal(holds({ effect: 'deny' }, eq('effect', 'deny')), true);
+  assert.equal(holds({ count: 2 }, eq('count', '2')), false, 'type-strict, as in a store query');
+  assert.equal(holds({}, { op: 'not', clause: eq('enabled', true) }), true, 'absent is not true');
+  assert.equal(holds({ configuredVia: null }, { op: 'exists', field: 'configuredVia', value: false }), true, 'null is missing');
+  assert.equal(holds({}, { op: 'neq', field: 'name', value: '' }), false, 'neq never holds for a missing value');
+  const runs = { op: 'arrayContains', field: 'rt', value: '$runtime' } as const;
+  assert.equal(holds({ rt: ['node', 'browser'] }, runs, { runtime: 'node' }), true);
+  assert.equal(holds({ rt: ['browser'] }, { op: 'not', clause: runs }, { runtime: 'node' }), true);
+  assert.equal(holds({ rt: ['node'] }, runs), false, 'a placeholder with nothing to bind: the condition does not hold');
+  assert.equal(holds({ rt: ['node'] }, { op: 'not', clause: runs }), false, 'not even negated');
+  assert.equal(holds({ price: '$5' }, eq('price', '$$5')), true);
+  assert.equal(holds({ b: 1 }, { op: 'or', clauses: [eq('a', 1), { op: 'and', clauses: [eq('b', 1), { op: 'exists', field: 'c', value: false }] }] }), true);
 });
 
 test('control-ui: check type-checks each call against the live tool types', { timeout: 120000 }, async () => {

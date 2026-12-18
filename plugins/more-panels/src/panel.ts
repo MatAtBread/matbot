@@ -12,9 +12,9 @@ import type {} from '@matatbread/matbot-function-tools';
 const description: Field = { path: 'description', as: 'text', title: 'description' };
 const source:      Field = { path: 'definition',  as: 'code', title: 'source' };
 
-const unchecked:  Field = { path: 'definedUnchecked', as: ['badge', 'strike'], when: 'definedUnchecked', title: 'never type-checked' };
-const elsewhere:  Field = { path: 'checkedElsewhere', as: ['badge', 'error'],  when: 'checkedElsewhere', title: 'checked elsewhere' };
-const shadowedBy: Field = { path: 'shadowedBy',      as: ['badge', 'error'],  when: 'shadowedBy',      title: 'shadowed by' };
+const unchecked:  Field = { path: 'definedUnchecked', as: ['badge', 'strike'], when: { op: 'exists', field: 'definedUnchecked', value: true }, title: 'never type-checked' };
+const elsewhere:  Field = { path: 'checkedElsewhere', as: ['badge', 'error'],  when: { op: 'exists', field: 'checkedElsewhere', value: true }, title: 'checked elsewhere' };
+const shadowedBy: Field = { path: 'shadowedBy',      as: ['badge', 'error'],  when: { op: 'exists', field: 'shadowedBy', value: true },      title: 'shadowed by' };
 
 const list = { tool: 'tool_function', params: { action: 'list' } } as const;
 
@@ -35,7 +35,7 @@ export const functionsPanel: Panel<TypedCall> = {
           { path: 'name', as: 'label' },
           { path: 'tools', as: 'badge', title: 'exported tools' },
           unchecked, elsewhere,
-          { path: 'shadowed', as: ['code', 'error'], when: 'shadowed', title: 'shadowed tools' },
+          { path: 'shadowed', as: ['code', 'error'], when: { op: 'exists', field: 'shadowed', value: true }, title: 'shadowed tools' },
           source,
         ] } },
     { label: 'Session functions', list, rows: 'sessionFunctions',

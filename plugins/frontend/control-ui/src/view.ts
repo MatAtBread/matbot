@@ -80,7 +80,7 @@ export class Resolver {
     const listed = resolve(await this.call(g.list, this.base), g.rows);
     if (listed === undefined || listed === null) return [];
     if (!Array.isArray(listed)) throw new Error(`${JSON.stringify(g.rows)} is not a list in this result`);
-    return listed;
+    return g.when === undefined ? listed : listed.filter(r => holds(r, g.when, this.base));
   }
 
   /** A panel's top-level rows, for what a link counts and a choice offers. */
@@ -255,6 +255,8 @@ export class Resolver {
     if (!verb || typeof verb !== 'object' || typeof verb.name !== 'string' || verb.do === undefined || (section && typeof entry !== 'object'))
       throw new Error(`No verb at ${JSON.stringify(ref)} in panel ${JSON.stringify(panel.name)}`);
     if (!this.verbShown(verb, g?.item)) throw new Error(`${verb.name}: its tool is not registered`);
+    // Unbound, `$visible` would pass a tool no list at all, which a tool may read as "every one".
+    if (req.visible === undefined && uses(verb, 'visible')) throw new Error(`${verb.name}: no "visible" list of the rows shown`);
     const b: Bindings = {
       ...this.base,
       ...(req.selected !== undefined ? { selected: req.selected } : {}),
@@ -332,7 +334,7 @@ export class Resolver {
   }
 }
 
-function uses(v: Verb | SectionVerb, name: 'row' | 'rows'): boolean {
+function uses(v: Verb | SectionVerb, name: 'row' | 'rows' | 'visible'): boolean {
   const strings: string[] = [];
   const walk = (x: unknown): void => {
     if (typeof x === 'string') strings.push(x);

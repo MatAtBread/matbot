@@ -101,8 +101,11 @@ churn and less likely to affect a consumer who doesn't use them.
   `control-ui-types`, which a plugin describing its own panel depends on by `import type`: types alone, never
   loaded, and not a plugin. A typed panel names any tool it calls whose contract is not in scope
   (`Panel<TypedCall<'some_tool'>>`), and every other call is held to its contract. A view is grouped as asked (a date, size or
-  number orders the rows instead), and lists the groupings the panel offers. It describes plugins, providers
-  and permissions itself; a section of permissions clears all of its own. Its last panel, Panels ⚙️, hides and
+  number orders the rows instead), and lists the groupings the panel offers. A field, verb or group has a
+  condition, `when`, which is a store query's `Filter` tested against the row by core's own evaluator (so
+  control-ui peer-depends on core); a group's leaves out the rows it does not hold for. A verb that uses
+  `$visible` is refused when no list of the rows shown is given. It describes plugins (Available lists only
+  those not configured), providers (by adapter or endpoint) and permissions itself; a section of permissions clears all of its own. Its last panel, Panels ⚙️, hides and
   shows the others (`control_ui hide` / `show`): a hidden panel is not offered, viewed, run, linked to or
   offered as choices, and its tools are not called; only `control_ui list` names it, as hidden. The names
   hidden are a list, `hidden`, in control-ui's settings.
@@ -115,8 +118,8 @@ churn and less likely to affect a consumer who doesn't use them.
   Attachments), registered while control-ui is loaded and withdrawn when the plugin is. `media_action query`
   reports each file's `name` and `namespace`, what the file store finds it by, so a reader opens an attachment
   as it opens any file. A file or attachment
-  opens the conversation it came from, as does a section of them by conversation, which can also delete all
-  of its rows.
+  opens the conversation it came from, as does a section of them by conversation; a section of files can also
+  delete all of its rows.
   See plugins/frontend/control-ui/README.md.
 - **`media-query`: no longer depends on core.** It reads attachments from `services.FileStore` and names
   their namespace itself, so it peer-depends on `plugin-api` alone.

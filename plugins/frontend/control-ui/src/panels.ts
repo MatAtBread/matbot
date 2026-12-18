@@ -35,35 +35,35 @@ const plugins: Panel<TypedCall> = {
           { name: 'Retry', icon: '↻', do: 'Reload the plugin $selected' },
           { name: 'Remove', icon: '×', do: 'Remove the plugin $selected' },
         ] } },
-    { label: 'Available', list: { tool: 'plugin', params: { action: 'discover_local' } }, rows: '',
+    // A configured plugin is listed under Loaded or Failed already.
+    { label: 'Available', list: { tool: 'plugin', params: { action: 'discover_local' } }, rows: '', when: { op: 'exists', field: 'configuredVia', value: false },
       item: { id: 'specifier',
         fields: [
-          { path: 'name', as: 'label', when: 'matbotRuntime=$runtime' },
-          { path: 'name', as: ['label', 'strike'], when: '!matbotRuntime=$runtime', title: 'cannot run here' },
+          { path: 'name', as: 'label', when: { op: 'arrayContains', field: 'matbotRuntime', value: '$runtime' } },
+          { path: 'name', as: ['label', 'strike'], when: { op: 'not', clause: { op: 'arrayContains', field: 'matbotRuntime', value: '$runtime' } }, title: 'cannot run here' },
           { path: 'version', as: 'badge' },
-          { path: 'configuredVia', as: 'badge', when: 'configuredVia', title: 'configured' },
-          { path: 'matbotRuntime', as: 'badge', when: '!matbotRuntime=$runtime' },
+          { path: 'matbotRuntime', as: 'badge', when: { op: 'not', clause: { op: 'arrayContains', field: 'matbotRuntime', value: '$runtime' } } },
           { path: 'description', as: 'text' },
         ],
-        verbs: [{ name: 'Add', icon: '+', when: '!configuredVia', do: 'Add the plugin $selected' }] } },
+        verbs: [{ name: 'Add', icon: '+', when: { op: 'arrayContains', field: 'matbotRuntime', value: '$runtime' }, do: 'Add the plugin $selected' }] } },
   ],
   verbs: [{ name: 'Install', icon: '+', input: { spec: { prompt: 'Package name, path or URL' } },
             do: 'Install the plugin $input.spec' }],
 };
 
-// Grouped by adapter, the one long field. An alias's row is its target's, under its own name: it shows the
+// Grouped by adapter, the one long field, or by endpoint. An alias's row is its target's, under its own name: it shows the
 // target's model and names the target; a profile names its aliases.
 const providers: Panel<TypedCall<'single_turn'>> = {
   name: 'providers', title: 'Providers', icon: '🤖',
-  groups: [{ list: { tool: 'provider', params: { action: 'list' } }, rows: 'providers', by: ['module'],
+  groups: [{ list: { tool: 'provider', params: { action: 'list' } }, rows: 'providers', by: ['module', 'endpoint'],
     item: { id: 'name',
       fields: [
         { path: 'name', as: 'label' },
         { path: 'model', as: 'id' },
         { path: 'aliases', as: 'badge', title: 'alias' },
-        { path: 'alias', as: 'badge', when: 'module', title: 'alias of' },
-        { path: 'alias', as: ['badge', 'error'], when: '!module', title: 'alias of a missing profile' },
-        { path: 'hasCredentials', as: 'badge', when: '!hasCredentials', title: 'no key' },
+        { path: 'alias', as: 'badge', when: { op: 'exists', field: 'module', value: true }, title: 'alias of' },
+        { path: 'alias', as: ['badge', 'error'], when: { op: 'exists', field: 'module', value: false }, title: 'alias of a missing profile' },
+        { path: 'hasCredentials', as: 'badge', when: { op: 'not', clause: { op: 'eq', field: 'hasCredentials', value: true } }, title: 'no key' },
         { path: 'endpoint', as: 'text', title: 'endpoint' },
         { path: 'parameters', as: 'code', title: 'parameters' },
       ],
@@ -86,10 +86,10 @@ const gates: Panel<TypedCall<'gate_action'>> = {
       fields: [
         { path: 'subject', as: 'label' },
         { path: 'gate', as: 'id' },
-        { path: 'effect', as: ['badge', 'color: green'], when: 'effect=allow' },
-        { path: 'effect', as: ['badge', 'color: red'], when: 'effect=deny' },
-        { path: 'session', as: 'badge', when: 'session', title: 'this session' },
-        { path: 'inMemory', as: 'badge', when: 'inMemory', title: 'until restart' },
+        { path: 'effect', as: ['badge', 'color: green'], when: { op: 'eq', field: 'effect', value: 'allow' } },
+        { path: 'effect', as: ['badge', 'color: red'], when: { op: 'eq', field: 'effect', value: 'deny' } },
+        { path: 'session', as: 'badge', when: { op: 'exists', field: 'session', value: true }, title: 'this session' },
+        { path: 'inMemory', as: 'badge', when: { op: 'eq', field: 'inMemory', value: true }, title: 'until restart' },
       ],
       verbs: [{ name: 'Clear', icon: '×', do: { tool: 'gate_action', params: { action: 'clear', ids: ['$selected'] } }, result: 'message' }] } }],
   verbs: [
@@ -110,15 +110,15 @@ const panels: Panel<TypedCall> = {
   groups: [{ list: { tool: 'control_ui', params: { action: 'list' } }, rows: 'panels',
     item: { id: 'name',
       fields: [
-        { path: 'title', as: 'label', when: '!hidden' },
-        { path: 'title', as: ['label', 'strike'], when: 'hidden' },
+        { path: 'title', as: 'label', when: { op: 'not', clause: { op: 'eq', field: 'hidden', value: true } } },
+        { path: 'title', as: ['label', 'strike'], when: { op: 'eq', field: 'hidden', value: true } },
         { path: 'icon', as: 'id' },
-        { path: 'hidden', as: 'badge', when: 'hidden', title: 'hidden' },
+        { path: 'hidden', as: 'badge', when: { op: 'eq', field: 'hidden', value: true }, title: 'hidden' },
         { path: 'name', as: 'text', title: 'name' },
       ],
       verbs: [
-        { name: 'Show', icon: '👁', when: 'hidden', do: { tool: 'control_ui', params: { action: 'show', panel: '$selected' } } },
-        { name: 'Hide', icon: '⊘', when: 'hidden=false', do: { tool: 'control_ui', params: { action: 'hide', panel: '$selected' } } },
+        { name: 'Show', icon: '👁', when: { op: 'eq', field: 'hidden', value: true }, do: { tool: 'control_ui', params: { action: 'show', panel: '$selected' } } },
+        { name: 'Hide', icon: '⊘', when: { op: 'eq', field: 'hidden', value: false }, do: { tool: 'control_ui', params: { action: 'hide', panel: '$selected' } } },
       ] } }],
 };
 

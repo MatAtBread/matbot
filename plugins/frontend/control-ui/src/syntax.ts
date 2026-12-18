@@ -1,4 +1,9 @@
-// The three string syntaxes of a description, for the checker and for any frontend written in TypeScript.
+import { StoreQueryError, type Filter } from '@matatbread/matbot-plugin-api';
+import { compileFilter, validateQuery } from '@matatbread/matbot-core/storage-base';
+import type { Cond } from './types.js';
+
+// A description's string syntaxes (paths and placeholders) and its conditions, for the checker and for any frontend
+// written in TypeScript.
 
 export function resolve(value: unknown, path: string): unknown {
   if (path === '') return value;
@@ -14,38 +19,62 @@ export function validPath(path: string): boolean {
   return path === '' || path.split('.').every(k => k !== '' && !/[[\]\s$]/.test(k));
 }
 
-export interface ParsedCond { path: string; negate: boolean; equals?: string }
-
 // A condition's value may be one of these: what the frontend knows without a row.
 export const COND_TOKENS: ReadonlySet<TokenName> = new Set(['runtime', 'session', 'profile']);
 
-export function parseCond(cond: string): ParsedCond | undefined {
-  const negate = cond.startsWith('!');
-  const body = negate ? cond.slice(1) : cond;
-  const eq = body.indexOf('=');
-  const path = eq >= 0 ? body.slice(0, eq) : body;
-  if (path === '' || !validPath(path)) return undefined;
-  if (eq < 0) return { path, negate };
-  const equals = body.slice(eq + 1);
-  if (equals.startsWith('$') && !equals.startsWith('$$')) {
-    const t = wholeToken(equals);
-    if (!t || !COND_TOKENS.has(t.name)) return undefined;
+type Leaf = Exclude<Filter, { op: 'and' | 'or' | 'not' }>;
+
+// Each `value` with its placeholder bound, or undefined when one has nothing to bind.
+function bindCond(f: Filter, b: Bindings): Filter | undefined {
+  switch (f.op) {
+    case 'and': case 'or': {
+      const clauses = f.clauses.map(c => bindCond(c, b));
+      return clauses.every(c => c !== undefined) ? { op: f.op, clauses: clauses as Filter[] } : undefined;
+    }
+    case 'not': { const clause = bindCond(f.clause, b); return clause && { op: 'not', clause }; }
+    default: {
+      const one = (v: unknown): unknown => {
+        if (typeof v !== 'string') return v;
+        const t = wholeToken(v);
+        return t ? bound(t, b) : v.startsWith('$$') ? v.slice(1) : v;
+      };
+      const value = Array.isArray(f.value) ? f.value.map(one) : one(f.value);
+      if (value === undefined || value === null || (Array.isArray(value) && value.some(v => v === undefined || v === null))) return undefined;
+      return { ...f, value } as Leaf;
+    }
   }
-  return { path, negate, equals };
 }
 
-/** `path=value` is string equality, or membership when the path holds an array. */
-export function holds(row: unknown, cond: string | undefined, b: Bindings = {}): boolean {
+/** Why `cond` is not a condition, `at` naming where in it; undefined when it is one. */
+export function condProblem(cond: unknown, at: string): { at: string; message: string } | undefined {
+  try { validateQuery({ where: cond as Filter }); }
+  catch (e) {
+    if (!(e instanceof StoreQueryError)) throw e;
+    return { at: at + e.pointer.replace(/^\/where/, '').replace(/\//g, '.'), message: e.message };
+  }
+  const stray = (f: Filter, here: string): { at: string; message: string } | undefined => {
+    switch (f.op) {
+      case 'and': case 'or': for (const [i, c] of f.clauses.entries()) { const p = stray(c, `${here}.clauses.${i}`); if (p) return p; } return undefined;
+      case 'not': return stray(f.clause, `${here}.clause`);
+      default: {
+        const bad = (Array.isArray(f.value) ? f.value : [f.value]).find(v => {
+          if (typeof v !== 'string' || !v.startsWith('$') || v.startsWith('$$')) return false;
+          const t = wholeToken(v);
+          return !t || !COND_TOKENS.has(t.name);
+        });
+        return bad === undefined ? undefined
+          : { at: `${here}.value`, message: `${JSON.stringify(bad)}: a condition's value may be $runtime, $session or $profile, the placeholders known without a row` };
+      }
+    }
+  };
+  return stray(cond as Filter, at);
+}
+
+/** Whether a row satisfies the condition. One whose placeholder has nothing to bind does not hold. */
+export function holds(row: unknown, cond: Cond | undefined, b: Bindings = {}): boolean {
   if (cond === undefined) return true;
-  const c = parseCond(cond);
-  if (!c) return false;
-  const v = resolve(row, c.path);
-  if (c.equals === undefined) return c.negate ? !v : !!v;
-  const t = wholeToken(c.equals);
-  const want = t ? bound(t, b) : c.equals.startsWith('$$') ? c.equals.slice(1) : c.equals;
-  const match = want !== undefined && want !== null
-    && (Array.isArray(v) ? v.some(e => String(e) === String(want)) : v !== undefined && v !== null && String(v) === String(want));
-  return c.negate ? !match : match;
+  const f = bindCond(cond, b);
+  return f !== undefined && compileFilter(f)(row);
 }
 
 export interface Bindings {

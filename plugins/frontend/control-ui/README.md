@@ -117,6 +117,7 @@ interface Group {
   label?: string;
   list:   Call;                  // always a tool call: its result is parsed
   rows:   Path;                  // the array in the result ("" = the result itself)
+  when?:  Cond;                  // a row is in the group only when this holds of it
   by?:    (Path | GroupBy)[];    // what the rows can be grouped by, a section per value (a date, size or number
                                  // field orders them instead, largest first); the first is the default
   item:   Item;
@@ -211,17 +212,22 @@ expressions. A missing key resolves to undefined. Arrays appear only at `rows`.
 
 ### Cond
 
-| Form | Holds when |
-|---|---|
-| `"path"` | the value is truthy |
-| `"!path"` | the value is falsy |
-| `"path=value"` | the value equals `value` as a string, or, when it is an array, contains it |
-| `"!path=value"` | the above does not hold |
+A condition is a store query's `Filter` (plugin-api's `store-query.ts`), tested against the row by core's
+own evaluator, with the same meaning it has in a `where`. Comparisons are type-strict, null and a missing
+value are one state that only `exists` tests, and a `field` is one key, or an array of keys for a nested one.
 
-The value may be `$runtime`, `$session` or `$profile`, the placeholders known without a row:
-`"!matbotRuntime=$runtime"` holds for a plugin that cannot run here. There is no `&&`: a verb that needs
-two conditions is a sign the panel is outgrowing the format. A style that depends on the row is two
-fields with opposite conditions, one with the style and one without.
+| Wanted | Condition |
+|---|---|
+| present | `{ "op": "exists", "field": "sessionId", "value": true }` |
+| missing or null | `{ "op": "exists", "field": "configuredVia", "value": false }` |
+| a non-empty string | `{ "op": "neq", "field": "name", "value": "" }` (`neq` never holds for a missing value) |
+| a boolean flag set | `{ "op": "eq", "field": "hidden", "value": true }` |
+| not set, or absent | `{ "op": "not", "clause": { "op": "eq", "field": "hidden", "value": true } }` |
+| in an array | `{ "op": "arrayContains", "field": "matbotRuntime", "value": "$runtime" }` |
+
+A `value` may be `$runtime`, `$session` or `$profile`, the placeholders known without a row; a condition
+whose placeholder has nothing to bind does not hold. `and`, `or` and `not` combine conditions. A style that
+depends on the row is two fields with opposite conditions, one with the style and one without.
 
 ### Placeholders
 
@@ -254,7 +260,7 @@ fields with opposite conditions, one with the style and one without.
    placement is the only distinction. A verb whose call names an unregistered tool is hidden, as is an
    `each` whose named verb is; a prompt, `{ session }` or `{ file }` verb always shows. A section verb shows on every
    section of its grouping whose `{ key, count }` its `when` holds for, including "(none)" (`key` null):
-   `"when": "key"` leaves that one out.
+   `"when": { "op": "exists", "field": "key", "value": true }` leaves that one out.
 3. After a verb's call succeeds the frontend asks for the view again. `refresh` is for changes made elsewhere.
 4. A link to an unregistered or hidden panel is not shown. A `where` link carries its match count. An `id` link leads to
    a row at any level of the target.
@@ -298,7 +304,7 @@ conversation) or a `file`. An `each` verb carries the inputs of the verb it name
 
 `control_ui run` takes `{ panel, verb, selected?, input?, visible?, key?, where?, context? }`, where
 `verb` is the `ref` the view gave, `selected` the row's id (an item verb), `visible` the ids of the rows the
-frontend shows now (a panel verb), and `key` the section's key with the view's `where` (a section verb). A
+frontend shows now (a panel verb; one using `$visible` is refused without it, though `[]` runs), and `key` the section's key with the view's `where` (a section verb). A
 verb using `$row` gets the row afresh, by listing its group; a section verb using `$rows`, or `each`, gets
 the section's rows the same way. It returns one of:
 

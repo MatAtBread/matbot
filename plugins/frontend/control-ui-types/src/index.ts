@@ -1,4 +1,4 @@
-import type { ToolContract, ToolContracts } from '@matatbread/matbot-plugin-api';
+import type { Filter, ToolContract, ToolContracts } from '@matatbread/matbot-plugin-api';
 
 // The grammar of control-ui's README, and its service and tool. Types alone: a plugin describing its own panels
 // imports them with `import type`, which compiles to nothing, so this package is never loaded and depends on
@@ -6,8 +6,8 @@ import type { ToolContract, ToolContracts } from '@matatbread/matbot-plugin-api'
 
 /** Dot-separated keys into a value; `""` is the value itself. */
 export type Path = string;
-/** `"path"` (truthy), `"!path"` (falsy), or `"path=value"` (string-equal). */
-export type Cond = string;
+/** A store query's filter, tested in memory against a row. A `value` may be `$runtime`, `$session` or `$profile`. */
+export type Cond = Filter;
 
 /** A tool call as a description carries it: any tool, checked when the description is. */
 export interface Call {
@@ -43,6 +43,7 @@ export interface Group<C extends Call = Call> {
   label?: string;
   list:   C;
   rows:   Path;
+  when?:  Cond;                   // a row is in the group only when this holds of it
   by?:    (Path | GroupBy<C>)[];  // what the rows can be grouped by, a section per value (a date, size or
                                   // number: ordered by, largest first); the first is the default
   item:   Item<C>;

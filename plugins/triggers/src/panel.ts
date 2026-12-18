@@ -10,15 +10,15 @@ export const triggersPanel: Panel<TypedCall> = {
     item: { id: 'id',
       fields: [
         { path: 'invoke.tool', as: 'label' },
-        { path: 'enabled', as: 'badge', when: '!enabled', title: 'disabled' },
+        { path: 'enabled', as: 'badge', when: { op: 'not', clause: { op: 'eq', field: 'enabled', value: true } }, title: 'disabled' },
         { path: 'id', as: 'id' },
         { path: 'conditions', as: 'code' },
         { path: 'invoke.params', as: 'code' },
         { path: 'updatedAt', as: 'date' },
       ],
       verbs: [
-        { name: 'Disable', icon: '⏸', when: 'enabled',  do: { tool: 'trigger_action', params: { action: 'disable', id: '$selected' } } },
-        { name: 'Enable',  icon: '▶', when: '!enabled', do: { tool: 'trigger_action', params: { action: 'enable',  id: '$selected' } } },
+        { name: 'Disable', icon: '⏸', when: { op: 'eq', field: 'enabled', value: true },  do: { tool: 'trigger_action', params: { action: 'disable', id: '$selected' } } },
+        { name: 'Enable',  icon: '▶', when: { op: 'not', clause: { op: 'eq', field: 'enabled', value: true } }, do: { tool: 'trigger_action', params: { action: 'enable',  id: '$selected' } } },
         { name: 'Remove',  icon: '×', do: { tool: 'trigger_action', params: { action: 'remove', id: '$selected' } } },
         { name: 'Change',  icon: '✎', input: { how: { prompt: 'What should change?' } },
           do: 'Change the trigger $selected (it calls $row.invoke.tool): $input.how' },

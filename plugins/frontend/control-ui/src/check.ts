@@ -1,6 +1,6 @@
 import type { ToolTypeIndex } from '@matatbread/matbot-plugin-api';
 import type { CheckReport, Problem } from './types.js';
-import { parseCond, scan, validPath, wholeToken, type TokenName } from './syntax.js';
+import { condProblem, scan, validPath, wholeToken, type TokenName } from './syntax.js';
 
 const KINDS  = new Set(['label', 'id', 'text', 'badge', 'date', 'size', 'number', 'code', 'session']);
 const STYLES = new Set(['error', 'strike']);
@@ -42,8 +42,9 @@ class Checker {
   }
 
   cond(o: Rec, at: string): void {
-    const v = this.str(o, 'when', at, false);
-    if (v !== undefined && !parseCond(v)) this.fail(`${at}.when`, `${JSON.stringify(v)} is not a condition: "path", "!path", "path=value" or "!path=value", where value may be $runtime, $session or $profile`);
+    if (o['when'] === undefined) return;
+    const p = condProblem(o['when'], `${at}.when`);
+    if (p) this.fail(p.at, p.message);
   }
 
   tokens(text: string, at: string, scope: Scope, whole: boolean): void {
@@ -190,6 +191,7 @@ class Checker {
       this.str(g, 'label', ga, false);
       this.call(g.list, `${ga}.list`, LIST);
       this.path(g, 'rows', ga, true, true);
+      this.cond(g, ga);
       if (g.by !== undefined) {
         if (!Array.isArray(g.by) || g.by.length === 0) this.fail(`${ga}.by`, 'must be a list of paths, or { path, verbs }, to group by, the first the default');
         else g.by.forEach((b: unknown, j) => {
