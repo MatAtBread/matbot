@@ -9,10 +9,23 @@ filled**, and **Bug fixes** cover `core` (the contract consumers depend on);
 **Optional** covers new or updated plugins, frontends, and apps — more likely to
 churn and less likely to affect a consumer who doesn't use them.
 
-## Unreleased
+## 0.6.1
+
+### Breaking changes
+
+- **`register` takes a `RegistrableKey`: every `MatbotServices` key but a derived one** (`FileStore`, below).
+  A call naming a key is unaffected; a generic forwarder typed `<K extends keyof MatbotServices>` narrows to
+  `RegistrableKey`. A host that builds a `MatbotMachine` without `assembleMachine` adds `FileStore`.
 
 ### API gaps filled
 
+- **`services.FileStore`: the file area of the `StorageBackend` in force, under its interface's name.** The same
+  object as `services.files`. A file store is now written `implements ImplementationOf<'FileStore'>`, as the
+  in-repo backends are: `ImplementationOf<'MediaStore'>` is the same type and still compiles, but names a
+  role the store may never play. `FileStore` is *derived* (`DerivedKeys`, kept at run time by `DERIVED_KEYS`
+  in `/host`): it changes only with the backend, so `register('FileStore', …)` is refused. A backend swap or
+  `mounted.invalidate('StorageBackend')` remounts it too, announcing `FileStore` on the bus beside
+  `StorageBackend`, and `registeredBy('FileStore')` names the backend's holder.
 - **`provider list` names each profile's aliases.** A profile's row carries `aliases`, the aliases that run on
   it, so a reader sees what removing it would break without pairing rows up. Every host gets it from
   `providerRows`.
@@ -69,26 +82,6 @@ churn and less likely to affect a consumer who doesn't use them.
   tool calls had no `gate`, so any tool that asks one (`plugin add`, a panel's Delete) failed with
   "ctx.gate is not a function". They now meet the gate as the server's tool route does: nobody is asked, a
   standing answer decides, and the answer is held against the same `#http` session.
-
-## 0.6.1
-
-### Breaking changes
-
-- **`register` takes a `RegistrableKey`: every `MatbotServices` key but a derived one** (`FileStore`, below).
-  A call naming a key is unaffected; a generic forwarder typed `<K extends keyof MatbotServices>` narrows to
-  `RegistrableKey`. A host that builds a `MatbotMachine` without `assembleMachine` adds `FileStore`.
-
-### API gaps filled
-
-- **`services.FileStore`: the file area of the `StorageBackend` in force, under its interface's name.** The same
-  object as `services.files`. A file store is now written `implements ImplementationOf<'FileStore'>`, as the
-  in-repo backends are: `ImplementationOf<'MediaStore'>` is the same type and still compiles, but names a
-  role the store may never play. `FileStore` is *derived* (`DerivedKeys`, kept at run time by `DERIVED_KEYS`
-  in `/host`): it changes only with the backend, so `register('FileStore', …)` is refused. A backend swap or
-  `mounted.invalidate('StorageBackend')` remounts it too, announcing `FileStore` on the bus beside
-  `StorageBackend`, and `registeredBy('FileStore')` names the backend's holder.
-
-### Optional
 
 Fixes for Windows, each a path written with `\` where `/` was expected, or a name Windows does not allow:
 
