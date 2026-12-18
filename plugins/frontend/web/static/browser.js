@@ -353,7 +353,7 @@ function makeInProcessTransport(services) {
   // One turn on a session made for it (mirror server.ts POST /ephemeral): its events, with the `prompt`
   // events makePromptFn injects into its hub, to its end. Ending the iteration stops the turn.
   async function* ephemeral(body, signal) {
-    const eph = services.ephemeral?.();
+    const eph = services.ephemeral?.({ transient: true });
     if (eph === undefined) throw new Error('This installation offers no ephemeral runs.');
     const sessionId = crypto.randomUUID();
     const traceId   = crypto.randomUUID();

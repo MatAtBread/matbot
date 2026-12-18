@@ -1074,8 +1074,8 @@ test('a session lifetime is offered only where there is a session someone works 
   ]);
   assert.deepEqual(await labels(NOWHERE), ['Deny', 'Always deny', 'Allow', 'Always allow "@x/foo"', 'Always allow every plugin.add']);
   assert.deepEqual(await labels({ session: HTTP_TOOL_SESSION }), await labels(NOWHERE), 'a door sentinel is not a session');
-  assert.deepEqual(await labels({ session: 'offer-1', ephemeral: true }), await labels(NOWHERE),
-                   'an ephemeral run\'s session is gone when the run ends (#135)');
+  assert.deepEqual(await labels({ session: 'offer-1', transient: true }), await labels(NOWHERE),
+                   'a transient run\'s session is gone when the run ends (#135)');
   assert.deepEqual(await labels({ session: 'offer-1' }, { lifetimes: ['session'] }),
                    ['Deny', 'Deny for this session', 'Allow', 'Allow "@x/foo" for this session']);
 

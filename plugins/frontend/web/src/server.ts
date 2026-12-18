@@ -61,7 +61,8 @@ export interface WebServerDeps {
    *  reads it from `GET /ui-config` and derives its own idle deadline, rather than hardcoding a number
    *  that had to be kept consistent with this one by hand. */
   heartbeatMs?:   number;
-  /** A private run for `POST /ephemeral` (`MatbotRuntime.ephemeral`). Absent ⇒ that route answers 501. */
+  /** A private run for `POST /ephemeral` (`MatbotRuntime.ephemeral`, `transient`: each session is made for its
+   *  turn). Absent ⇒ that route answers 501. */
   ephemeral?:     () => EphemeralRun | undefined;
 }
 

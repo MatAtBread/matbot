@@ -74,7 +74,7 @@ function boot() {
     const wrapped = Object.assign(Object.create(own) as Store<Session>, {
       set: async (id: string, v: Session) => { if (!sessions.includes(id)) sessions.push(id); return own.set(id, v); },
     });
-    return { sessions: wrapped, run: createSessionRunner({ ...deps, store: wrapped, ephemeral: true }) };
+    return { sessions: wrapped, run: createSessionRunner({ ...deps, store: wrapped, transient: true }) };
   };
   const web = createWebServer({
     store, run, notifier, tools: registry, heartbeatMs: 60, ephemeral,
@@ -136,7 +136,7 @@ test('an ephemeral turn asks down its own stream, is answered as a session is, a
     assert.equal(seen.at(-1)?.type, 'done');
     assert.deepEqual(sessions, [sessionId], 'held in the run\'s own store');
     assert.equal(docs.size, before, 'nothing written to the machine\'s');
-    assert.equal(contexts[0]?.ephemeral, true, 'the gate is told the session will not come back');
+    assert.equal(contexts[0]?.transient, true, 'the gate is told the session will not come back');
   } finally { await web.close(); }
 });
 

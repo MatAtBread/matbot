@@ -127,11 +127,13 @@ export interface PermissionContext {
    */
   readonly turn?: string;
   /**
-   * The session is held only for the run that made it (`MatbotRuntime.ephemeral`) and is gone when the run
-   * ends. Its id never comes back, so a policy offers no `session` lifetime here: that answer would be a
-   * one-time answer dressed as a session grant, and it would leave an entry nobody can reach.
+   * The session was made for the run that holds it, under an id nothing else holds, and is gone when the run
+   * ends (`MatbotRuntime.ephemeral` with `transient`). Its id never comes back, so a policy offers no `session`
+   * lifetime here: that answer would be a one-time answer dressed as a session grant, and it would leave an
+   * entry nobody can reach. Not every ephemeral run's: a sub-turn's is a private copy under its caller's id,
+   * and a session answer given there holds for the caller.
    */
-  readonly ephemeral?: true;
+  readonly transient?: true;
 }
 
 /** The {@link PermissionContext.session} of a tool called directly over HTTP (`POST /tools/:name`): one fixed

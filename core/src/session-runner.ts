@@ -53,8 +53,8 @@ export interface SessionRunnerDeps {
   files?:          FileStore;
   // Only for a runner over a store the machine's appender cannot reach — see `MatbotRuntime.ephemeral`.
   appender?:       SessionAppender;
-  // Only for an ephemeral run's runner: its sessions are gone when the run ends (`PermissionContext.ephemeral`).
-  ephemeral?:      true;
+  // Only for a transient ephemeral run's runner: its sessions are made for it (`PermissionContext.transient`).
+  transient?:      true;
   // Set only for a parallel turn's runner, whose whole life falls inside the hold of the pump that
   // admitted it (that pump waits for its parallel turns before it releases). So this runner's pump takes
   // no hold of its own. Taking one would gain nothing, since nothing deferred can land while the outer
@@ -475,7 +475,7 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
                   ...(deps.workdir       !== undefined ? { workdir:       deps.workdir       } : {}),
                   ...(deps.files         !== undefined ? { files:         deps.files         } : {}),
                   ...(deps.appender      !== undefined ? { appender:      deps.appender      } : {}),
-                  ...(deps.ephemeral     !== undefined ? { ephemeral:     deps.ephemeral     } : {}),
+                  ...(deps.transient     !== undefined ? { transient:     deps.transient     } : {}),
                   ...(permissionGate     !== undefined ? { permissionGate                    } : {}),
                   ...(deps.vault         !== undefined ? { vault:         deps.vault         } : {}),
                   ...(head.prompt        !== undefined ? { prompt:        head.prompt        } : {}),

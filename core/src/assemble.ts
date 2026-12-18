@@ -418,7 +418,7 @@ export function assembleMachine(opts: AssembleOptions): AssembledMachine {
     get run() { return runner; },
     ephemeral(opts) {
       const store = new MemoryStore<Session>();
-      return { sessions: store, run: makeRunner(store, { ...opts, ephemeral: true }) };
+      return { sessions: store, run: makeRunner(store, opts) };
     },
     hooks,
     tools,
@@ -443,9 +443,9 @@ export function assembleMachine(opts: AssembleOptions): AssembledMachine {
   };
 
   // Services a plugin registers after boot are resolved live, per turn.
-  const makeRunner = (store: Store<Session>, extra?: { appender?: SessionAppender; announce?: true; ephemeral?: true }): SessionRunner => createSessionRunner({
+  const makeRunner = (store: Store<Session>, extra?: { appender?: SessionAppender; announce?: true; transient?: true }): SessionRunner => createSessionRunner({
     store,
-    ...(extra?.ephemeral !== undefined ? { ephemeral: extra.ephemeral } : {}),
+    ...(extra?.transient !== undefined ? { transient: extra.transient } : {}),
     ...(extra?.appender !== undefined ? { appender: extra.appender } : {}),
     ...(extra?.announce !== undefined ? { notifier: () => services.Notifier } : {}),
     resolveProvider,
