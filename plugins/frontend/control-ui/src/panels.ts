@@ -91,7 +91,14 @@ const gates: Panel<TypedCall<'gate_action'>> = {
         { path: 'session', as: 'badge', when: { op: 'exists', field: 'session', value: true }, title: 'this session' },
         { path: 'inMemory', as: 'badge', when: { op: 'eq', field: 'inMemory', value: true }, title: 'until restart' },
       ],
-      verbs: [{ name: 'Clear', icon: '×', do: { tool: 'gate_action', params: { action: 'clear', ids: ['$selected'] } }, result: 'message' }] } }],
+      verbs: [
+        { name: 'Clear', icon: '×', when: { op: 'eq', field: 'effect', value: 'allow' },
+          do: { tool: 'gate_action', params: { action: 'clear', ids: ['$selected'] } }, result: 'message' },
+        // Forgetting a denial asks a person (`gate_action.forget-denial`), which a tool call from here cannot:
+        // so the model makes the call, in a turn of its own, and its question is put to whoever clicked.
+        { name: 'Clear', icon: '×', when: { op: 'eq', field: 'effect', value: 'deny' }, ephemeral: true,
+          do: 'Call gate_action with { "action": "clear", "ids": [$selected] } and say in one sentence what it reported.' },
+      ] } }],
   verbs: [
     { name: 'Clear shown', icon: '×', do: { tool: 'gate_action', params: { action: 'clear', ids: '$visible' } }, result: 'message' },
     { name: 'Session answers', icon: '⚙',

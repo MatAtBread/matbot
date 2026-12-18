@@ -218,12 +218,12 @@ function corsHeaders(origin: string): Record<string, string> {
   };
 }
 
-// The single interactive prompt implementation is the SSE round-trip built per-submit (see the
-// `/sessions/:id/submit` handler): it parks on `pendingPrompts` and is answered via
+// The single interactive prompt implementation is the SSE round-trip built per turn (see the
+// `/sessions/:id/submit` and `/ephemeral` handlers): it parks on `pendingPrompts` and is answered via
 // `POST /sessions/:id/prompt`. The direct tool-invocation endpoints (`/tools/:name`,
 // `/stream/tools/:name`) have no session and no answer channel, so they CANNOT prompt
-// interactively — a known, deliberate blind spot. Any UI flow that needs to ask the user
-// something must drive the tool through `/submit` instead. This fallback makes that boundary
+// interactively. A UI flow that needs to ask the user something drives the tool through a turn instead:
+// `/submit` for one in a conversation, `/ephemeral` for one that belongs to none (a panel's `ephemeral` verb). This fallback makes that boundary
 // explicit: take the default if one was offered, otherwise fail loudly rather than hang. It is the shared
 // `defaultingPrompt`, not a copy, because that identity is how a gate further down knows nobody is here: a
 // tool forwarding this context to another (`control_ui run`) hands it on as the callee's channel.

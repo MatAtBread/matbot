@@ -92,6 +92,9 @@ export interface Verb<C extends Call = Call> {
   do:      C | string | OpenSession | OpenFile;
   result?: Path;
   url?:    Path;
+  /** A prompt's: submit it as a turn of its own, on a session made for it and gone when it ends, rather than to
+   *  the open conversation. For an act that belongs to no conversation but needs a person to answer a gate. */
+  ephemeral?: true;
 }
 
 // `when` is tested against the section as { key, count }.
@@ -166,7 +169,7 @@ export interface PanelView {
 
 /** What running a verb came to: a prompt for the frontend to submit, a URL, a conversation or a file to open, or done. */
 export type RunOutcome =
-  | { kind: 'prompt'; text: string }
+  | { kind: 'prompt'; text: string; ephemeral?: true }
   | { kind: 'open'; url: string }
   | { kind: 'session'; id: string }
   | { kind: 'file'; namespace: string; name: string }

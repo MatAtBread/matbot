@@ -121,6 +121,9 @@ class Checker {
         this.fail(`${at}.do.each`, `${JSON.stringify(name)} must call a tool, and open nothing, to be run on each row`);
     }
     else this.call(d, `${at}.do`, scope);
+    if (v.ephemeral !== undefined && (v.ephemeral !== true || typeof d !== 'string')) {
+      this.fail(`${at}.ephemeral`, 'must be true, on a prompt: only a prompt runs as a turn of its own');
+    }
     this.path(v, 'result', at, false, true);
     this.path(v, 'url', at, false, true);
   }

@@ -169,6 +169,15 @@ churn and less likely to affect a consumer who doesn't use them.
   tool calls had no `gate`, so any tool that asks one (`plugin add`, a panel's Delete) failed with
   "ctx.gate is not a function". They now meet the gate as the server's tool route does: nobody is asked, a
   standing answer decides, and the answer is held against the same `#http` session.
+- **`control-ui`: a prompt verb can run as a turn of its own (`ephemeral: true`), and Permissions → Clear on a
+  denial is one** (#135). `run` returns `{ kind: 'prompt', text, ephemeral: true }`, and a frontend submits
+  the prompt on a session made for it, not to the open conversation, so its gate asks whoever clicked.
+  Forgetting a denial asks (`gate_action.forget-denial`), and a tool call from a panel has nobody to ask, so
+  Clear on a denial always said the denial was kept. Clear on an allow stays a direct call. The structure
+  check refuses `ephemeral` on anything but a prompt.
+- **`frontend-web`: an `ephemeral` verb runs on `POST /ephemeral` with the provider selected**, its question
+  floating over the page and its reply shown as the panel's status. A verb's button is disabled while its
+  call is in flight, for every verb, so a second click starts nothing.
 - **`frontend-web`: `POST /ephemeral` runs one turn on a session made for it** (#135). `{ content, provider }`
   starts the turn on `services.ephemeral()`: no conversation context, held in memory, gone when it ends. Its
   events, questions included, stream back on the request, starting with `{ type: 'ephemeral', sessionId }`.

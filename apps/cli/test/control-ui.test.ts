@@ -76,6 +76,27 @@ test('control-ui: a plugin describes its own panel, registered on the mount and 
   await workspacePlugin.teardown!();
 });
 
+test('control-ui: a prompt may run as a turn of its own, and nothing else may (#135)', async () => {
+  const verb = (v: Record<string, unknown>) => panel({ verbs: [{ name: 'V', ...v }] });
+  assert.deepEqual(at(verb({ do: 'Do it', ephemeral: true })), []);
+  assert.deepEqual(at(verb({ do: { tool: 't' }, ephemeral: true })), ['verbs.0.ephemeral'], 'a call has nobody to ask either way');
+  assert.deepEqual(at(verb({ do: 'Do it', ephemeral: false })), ['verbs.0.ephemeral']);
+
+  const { m, reg } = machine({ Vault: {} });
+  await plugin.setup!(m);
+  const ui = (m as unknown as { FrontendControlUI: FrontendControlUI }).FrontendControlUI;
+  reg.set('t', { name: 't', description: '', inputSchema: { type: 'object' }, executor: { async *execute() { yield { type: 'result', value: { rows: [] } }; } } });
+  ui.register({ name: 'e', title: 'E', groups: [{ list: { tool: 't' }, rows: 'rows', item }],
+    verbs: [{ name: 'Alone', do: 'Clear it', ephemeral: true }, { name: 'Here', do: 'Say it' }] });
+  const run = async (ref: string): Promise<unknown> => {
+    let last: unknown;
+    for await (const e of reg.get('control_ui')!.executor.execute({ action: 'run', panel: 'e', verb: ref }, { session: { id: 's1' }, signal: new AbortController().signal } as never)) last = e;
+    return (last as { value?: unknown }).value;
+  };
+  assert.deepEqual(await run('verbs.0'), { kind: 'prompt', text: 'Clear it', ephemeral: true });
+  assert.deepEqual(await run('verbs.1'), { kind: 'prompt', text: 'Say it' });
+});
+
 test('control-ui-types is types alone: every file compiles to nothing, so it is never loaded', () => {
   const dir = join(import.meta.dirname, '../../../plugins/frontend/control-ui-types/src');
   const api = new API();
