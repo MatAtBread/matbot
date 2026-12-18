@@ -3,7 +3,6 @@ import type {
   FileMetaData, Filter, MatbotMachine, MatbotPluginSpec, SortSpec, StoreQuery, Tool, ToolContext, ToolContract, ToolExecutor,
   ToolResultOf,
 } from '@matatbread/matbot-plugin-api';
-import { MEDIA_NAMESPACE } from '@matatbread/matbot-core';
 import { describeMedia } from './panel.js';
 
 export { mediaPanel } from './panel.js';
@@ -40,6 +39,8 @@ declare module '@matatbread/matbot-plugin-api' {
 export const DEFAULT_LIMIT = 50;
 export const MAX_LIMIT     = 500;
 
+// Where core writes what a person attached: a name by convention, like a store's.
+const MEDIA_NAMESPACE = 'session-media';
 const NEWEST_FIRST: SortSpec[] = [{ field: 'createdAt', dir: 'desc' }];
 
 // What the person called it is `originalName`; `name` is the store's key, which is the id on every backend.
@@ -67,11 +68,7 @@ export function createMediaActionTool(services: MatbotMachine): Tool<ToolResultO
         yield { type: 'error', message: `Unknown action "${String(action)}". Expected: query, delete.`, failure: 'invalid' };
         return;
       }
-      const store = services.MediaStore;
-      if (store === undefined) {
-        yield { type: 'error', message: 'No media store is registered, so there is no session media.', failure: 'unavailable' };
-        return;
-      }
+      const store = services.FileStore;
       if (action === 'delete') {
         const { id } = rest as { id?: unknown };
         if (typeof id !== 'string' || id === '') {

@@ -68,7 +68,7 @@ test('a storage plugin opened at startup and then displaced is reported as displ
   for await (const ev of about.executor.execute({}, ctx)) if (ev.type === 'result') value = ev.value as never;
   assert.equal(value?.services.StorageBackend, sqlite);
   assert.equal(value?.services.Vault, '(host)');
-  assert.equal(value?.services.MediaStore, '(host)');
+  assert.equal(value?.services.MediaStore, undefined, 'attachments are files: no service of their own');
   assert.equal(value?.services.SessionAppender, '(host)', 'a registry-held service is listed too');
 
   // Withdrawn, the machine is back on the host's own backend, which profiles partitions again.

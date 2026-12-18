@@ -6,7 +6,7 @@ import {
   MAX_MEDIA_BYTES_PER_SESSION, TEXT_INLINE_BYTES, withFailure,
 } from '@matatbread/matbot-core';
 import type {
-  Session, Store, MediaStore, FileHandle, FileFilter, ProviderAdapter, ProviderConfig,
+  Session, Store, FileStore, FileHandle, FileFilter, ProviderAdapter, ProviderConfig,
   CompletionEvent, PipelineEvent, Principal, Message, MessageContent, MimeType, UserContent,
 } from '@matatbread/matbot-core';
 import { createAlsPrincipalCarrier } from '@matatbread/matbot-host-node';
@@ -17,7 +17,7 @@ installUsageCarrier(createAlsUsageCarrier());
 
 // The mirror of model-content.test.ts. There a TOOL hands the model something to look at, wire-only in
 // both directions. Here a PERSON attaches it: bytes arrive by value at the submission boundary, are
-// written to a MediaStore and replaced with a `file-ref` before anything is enqueued, and the runner
+// written to a FileStore and replaced with a `file-ref` before anything is enqueued, and the runner
 // resolves them back onto the outgoing copy newest-first inside a byte budget. What the two share is
 // the invariant these tests exist to hold: no base64 ever reaches a session document.
 
@@ -37,7 +37,7 @@ function memStore(seed: Session): Store<Session> {
 
 interface Held { meta: Omit<FileHandle, 'stream'>; bytes: Uint8Array }
 
-function memMediaStore(): MediaStore & { held: Map<string, Held> } {
+function memFileStore(): FileStore & { held: Map<string, Held> } {
   const held = new Map<string, Held>();
   const handle = (h: Held): FileHandle => ({ ...h.meta, stream: async function *() { yield h.bytes; } });
   return {
@@ -90,19 +90,19 @@ function capturingProvider(seen: Message[][]): ProviderAdapter {
   };
 }
 
-function makeRunner(store: Store<Session>, adapter: ProviderAdapter, media: MediaStore | undefined) {
+function makeRunner(store: Store<Session>, adapter: ProviderAdapter, media: FileStore | undefined) {
   const config: ProviderConfig = { name: 'fake', module: 'fake', model: 'fake' };
   return createSessionRunner({
     store,
     resolveProvider: async () => ({ adapter, config }),
-    mediaStore:      () => media,
+    ...(media ? { files: media } : {}),
     loadPlugin:      async () => { throw new Error('loadPlugin unused'); },
     unloadPlugin:    async () => false,
   });
 }
 
 async function submit(
-  store: Store<Session>, adapter: ProviderAdapter, media: MediaStore | undefined,
+  store: Store<Session>, adapter: ProviderAdapter, media: FileStore | undefined,
   sid: string, content: UserContent[],
 ): Promise<PipelineEvent[]> {
   const view = await makeRunner(store, adapter, media).open({
@@ -131,7 +131,7 @@ function b64png(byteLength: number): string {
 test('an attached image reaches the model and never reaches the store', { timeout: 15000 }, async () => {
   const session = createSession();
   const store   = memStore(session);
-  const media   = memMediaStore();
+  const media   = memFileStore();
   const seen: Message[][] = [];
 
   await submit(store, capturingProvider(seen), media, session.id,
@@ -163,7 +163,7 @@ test('an attached image reaches the model and never reaches the store', { timeou
 test('an already-uploaded file-ref is passed through untouched', { timeout: 15000 }, async () => {
   const session = createSession();
   const store   = memStore(session);
-  const media   = memMediaStore();
+  const media   = memFileStore();
   // As an upload-in-advance leg would write it: the same `sessionId` + namespace `ingestMedia` sets on
   // every put of its own. Those two fields are what the boundary checks a caller-supplied ref against.
   const handle  = await media.put(undefined, 'image/png' as MimeType,
@@ -184,7 +184,7 @@ test('an already-uploaded file-ref is passed through untouched', { timeout: 1500
 test('media resolves newest-first, and what does not fit degrades to its ref', { timeout: 20000 }, async () => {
   const session = createSession();
   const store   = memStore(session);
-  const media   = memMediaStore();
+  const media   = memFileStore();
 
   // Three turns, each attaching ~4MB — two fit the 8MB budget, the oldest does not.
   const big = b64png(4 * 1024 * 1024);
@@ -211,7 +211,7 @@ test('media resolves newest-first, and what does not fit degrades to its ref', {
 test('an oversized attachment is refused at the boundary, naming the file', { timeout: 20000 }, async () => {
   const session = createSession();
   const store   = memStore(session);
-  const media   = memMediaStore();
+  const media   = memFileStore();
   const huge    = b64png(MAX_MEDIA_BYTES_PER_FILE + 1024);
 
   await assert.rejects(
@@ -236,7 +236,7 @@ test('an oversized attachment is refused at the boundary, naming the file', { ti
 test('the session media quota counts media, not every file tagged with the session', { timeout: 20000 }, async () => {
   const session = createSession();
   const store   = memStore(session);
-  const media   = memMediaStore();
+  const media   = memFileStore();
 
   // A workspace file in the same store, tagged with this session, filling the media quota on its own.
   // Counted, it refuses every subsequent attachment for the life of the session.
@@ -254,7 +254,7 @@ test('the session media quota counts media, not every file tagged with the sessi
 test('a file that is not the type it claims is refused before it can poison the session', { timeout: 20000 }, async () => {
   const session = createSession();
   const store   = memStore(session);
-  const media   = memMediaStore();
+  const media   = memFileStore();
 
   // The case that actually bit in testing: a 69-byte placeholder named .pdf. It sails past the size and
   // quota checks, reaches Anthropic, and 400s — mid-turn, after the message is persisted. The `file-ref`
@@ -277,7 +277,7 @@ test('a file that is not the type it claims is refused before it can poison the 
 test('a real file passes, and an unsniffable type is not guessed at', { timeout: 20000 }, async () => {
   const session = createSession();
   const store   = memStore(session);
-  const media   = memMediaStore();
+  const media   = memFileStore();
 
   // A genuine PNG header, and a text file — whose bytes we know nothing about and must NOT refuse.
   await submit(store, capturingProvider([]), media, session.id, [
@@ -287,7 +287,7 @@ test('a real file passes, and an unsniffable type is not guessed at', { timeout:
   assert.equal(media.held.size, 2, 'both accepted — the check refuses only what it KNOWS is wrong');
 });
 
-test('with no MediaStore, text is unaffected and an attachment says why', { timeout: 15000 }, async () => {
+test('with no FileStore, text is unaffected and an attachment says why', { timeout: 15000 }, async () => {
   const session = createSession();
   const store   = memStore(session);
   const seen: Message[][] = [];
@@ -305,7 +305,7 @@ test('with no MediaStore, text is unaffected and an attachment says why', { time
 test('an image-only first turn still gets a title', { timeout: 15000 }, async () => {
   const session = createSession();
   const store   = memStore(session);
-  const media   = memMediaStore();
+  const media   = memFileStore();
 
   await submit(store, capturingProvider([]), media, session.id, [image(PNG, 'holiday.png')]);
 
@@ -316,7 +316,7 @@ test('an image-only first turn still gets a title', { timeout: 15000 }, async ()
 test('a file-ref the session does not own is refused, and never confirms the id exists', { timeout: 20000 }, async () => {
   const session = createSession();
   const store   = memStore(session);
-  const media   = memMediaStore();
+  const media   = memFileStore();
 
   // `UserContent` admits `file-ref` so an upload-in-advance leg can skip the rewrite — which makes the
   // `fileId` the CLIENT's word about which bytes to send, and the resolver inlines what it is handed.
@@ -359,7 +359,7 @@ test('a file-ref the session does not own is refused, and never confirms the id 
 test('an image type no endpoint decodes is refused rather than routed to an arm that 400s', { timeout: 20000 }, async () => {
   const session = createSession();
   const store   = memStore(session);
-  const media   = memMediaStore();
+  const media   = memFileStore();
 
   // The iPhone case: a `<input type="file">` given `image/*` hands back HEIC from the camera roll. It
   // would be stored, become a persisted `file-ref`, and then 400 the request on THIS turn and every
@@ -396,7 +396,7 @@ test('the per-file cap is the residency window, so nothing is accepted that coul
 
   const session = createSession();
   const store   = memStore(session);
-  const media   = memMediaStore();
+  const media   = memFileStore();
   const seen: Message[][] = [];
 
   // Just inside it: accepted AND resolved onto the wire, which is the property the equality buys.
@@ -410,7 +410,7 @@ test('the per-file cap is the residency window, so nothing is accepted that coul
 test('a durable fold onto a message carrying media survives onto the wire', { timeout: 20000 }, async () => {
   const session = createSession();
   const store   = memStore(session);
-  const media   = memMediaStore();
+  const media   = memFileStore();
   const seen: Message[][] = [];
 
   // Session media is resolved ONCE, before the round loop. A raced screen verdict folds durable
@@ -430,7 +430,7 @@ test('a durable fold onto a message carrying media survives onto the wire', { ti
   const view = await createSessionRunner({
     store,
     resolveProvider: async () => ({ adapter: capturingProvider(seen), config }),
-    mediaStore:      () => media,
+    ...(media ? { files: media } : {}),
     hooks,
     loadPlugin:      async () => { throw new Error('loadPlugin unused'); },
     unloadPlugin:    async () => false,
@@ -477,7 +477,7 @@ test('media the provider refuses is withdrawn, and the model is told why', { tim
   const store   = memStore(session);
   const seen: Message[][] = [];
 
-  const events = await submit(store, mediaRefusingProvider(seen), memMediaStore(), session.id,
+  const events = await submit(store, mediaRefusingProvider(seen), memFileStore(), session.id,
     [{ type: 'text', text: 'what is this?' }, image(PNG, 'cat.png')]);
 
   assert.equal(seen.length, 2, 'sent as is, then once more without the media');
@@ -500,7 +500,7 @@ test('a refusal the media did not cause still ends the turn, after one try witho
   const store   = memStore(session);
   const seen: Message[][] = [];
 
-  const events = await submit(store, mediaRefusingProvider(seen, true), memMediaStore(), session.id,
+  const events = await submit(store, mediaRefusingProvider(seen, true), memFileStore(), session.id,
     [{ type: 'text', text: 'what is this?' }, image(PNG, 'cat.png')]);
 
   assert.equal(seen.length, 2, 'nothing left to withdraw, so no third request');
@@ -511,7 +511,7 @@ test('a refusal the media did not cause still ends the turn, after one try witho
 test('a refused request with no media is an error at once', { timeout: 15000 }, async () => {
   const session = createSession();
   const seen: Message[][] = [];
-  const events = await submit(memStore(session), mediaRefusingProvider(seen, true), memMediaStore(), session.id,
+  const events = await submit(memStore(session), mediaRefusingProvider(seen, true), memFileStore(), session.id,
     [{ type: 'text', text: 'hello' }]);
   assert.equal(seen.length, 1);
   assert.ok(events.some(e => e.type === 'error'));
@@ -527,7 +527,7 @@ test('a long text attachment is excerpted on the wire, with the id that reads th
   const line = '#10=CARTESIAN_POINT(\'\',(0.,0.,0.));\r\n';
   const body = line.repeat(Math.ceil((TEXT_INLINE_BYTES + 1) / line.length));
 
-  await submit(store, capturingProvider(seen), memMediaStore(), session.id, [file(body, 'Base.step')]);
+  await submit(store, capturingProvider(seen), memFileStore(), session.id, [file(body, 'Base.step')]);
 
   const user = seen[0]!.find(m => m.role === 'user')!;
   const texts = user.content.flatMap(c => c.type === 'text' ? [c.text] : []);
@@ -541,7 +541,7 @@ test('a long text attachment is excerpted on the wire, with the id that reads th
 test('text within the limit goes whole, and a long binary is left to the adapter', { timeout: 15000 }, async () => {
   const session = createSession();
   const seen: Message[][] = [];
-  await submit(memStore(session), capturingProvider(seen), memMediaStore(), session.id,
+  await submit(memStore(session), capturingProvider(seen), memFileStore(), session.id,
     [file('x'.repeat(TEXT_INLINE_BYTES), 'small.step'), file(new Uint8Array(TEXT_INLINE_BYTES + 1), 'big.bin')]);
   const docs = seen[0]!.find(m => m.role === 'user')!.content.filter(c => c.type === 'document');
   assert.deepEqual(docs.map(d => d.name), ['small.step', 'big.bin']);
@@ -551,14 +551,14 @@ test('an excerpt spends what it sends, leaving the budget to what is sent whole'
   const session = createSession();
   const seen: Message[][] = [];
   const half = MEDIA_RESIDENCY_BYTES / 2 + 1;
-  await submit(memStore(session), capturingProvider(seen), memMediaStore(), session.id,
+  await submit(memStore(session), capturingProvider(seen), memFileStore(), session.id,
     [file('x\n'.repeat(half / 2), 'a.log'), image(b64png(half), 'photo.png')]);
   assert.ok(seen[0]!.find(m => m.role === 'user')!.content.some(c => c.type === 'image'));
 });
 
 test('an attachment with nothing on the wire is said to be missing, not merely named', { timeout: 20000 }, async () => {
   const session = createSession();
-  const media = memMediaStore();
+  const media = memFileStore();
   const store = memStore(session);
   await submit(store, capturingProvider([]), media, session.id, [image(PNG, 'cat.png')]);
   media.held.clear();

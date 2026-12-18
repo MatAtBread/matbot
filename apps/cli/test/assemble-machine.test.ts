@@ -64,25 +64,8 @@ test('a StorageBackend swap lands at the edge, and unregistering reverts to the 
   assert.equal((await store.get('a'))?.v, 'on boot', 'back on the host\'s own backend');
 });
 
-test('the media store is a swap-member: a registered one is used, and unregistering reverts to the host file area', async t => {
-  const { services } = await machine(t);
-  const media = services.MediaStore;
-  assert.ok(media, 'the host file area is the media store out of the box');
-  await media.put(undefined, 'image/png', bytes('host'), { namespace: 'session-media' });
-
-  const replacement = new MemoryFileStore();
-  await replacement.put(undefined, 'image/png', bytes('elsewhere'), { namespace: 'session-media', sessionId: 's1' });
-  await services.register('MediaStore', replacement);
-  assert.deepEqual((await media.query({})).items.map(f => f.sessionId), ['s1'], 'the captured reference follows the registration');
-
-  services.unregister('MediaStore');
-  const back = (await media.query({})).items;
-  assert.equal(back.length, 1);
-  assert.equal(back[0]?.sessionId, undefined, 'back on the host\'s file area');
-});
-
 test('core supplies the query a file store leaves out, from its listing; a store\'s own query is its answer', async t => {
-  const { services } = await machine(t);
+  const { services, other } = await machine(t);
   const files = services.files;
   assert.ok(files);
   await files.put('a.txt', 'text/plain', bytes('a'), { namespace: 'workspace' });
@@ -99,8 +82,10 @@ test('core supplies the query a file store leaves out, from its listing; a store
 
   const own = { items: [], total: 42 };
   class Searching extends MemoryFileStore { async query() { return own; } }
-  await services.register('MediaStore', new Searching());
-  assert.equal(await services.MediaStore?.query({}), own);
+  (other as { fileStore: unknown }).fileStore = new Searching();
+  await services.register('StorageBackend', other);
+  await quiesced();
+  assert.equal(await files.query({}), own);
 });
 
 // `FileStore` is derived: it names the file area of the backend in force, and changes only with it.

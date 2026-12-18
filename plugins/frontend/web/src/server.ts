@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type {
-  MatbotPlugin, Principal, Session, Store, Tool, ToolRegistry, FileStore, MediaStore, Vault,
+  MatbotPlugin, Principal, Session, Store, Tool, ToolRegistry, FileStore, Vault,
   FormField, PromptFn, SessionRunner, WatchVisibility, VisibilityQuery, FilePartition, SteeringMode,
   Notifier, Notification, UserContent, MimeType, MediaRejectedError, PermissionGate, PipelineEvent, SessionPrompter,
 } from '@matatbread/matbot-core';
@@ -44,11 +44,6 @@ export interface WebServerDeps {
    *  resolves the `~<partition>` segment of a `GET /files/` URL back to the area those bytes were written
    *  to. Absent ⇒ one undivided file area, and the segment (if any) is moot. */
   filePartition?: () => FilePartition | undefined;
-  /** Where session media lives, for `GET /media/:id`. A thunk for the same reason as the two above: a
-   *  plugin may register a different medium after this frontend sets up, and capturing the value would
-   *  pin the render route to whatever was there at boot. Absent ⇒ the route 404s and history renders the
-   *  filename chip with no thumbnail; the turn itself is unaffected. */
-  mediaStore?:    () => MediaStore | undefined;
   /** The notification bus this frontend both publishes to (a session created over HTTP) and subscribes
    *  to (the firehose). */
   notifier:       Notifier;
@@ -1143,7 +1138,7 @@ export function createWebServer(deps: WebServerDeps) {
     // compared `handle.sessionId` here would be inventing an access rule the store never agreed to.
     const mediaMatch = /^\/media\/(?:~([^/]+)\/)?([^/?]+)$/.exec(url);
     if (method === 'GET' && mediaMatch) {
-      const media = deps.mediaStore?.() ?? deps.files;
+      const media = deps.files;
       if (!media) { json(res, 404, { error: 'Not found' }); return; }
       let partition: string | undefined, fileId: string;
       try {

@@ -223,7 +223,7 @@ export function isReadOnlyError(e: unknown): e is ReadOnlyError {
 export interface MediaRejectedError extends Error {
   matbot: 'MediaRejected';
   readonly failure: 'invalid';
-  /** `no-store` — nothing is registered under `MediaStore`, so there is nowhere to put the bytes.
+  /** `no-store` — the runner was given no file store, so there is nowhere to put the bytes.
    *  `too-large` — one file exceeds the per-file cap. `session-quota` — this session's stored media
    *  would exceed its total. `unreadable` — the bytes were malformed: not valid base64, or not the file
    *  type they claim (a renamed, truncated or placeholder file, caught by a magic-byte check).

@@ -52,8 +52,8 @@ export interface OpenOpts {
  * the full union would let a client post a forged `tool-result`, `thinking` block or `marker` straight
  * into persisted history.
  *
- * The three inline media arms are a **boundary form only**: `open()` writes them through the
- * `MediaStore` and replaces each with a `file-ref` before the submission is enqueued, so what persists
+ * The three inline media arms are a **boundary form only**: `open()` writes them to the
+ * `FileStore` (namespace `session-media`) and replaces each with a `file-ref` before the submission is enqueued, so what persists
  * is always a reference. Bytes are never written into a session document — a 5MB image is ~6.7MB of
  * base64 riding *both* whole-document writes of every subsequent turn, for the rest of the session.
  * A caller that has already uploaded (or, like the web composer, would rather not re-post bytes) may
@@ -78,7 +78,7 @@ export type UserContent = (
  *  a remote frontend deserializing a request body must still validate the wire input itself. */
 export interface SubmitOpenOpts extends OpenOpts {
   /** Text plus, optionally, media. Inline media arms are rewritten to `file-ref`s against the
-   *  `MediaStore` before enqueue; with no store registered the submission is refused (see
+   *  `FileStore` before enqueue; with no file store the submission is refused (see
    *  {@link MediaRejectedError}) rather than silently dropping what the user attached. */
   content:      UserContent[];
   provider:     string;

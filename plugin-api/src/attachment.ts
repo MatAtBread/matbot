@@ -7,7 +7,7 @@ type FileRef = Extract<MessageContent, { type: 'file-ref' }>;
  * A model never sees a `file-ref`, which reaches it as bytes or as a note, so without this it has no way to
  * point at what a person attached. Being an address within a session, it can only ever find that session's
  * attachments, so a tool handed one (with `ctx.session.messages`) has no ownership question of its own to
- * ask before reading the bytes from `services.MediaStore`.
+ * ask before reading the bytes from `services.FileStore`.
  */
 export const attachmentId = (messageId: string, index: number): string => `${messageId}#${index}`;
 

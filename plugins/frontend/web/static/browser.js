@@ -457,12 +457,10 @@ function makeInProcessTransport(services) {
     }
   }
 
-  // Same story as openFile: no HTTP media route in-process, so materialise a blob: URL. Reads through
-  // the MediaStore (falling back to the plain file area, which is what the host seeds it with anyway)
-  // and applies the store's own default-deny `allowed` flag — the identical gate the node route reads.
+  // Same story as openFile: no HTTP media route in-process, so materialise a blob: URL. Reads the file
+  // area and applies the store's own default-deny `allowed` flag — the identical gate the node route reads.
   async function mintMediaUrl(fileId) {
-    const store = services.MediaStore ?? services.files;
-    const handle = await store?.get(fileId);
+    const handle = await services.FileStore.get(fileId);
     if (!handle || !handle.allowed) return null;
     const chunks = [];
     let total = 0;

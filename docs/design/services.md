@@ -57,17 +57,15 @@ declare module '@matatbread/matbot-plugin-api' {
 ```ts
 type SessionStore = Store<Session>;
 type ScratchStore = Store<Session>;
-type MediaStore   = FileStore;      // session media; see Media
 ```
 
-**Swappable core members** (`StorageBackend`, `KnowledgeIndex`, `Vault`, `Notifier`, `MediaStore`; `PermissionGate` reverts the same way but is read per access rather than through a proxy — see *Permission gates*) use `register` to swap live impls behind capture-safe forwarding proxies. A captured reference keeps resolving to the current impl. On `unregister` (i.e. when the providing plugin is unloaded) a swap-member **reverts to the host's captured boot default** rather than dangling on the gone impl — the app decides its own base services (the CLI: the filesystem backend; the browser: IndexedDB + OPFS), and the registry only remembers and restores them. The host's boot default is captured **before** any storage-plugin pre-scan, so a config-supplied backend never poses as the base; a pre-scanned backend is recorded as plugin-owned, so unloading its plugin reverts to that base.
+**Swappable core members** (`StorageBackend`, `KnowledgeIndex`, `Vault`, `Notifier`; `PermissionGate` reverts the same way but is read per access rather than through a proxy — see *Permission gates*) use `register` to swap live impls behind capture-safe forwarding proxies. A captured reference keeps resolving to the current impl. On `unregister` (i.e. when the providing plugin is unloaded) a swap-member **reverts to the host's captured boot default** rather than dangling on the gone impl — the app decides its own base services (the CLI: the filesystem backend; the browser: IndexedDB + OPFS), and the registry only remembers and restores them. The host's boot default is captured **before** any storage-plugin pre-scan, so a config-supplied backend never poses as the base; a pre-scanned backend is recorded as plugin-owned, so unloading its plugin reverts to that base.
 
 **What core supplies is said once, in `CoreMatbotImpls`.** `register(key, value)` takes an
 `ImplementationOf<key>`: the service's contract, less the members `CoreMatbotImpls` lists for that key, each
 still type-checked if present. A consumer sees the whole contract. The member is supplied in the key's
 swap proxy (`supplyingProxy`), over the implementation in force, so it follows a swap and a store that has the
-member answers it itself. Today the one member is `FileStore.query`, listed for `FileStore` and, as an alias
-of that entry, for `MediaStore`: `queryByListing` lists and queries in memory, as a backend that cannot search
+member answers it itself. Today the one member is `FileStore.query`: `queryByListing` lists and queries in memory, as a backend that cannot search
 answers `Store.query`, and a store whose medium can search implements it. `CoreMatbotImpls` is a `type`, so
 no plugin can add to it, and `CoreSupplies` makes core's side of it total. Nothing else in a contract is
 optional to an implementer for core's sake, and nothing is cast to make it so. A file store is written as an
@@ -76,8 +74,9 @@ and `StorageBackend.fileStore` is typed so: a consumer reaches it through `servi
 
 **A derived key is named, not registered.** `FileStore` is the file area of the `StorageBackend` in force:
 it changes only when the backend does, since files and documents are one system of record, and registering
-a file area on its own would split it (and walk round a partitioning backend's `FilePartition`; media that
-belongs elsewhere is what `MediaStore` is for). It is a key so the interface has a name: for
+a file area on its own would split it (and walk round a partitioning backend's `FilePartition`). Session media
+is files in it too, under the namespace `session-media` (see Media): media that belongs on another medium is
+the backend's to route, by namespace. It is a key so the interface has a name: for
 `ImplementationOf`, for `mounted.observe` (a backend swap or an invalidation remounts it too) and for
 `registeredBy` (its holder is the backend's). `DerivedKeys` (plugin-api) says which keys are derived and
 what each follows; it is a `type`, kept at run time by `DERIVED_KEYS` (`/host`), which it types. `register`

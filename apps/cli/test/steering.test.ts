@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createSessionRunner, createSession, installPrincipalCarrier, installUsageCarrier } from '@matatbread/matbot-core';
 import type {
   Session, Store, Tool, ToolRegistry, ProviderAdapter, ProviderConfig, CompletionEvent,
-  Message, PipelineEvent, Principal, MessageContent, MediaStore, FileHandle, MimeType,
+  Message, PipelineEvent, Principal, MessageContent, FileStore, FileHandle, MimeType,
 } from '@matatbread/matbot-core';
 import { createAlsPrincipalCarrier } from '@matatbread/matbot-host-node';
 import { createAlsUsageCarrier } from '@matatbread/matbot-host-node';
@@ -93,13 +93,13 @@ function fakeProvider(seen: Message[][]): ProviderAdapter {
   };
 }
 
-function makeRunner(store: Store<Session>, tools: ToolRegistry, adapter: ProviderAdapter, media?: MediaStore) {
+function makeRunner(store: Store<Session>, tools: ToolRegistry, adapter: ProviderAdapter, media?: FileStore) {
   const config: ProviderConfig = { name: 'fake', module: 'fake', model: 'fake' };
   return createSessionRunner({
     store,
     resolveProvider: async () => ({ adapter, config }),
     tools,
-    ...(media ? { mediaStore: () => media } : {}),
+    ...(media ? { files: media } : {}),
     loadPlugin: async () => { throw new Error('loadPlugin unused'); },
     unloadPlugin: async () => false,
   });
@@ -244,8 +244,8 @@ function providerCallingToolOn(indices: ReadonlySet<number>): ProviderAdapter {
   };
 }
 
-/** A MediaStore whose listing blocks, standing in for a slow disk under a large attachment. */
-function gatedMediaStore(gate: Promise<void>): MediaStore {
+/** A FileStore whose listing blocks, standing in for a slow disk under a large attachment. */
+function gatedFileStore(gate: Promise<void>): FileStore {
   const held = new Map<string, { meta: Omit<FileHandle, 'stream'>; bytes: Uint8Array }>();
   const handle = (h: { meta: Omit<FileHandle, 'stream'>; bytes: Uint8Array }): FileHandle =>
     ({ ...h.meta, stream: async function *() { yield h.bytes; } });
@@ -281,7 +281,7 @@ test('a steer targets the turn that was running when it ARRIVED, not whatever is
   const tools = toolRegistry(gatedTool([gateA, gateB], n => (n === 0 ? startedA : startedB).release()));
   // Calls 0 and 2 make a tool-call, so turn A and turn B each block in `slow`; 1 and 3 close them out.
   const runner = makeRunner(store, tools, providerCallingToolOn(new Set([0, 2])),
-                            gatedMediaStore(gateMedia.promise));
+                            gatedFileStore(gateMedia.promise));
 
   const view = await runner.open({ sessionId: sid, signal: new AbortController().signal, content: text('first'), provider: 'fake', principal });
   const events: PipelineEvent[] = [];

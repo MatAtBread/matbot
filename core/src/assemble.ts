@@ -1,5 +1,5 @@
 import type {
-  MatbotMachine, MatbotServices, MatbotPlugin, Store, Session, StorageBackend, Vault, Notifier, ImplementationOf,
+  MatbotMachine, MatbotServices, MatbotPlugin, Store, Session, StorageBackend, Vault, Notifier,
   KnowledgeIndex, PermissionGate, PluginSettings, ProviderConfig, ProviderAdapter, SessionRunner, SessionAppender, ServiceOrigin, Tool, Usage,
 } from '@matatbread/matbot-plugin-api';
 import {
@@ -168,15 +168,10 @@ export function assembleMachine(opts: AssembleOptions): AssembledMachine {
   };
   // What `CoreMatbotImpls` promises, kept: each supplied member is made over the implementation in force.
   const supplies: CoreSupplies = {
-    FileStore:  current => ({ query: q => queryByListing(current, q) }),
-    MediaStore: current => supplies.FileStore(current),
+    FileStore: current => ({ query: q => queryByListing(current, q) }),
   };
   let activeFiles = activeBackend.fileStore;
   const fileStore = supplyingProxy<'FileStore'>(() => activeFiles, supplies.FileStore);
-  // The host's file area doubles as the media store, so attachments work with no plugin; a registered one
-  // replaces it, and its unloading puts it back.
-  let activeMedia: ImplementationOf<'MediaStore'> = fileStore;
-  const mediaStore = supplyingProxy<'MediaStore'>(() => activeMedia, supplies.MediaStore);
   // Every session write announces itself: the namespace has many writers (the turn pump, session_action,
   // session_edit, a session minted over HTTP), and one wrapper covers them all, including the next.
   const sessions = notifyingStore(createStore<Session>('sessions'), notifier, 'sessions', 'session');
@@ -252,7 +247,7 @@ export function assembleMachine(opts: AssembleOptions): AssembledMachine {
   const gateSettings = makePluginSettings(gateStore, gate.namespace);
   let activeGate = gate.create(gateSettings, storedSettingsData(gateStore, gate.namespace));
 
-  const boot = { vault: activeVault, knowledge: knowledgeImpl, notifier: activeNotifier, gate: activeGate, media: activeMedia };
+  const boot = { vault: activeVault, knowledge: knowledgeImpl, notifier: activeNotifier, gate: activeGate };
 
   // ── The quiescent edge ────────────────────────────────────────────────────────────────────────────
   // A StorageBackend swap waits for it, since swapping the system of record under a running turn would
@@ -308,7 +303,7 @@ export function assembleMachine(opts: AssembleOptions): AssembledMachine {
   // The registry remembers each plugin's registration with the value it registered, so the holder of a
   // key is the registration whose value is the one in force. The storage pre-scan's backend has no such
   // registration (it was opened before the loader knew the plugin), and the host's own values none at all.
-  const SWAP_MEMBERS = ['StorageBackend', 'KnowledgeIndex', 'Vault', 'Notifier', 'PermissionGate', 'MediaStore'] as const;
+  const SWAP_MEMBERS = ['StorageBackend', 'KnowledgeIndex', 'Vault', 'Notifier', 'PermissionGate'] as const;
   const inForce = (key: string): unknown => {
     switch (key) {
       case 'StorageBackend': return activeBackend;
@@ -316,7 +311,6 @@ export function assembleMachine(opts: AssembleOptions): AssembledMachine {
       case 'Vault':          return activeVault;
       case 'Notifier':       return activeNotifier;
       case 'PermissionGate': return activeGate;
-      case 'MediaStore':     return activeMedia;
       default:               return serviceRegistry.get(key);
     }
   };
@@ -365,20 +359,18 @@ export function assembleMachine(opts: AssembleOptions): AssembledMachine {
       else if (key === 'Vault')          activeVault = value as Vault;
       else if (key === 'Notifier')       activeNotifier = value as Notifier;
       else if (key === 'PermissionGate') activeGate = value as PermissionGate;
-      else if (key === 'MediaStore')     activeMedia = value as ImplementationOf<'MediaStore'>;
       else serviceRegistry.set(key as string, value);
       if (key !== 'StorageBackend') { mountTable.markDirty(key); scheduleEdge(); }
     },
     // Symmetric with register: a swap-key or seeded key reverts to its boot value rather than dangling on
-    // the unloaded plugin's impl — unloading a plugin that put media on S3 leaves attachments working on
-    // disk, not off until a restart. Anything else is deleted.
+    // the unloaded plugin's impl — unloading a policy plugin leaves the boot policy in force, not none
+    // until a restart. Anything else is deleted.
     unregister(key: string) {
       if (key === 'StorageBackend')      stageSwap(bootBackend);
       else if (key === 'KnowledgeIndex') knowledgeImpl = boot.knowledge;
       else if (key === 'Vault')          activeVault = boot.vault;
       else if (key === 'Notifier')       activeNotifier = boot.notifier;
       else if (key === 'PermissionGate') activeGate = boot.gate;
-      else if (key === 'MediaStore')     activeMedia = boot.media;
       else if (key in seed)              serviceRegistry.set(key, seed[key as keyof MatbotServices]);
       else serviceRegistry.delete(key);
       if (key !== 'StorageBackend') { mountTable.markDirty(key as keyof MatbotServices); scheduleEdge(); }
@@ -432,7 +424,6 @@ export function assembleMachine(opts: AssembleOptions): AssembledMachine {
     systemContext,
     StorageBackend: backend,
     FileStore:      fileStore,
-    MediaStore:     mediaStore,
     Vault:          vault,
     Notifier:       notifier,
     get PermissionGate() { return activeGate; },
@@ -464,7 +455,6 @@ export function assembleMachine(opts: AssembleOptions): AssembledMachine {
     toolTypeIndex:  () => services.ToolTypeIndex,
     toolPresenter:  () => services.ToolPresenter,
     steeringPolicy: () => services.SteeringPolicy,
-    mediaStore:     () => services.MediaStore,
     permissionGate: () => services.PermissionGate,
     ...(services.workdir    !== undefined ? { workdir:    services.workdir }    : {}),
     loadPlugin:     services.loadPlugin.bind(services),

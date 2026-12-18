@@ -5,8 +5,8 @@ import { MemoryFileStore } from '@matatbread/matbot-core/storage-base';
 import type { FileStore, MatbotMachine, MimeType, Session, ToolContext, ToolEvent } from '@matatbread/matbot-core';
 import { plugin as workspacePlugin } from '../../../plugins/workspace/src/index.js';
 
-// A person's attachment is in the MediaStore, not the workspace, and no tool could open one: a model handed
-// seven STEP files it was not shown spent 27 calls finding a way to read them. The id it is shown beside each
+// A person's attachment is in the file store but not the workspace namespace, and no tool could open one: a
+// model handed seven STEP files it was not shown spent 27 calls finding a way to read them. The id it is shown beside each
 // is now a name `read`, `show` and `copy` take.
 
 const tool = workspacePlugin.tools!.find(t => t.name === 'workspace_action')!;
@@ -14,12 +14,11 @@ const STEP = 'ISO-10303-21;\r\nHEADER;\r\n';
 const PNG  = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
 async function setup(attached: { name: string; mimeType: string; bytes: Uint8Array }[]) {
-  const media: FileStore = new MemoryFileStore();
   const files: FileStore = new MemoryFileStore();
-  await workspacePlugin.setup!({ MediaStore: media, Notifier: { notify: () => {} }, isSubAgent: () => false, mounted: { observe() {} } } as unknown as MatbotMachine);
+  await workspacePlugin.setup!({ Notifier: { notify: () => {} }, isSubAgent: () => false, mounted: { observe() {} } } as unknown as MatbotMachine);
   const content = [];
   for (const a of attached) {
-    const h = await media.put(undefined, a.mimeType as MimeType, (async function* () { yield a.bytes; })(), { namespace: 'session-media' });
+    const h = await files.put(undefined, a.mimeType as MimeType, (async function* () { yield a.bytes; })(), { namespace: 'session-media' });
     content.push({ type: 'file-ref' as const, fileId: h.id, name: a.name, mimeType: a.mimeType as MimeType });
   }
   const message = createMessage({ role: 'user', content: [{ type: 'text', text: 'here' }, ...content], traceId: 't' });

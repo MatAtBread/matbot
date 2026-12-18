@@ -461,7 +461,6 @@ interface MatbotRuntime {
 interface MatbotServices {
   readonly StorageBackend?:  StorageBackend | undefined;
   readonly FileStore:        FileStore;                   // derived: the backend's file area; implement as ImplementationOf<'FileStore'>
-  readonly MediaStore?:      MediaStore | undefined;      // where attachments go; the file area unless one is registered
   readonly KnowledgeIndex:   KnowledgeIndex;
   readonly Vault:            Vault;
   readonly Notifier:         Notifier;                    // the one change-notification bus; always present
@@ -1049,10 +1048,9 @@ When listed in `matbot.yaml`, `open()` is called before any `setup()` runs. When
 hot-loaded at runtime, `setup()` calls `register('StorageBackend', backend)`, which
 transparently re-targets all existing `Store` and `FileStore` proxy references.
 
-**Your `FileStore` is already a media store.** `MediaStore` is an alias of `FileStore`, so there is no
-second interface: persist the `opts` you are handed (`sessionId`, `messageId`, `namespace`, `allowed`)
-and honour `FileFilter.sessionId` in `list()`, and a host or plugin can `register('MediaStore', …)`
-against you unchanged. The one thing to get right is that `put(name, …)` and `put(undefined, …)` are
+**Your `FileStore` holds attachments too.** An attachment is a file in the namespace `session-media`, so
+there is no second interface: persist the `opts` you are handed (`sessionId`, `messageId`, `namespace`,
+`allowed`) and honour `FileFilter.sessionId` in `list()`. The one thing to get right is that `put(name, …)` and `put(undefined, …)` are
 different operations — a named put is addressable and upserts, an anonymous one mints a fresh id — and
 media always takes the anonymous path. See [MEDIA.md](MEDIA.md).
 

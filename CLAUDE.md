@@ -72,7 +72,7 @@ plugins/            — one directory per package, flat but for the frontend/pro
     sessions/      — session_action: list/get/rename/hide/append/detach; read state (`Session.readAt`, added by
                      augmentation, so core carries none of it) and each session's `state` for a list
     session-data/  — session_data: intermediate results kept in a session as markers, read back by id
-    media-query/   — media_action query: session media (what people attached) from the MediaStore's side,
+    media-query/   — media_action query: session media (what people attached) from the FileStore's side,
                      by session, type and date, across every session; reports no URL (that is a frontend's)
     parallel-map-reduce/— parallel_map_reduce: one single_turn per item, each answer appended to the session,
                      then the combining asked there as a queued robo-submit
@@ -223,7 +223,7 @@ The reasoning behind the rules, moved here from this file unchanged. A reference
 | [notifications](docs/design/notifications.md) | Notifications | the `Notifier`, `ItemChange`, a new `kind` |
 | [turns and sessions](docs/design/turns.md) | Sub-turns · Parallel map-reduce · Session appends (robo-submit) · Detach (result detail, `stop`) · Session data · Markers | `single_turn`, the appender, `detach`, `session_data`, markers |
 | [accounting and failures](docs/design/accounting-and-failures.md) | Accounting · Reporting failures | usage entries, `FailureClass`, the pump |
-| [media](docs/design/media.md) | Media | attachments, `MediaStore`, `model-content` |
+| [media](docs/design/media.md) | Media | attachments, the `session-media` namespace, `model-content` |
 
 ---
 
