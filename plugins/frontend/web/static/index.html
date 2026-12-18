@@ -2565,7 +2565,9 @@
     #chat-header .hdr-btn svg { width: 16px; height: 16px; }
     #chat-header .readonly-badge { margin-left: auto; font-size: 0.78em; font-weight: 500; color: var(--amber-800); background: var(--amber-100); border: 1px solid var(--amber-200); border-radius: 10px; padding: 1px 8px; white-space: nowrap; }
     /* Only the first visible item on the right takes the free space; the rest sit beside it. */
-    #chat-header :is(.readonly-badge, .hdr-btn):not([hidden]) ~ .hdr-btn { margin-left: 6px; }
+    #chat-header button.readonly-badge { font-family: inherit; line-height: inherit; cursor: pointer; }
+    #chat-header button.readonly-badge:hover { border-color: var(--amber-300); }
+    #chat-header :is(.readonly-badge, .hdr-btn):not([hidden]) ~ :is(.readonly-badge, .hdr-btn) { margin-left: 6px; }
     #files-menu { max-width: 340px; max-height: 60vh; overflow-y: auto; }
     #files-menu .fm-head { font-size: 0.78em; font-weight: 600; color: var(--gray-500); text-transform: uppercase; letter-spacing: .04em; padding: 6px 8px 2px; }
     #files-menu .fm-note { font-size: 0.85em; color: var(--gray-400); font-style: italic; padding: 2px 8px 4px; }
@@ -2653,7 +2655,7 @@
   </div>
 
   <main id="main">
-    <div id="chat-header"><button id="burger" aria-label="Open menu">&#9776;</button><span id="chat-title"></span><span id="readonly-badge" class="readonly-badge" hidden></span><button id="files-btn" class="hdr-btn" title="Files in this conversation" hidden aria-label="Files in this conversation"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg></button><button id="share-btn" class="hdr-btn" title="Share this conversation with another profile" hidden aria-label="Share conversation"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/></svg></button></div>
+    <div id="chat-header"><button id="burger" aria-label="Open menu">&#9776;</button><span id="chat-title"></span><span id="readonly-badge" class="readonly-badge" hidden></span><button id="archived-badge" class="readonly-badge" title="Hidden from the conversation list. Click to put it back." hidden>hidden · restore</button><button id="files-btn" class="hdr-btn" title="Files in this conversation" hidden aria-label="Files in this conversation"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg></button><button id="share-btn" class="hdr-btn" title="Share this conversation with another profile" hidden aria-label="Share conversation"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/></svg></button></div>
     <div id="parallel-overlay"></div>
     <div id="messages"></div>
     <div id="sessions-banner" class="plugin-prompt-banner">

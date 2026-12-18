@@ -82,6 +82,13 @@ churn and less likely to affect a consumer who doesn't use them.
   tool calls had no `gate`, so any tool that asks one (`plugin add`, a panel's Delete) failed with
   "ctx.gate is not a function". They now meet the gate as the server's tool route does: nobody is asked, a
   standing answer decides, and the answer is held against the same `#http` session.
+- **`frontend-web`: the open conversation is drawn first.** The session a link or reload names is the page's
+  first request and is drawn as it arrives, no longer waiting on the session list; skills and panels are
+  asked for after it. The sidebar stays on the view it was left on while the panels load, rather than
+  showing Conversations and then switching. Opening a conversation no longer re-lists every session to mark
+  it as the open one.
+- **`frontend-web`: a hidden conversation says so, and can be put back.** One opened by a link carries a
+  "hidden · restore" badge in its header; clicking it unhides the conversation, back into the list.
 
 Fixes for Windows, each a path written with `\` where `/` was expected, or a name Windows does not allow:
 

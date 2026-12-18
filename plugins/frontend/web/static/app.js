@@ -191,6 +191,7 @@ const inputAreaEl    = document.getElementById('input-area');
 const chatTitleEl    = document.getElementById('chat-title');
 const shareBtn       = document.getElementById('share-btn');
 const filesBtn       = document.getElementById('files-btn');
+const archivedBadge  = /** @type {HTMLButtonElement} */ (document.getElementById('archived-badge'));
 const inputEl        = document.getElementById('input');
 const sendBtn        = document.getElementById('send-btn');
 const stopBtn        = document.getElementById('stop-btn');
@@ -664,7 +665,10 @@ const shownNow = id => id === currentSessionId && document.visibilityState === '
 // A sessions plugin without read tracking refuses the unknown field, which must not stop the session opening.
 async function apiGetSession(id)  {
   // A session inside its dwell is on screen but has not been read yet: the dot it carries is the point.
-  if (shownNow(id) && id !== dwellId) {
+  return fetchSession(id, shownNow(id) && id !== dwellId);
+}
+async function fetchSession(id, markRead) {
+  if (markRead) {
     try { return await callTool('session_action', { action: 'get', sessionId: id, markRead: true }); } catch { /* read plainly */ }
   }
   try { return await callTool('session_action', { action: 'get', sessionId: id }); }
@@ -1698,6 +1702,8 @@ function showEmpty() {
 /** @param {ToolResult<'session_action', { action: 'list' }>} sessions */
 function renderSessions(sessions) {
   sessionListEl.innerHTML = '';
+  // The list leaves archived sessions out, so the open one being listed means it was restored, here or elsewhere.
+  if (sessions.some(s => s.id === currentSessionId)) showArchived(false);
   for (const s of sessions) {
     const label = (s.title || s.preview || s.id.slice(0, 8)).slice(0, 44);
     const el = document.createElement('div');
@@ -2775,22 +2781,27 @@ function renderSession(session, startIdx, scrollTarget) {
 
 // `origin` is who chose this session: 'user' (a click, a hash, a fork) counts as being shown to the
 // reader at once; 'boot' is the UI opening something by itself, which dwells before it counts.
-async function openSession(id, scrollTarget, origin = 'user') {
+// `prefetched` is the session when the caller already asked for it (boot asks before anything else).
+async function openSession(id, scrollTarget, origin = 'user', prefetched) {
   closeSidebar();
   if (origin === 'boot') armDwell(id); else endDwell();
   currentSessionId = id;
+  showArchived(false);
   const ownerOf = sessionOwner(id);
   void refreshShareState(id, ownerOf);
   // A dwelling session keeps its dot: it has not been read yet, and clearing it here is what hid the
   // one indicator worth having.
   if (origin !== 'boot') sessionListEl.querySelector('[data-sid="' + id + '"]')?.classList.remove('unread');
   location.hash = sessionHash(id);
-  void refreshSessions();
+  // The rows already drawn say which is open; listing again re-read every session to move one class. A row
+  // whose content did change (read state, a fork) arrives by its own notification.
+  for (const el of sessionListEl.querySelectorAll('.session-item')) el.classList.toggle('active', /** @type {HTMLElement} */ (el).dataset.sid === id);
   // The owner is needed before rendering, not just for the badge: a shared-in session's markers link to
   // its forks and splits, which were not necessarily shared with it.
   setBusyState(busySessions.has(id));
-  const [session, owner] = await Promise.all([apiGetSession(id), ownerOf]);
+  const [session, owner] = await Promise.all([prefetched ?? apiGetSession(id), ownerOf]);
   currentSessionSharedIn = owner !== null;
+  if (id === currentSessionId) showArchived(session?.status === 'archived');
   if (session) {
     renderSession(session, undefined, scrollTarget);
     if (chatHeaderEl) chatTitleEl.textContent = session.title ?? '';
@@ -2801,6 +2812,25 @@ async function openSession(id, scrollTarget, origin = 'user') {
   inputEl.focus();
 }
 
+// An archived (hidden) session is off the list but still opens from a link; the badge says so and puts it back.
+function showArchived(on) {
+  archivedBadge.hidden = !on;
+  archivedBadge.disabled = false;
+  archivedBadge.textContent = 'hidden · restore';
+}
+archivedBadge.addEventListener('click', async () => {
+  const id = currentSessionId;
+  if (!id) return;
+  try {
+    const r = await callTool('session_action', { action: 'unhide', sessionId: id });
+    if (id !== currentSessionId) return;
+    // A turn running in it holds the edit until it ends; the list showing it again is what clears the badge.
+    if (r.deferred) { archivedBadge.disabled = true; archivedBadge.textContent = 'restoring…'; }
+    else showArchived(false);
+    void refreshSessions();
+  } catch (e) { alert('Restore failed: ' + e.message); }
+});
+
 // Shared: create a new session and navigate to it (used by click + hash).
 async function handleNewSession() {
   closeSidebar();
@@ -2808,6 +2838,7 @@ async function handleNewSession() {
     const { id } = await apiNewSession();
     currentSessionId = id;
     currentSessionSharedIn = false;
+    showArchived(false);
     void refreshShareState(id);
     location.hash = sessionHash(id);
     showEmpty();
@@ -4153,6 +4184,13 @@ async function init() {
     marked.use({ breaks: true, gfm: true });
   }
 
+  // The session the reader came for is the first request and is drawn as soon as it arrives; the list,
+  // the providers and the panels fill in around it. The sidebar shows the view it was left on at once,
+  // empty until the panels are described, rather than Conversations and then a jump.
+  const early = fragmentSessionFirst();
+  renderActivityBar();
+  showView(activeView);
+
   // Profiles are optional, so this is a probe: it calls a tool that may not exist and reads the 404 as
   // "feature off". Awaiting it put the whole shell behind an optional capability — and behind the server's
   // boot grace, which parks an unknown name rather than 404ing it, so an install without the profiles
@@ -4226,6 +4264,18 @@ async function init() {
       inputEl.focus();
     };
   }
+
+  // Opened only now, once initProfiles has settled who is asking; and only if that is still who asked.
+  // The skills and panels are asked for after the session is drawn, so they do not compete with it.
+  const fillIn = () => { loadSkills(); void loadPanelList(); };
+  const drawnEarly = early && early.profile === currentProfileName()
+    ? early.session.then(async s => {
+        if (!s) return false;
+        await openSession(early.id, early.msg, 'user', s);
+        fillIn();
+        return true;
+      }).catch(e => { console.error(e); return false; })
+    : Promise.resolve(false);
 
   const [sessions, providers, aboutMatbot] = await Promise.all([apiListSessions(), apiListProviders(), callTool('about_matbot')]);
   if (aboutMatbot?.version) {
@@ -4355,6 +4405,8 @@ async function init() {
     document.querySelectorAll('.msg-divider.open').forEach(d => d.classList.remove('open'));
   });
 
+  if (await drawnEarly) return;
+
   const rawFragment = splitHashProfile(hashFragment(), profileNames).rest;
   const tildeIdx    = rawFragment.indexOf('~');
   const fragmentSid = tildeIdx >= 0 ? rawFragment.slice(0, tildeIdx) : rawFragment;
@@ -4371,8 +4423,20 @@ async function init() {
     showEmpty();
     setBusyState(false);
   }
-  loadSkills();
-  void loadPanelList();
+  fillIn();
+}
+
+// The session the fragment names, asked for at once: `{ id, msg, profile, session }`, or null when the
+// fragment names none or names another profile than the active one — initProfiles is about to adopt that
+// one, and a request now would go out as the wrong principal. A lone `#<profile>` reads as a session id
+// here (only the profile list tells them apart); it finds nothing, or init sees the profile changed.
+function fragmentSessionFirst() {
+  const { profile, rest } = splitHashProfile(hashFragment(), new Set());
+  const ti = rest.indexOf('~');
+  const id = ti >= 0 ? rest.slice(0, ti) : rest;
+  if (!id || id === 'new' || (profile ?? null) !== currentProfileName()) return null;
+  const nav = ti >= 0 ? (() => { try { return JSON.parse(rest.slice(ti + 1)); } catch { return null; } })() : null;
+  return { id, msg: nav?.msg, profile: currentProfileName(), session: fetchSession(id, document.visibilityState === 'visible') };
 }
 
 // ── Activity bar and described panels ───────────────────────────────────────────
@@ -4396,6 +4460,8 @@ let describedPanels = [];
 let shownPanels = new Set();
 /** Whether `control_ui list` failed: no panels, and the strip offers to add the plugin that has them. */
 let panelsMissing = false;
+/** Whether `control_ui list` has answered: until then a saved panel view is kept, shown empty. */
+let panelsListed = false;
 let activeView = localStorage.getItem(LS_VIEW) || 'conversations';
 /** A filtered link's target: only the rows whose paths equal these values. */
 let panelFilter = null;
@@ -4422,6 +4488,7 @@ async function loadPanelList() {
     shownPanels = new Set();
     panelsMissing = true;
   }
+  panelsListed = true;
   renderActivityBar();
   showView(activeView);
 }
@@ -4461,7 +4528,7 @@ function renderActivityBar() {
 
 function showView(key) {
   const panel = key.startsWith('panel:') ? panelByName(key.slice(6)) : undefined;
-  if (key.startsWith('panel:') && (!panel || !panelShown(panel))) key = 'conversations';
+  if (key.startsWith('panel:') && panelsListed && (!panel || !panelShown(panel))) key = 'conversations';
   if (key !== activeView) panelStatus = null;
   activeView = key;
   try { localStorage.setItem(LS_VIEW, key); } catch { /* private mode */ }
@@ -4470,7 +4537,7 @@ function showView(key) {
     b.classList.toggle('active', on);
     b.setAttribute('aria-selected', String(on));
   }
-  const view = panel ? 'panel' : key;
+  const view = key.startsWith('panel:') ? 'panel' : key;
   for (const v of /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('#sidebar-body > .sidebar-view'))) v.hidden = v.dataset.view !== view;
   if (panel) void renderPanel(panel);
 }
