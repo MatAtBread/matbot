@@ -224,7 +224,7 @@
       border-radius: 6px;
       background: none;
       color: var(--gray-400);
-      font-size: 1.15em;
+      font-size: 1.4em;
       line-height: 1;
       cursor: pointer;
       display: flex;
@@ -2288,10 +2288,16 @@
         position: fixed;
         width: 100%;
       }
-      #burger { display: block; }
+      /* The open sidebar covers the header, so the burger stands above it to close it again, and the
+         icon strip starts below the header's height (the sidebar already pads the safe-area inset). */
+      #burger { display: block; position: relative; z-index: 201; }
       #chat-header {
         padding-left: 12px;
         padding-top: max(10px, env(safe-area-inset-top, 0px));
+        min-height: calc(max(10px, env(safe-area-inset-top, 0px)) + 31px);
+      }
+      #activity-bar {
+        padding-top: calc(max(10px, env(safe-area-inset-top, 0px)) - env(safe-area-inset-top, 0px) + 31px + 8px);
       }
       #messages    { padding-left: 16px; padding-right: 16px; }
       #input-area  {
