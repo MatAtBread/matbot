@@ -13,7 +13,7 @@ const plugins: Panel<TypedCall> = {
       item: { id: 'name',
         fields: [
           { path: 'name', as: 'label' },
-          { path: 'version', as: 'id' },
+          { path: 'version', as: 'badge' },
           { path: 'types', as: 'badge' },
           { path: 'displaced', as: ['badge', 'strike'], title: 'another plugin now provides' },
           { path: 'description', as: 'text' },
