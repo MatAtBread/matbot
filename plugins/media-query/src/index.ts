@@ -1,4 +1,4 @@
-import { PLUGIN_API_VERSION, StoreQueryError } from '@matatbread/matbot-plugin-api';
+import { ItemChangeKind, PLUGIN_API_VERSION, StoreQueryError, tryCurrentPrincipal } from '@matatbread/matbot-plugin-api';
 import type {
   FileMetaData, Filter, MatbotMachine, MatbotPluginSpec, SortSpec, StoreQuery, Tool, ToolContext, ToolContract, ToolExecutor,
   ToolResultOf,
@@ -83,6 +83,12 @@ export function createMediaActionTool(services: MatbotMachine): Tool<ToolResultO
           return;
         }
         await store.delete(id);
+        const principal = tryCurrentPrincipal();
+        services.Notifier.notify({
+          kind: ItemChangeKind, source: 'media', operation: 'deleted', namespace: 'files', id,
+          detail: { namespace: MEDIA_NAMESPACE, name: handle.name },
+          ...(principal !== undefined ? { principal } : {}),
+        });
         yield { type: 'result', value: { id } };
         return;
       }

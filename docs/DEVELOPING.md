@@ -1406,8 +1406,9 @@ filter?)` is the same stream as a plain `AsyncIterable<Notification>` when you w
 `instance`/`plugin`/`source` are attribution.
 
 **Which kind do I publish?** `ItemChange` whenever the fact is "the thing addressed by
-`(namespace, id)` is stale — re-read it", *whatever holds it*: a `Store` (wrap it in `notifyingStore`
-and it is automatic), a `FileStore`, a directory you watch. It is deliberately not named
+`(namespace, id)` is stale — re-read it", *whatever holds it*: a `Store` (automatic: core wraps every
+store you open with `createStore` in `notifyingStore`), a file you write (announce it yourself), a
+directory you watch. It is deliberately not named
 `StoreChange` — the medium is an implementation concern. Define a kind of your own only when you
 carry something a consumer **cannot** get by re-reading: progress, a measurement, an external event.
 That is a new shape, not a new source; `detail` is not the place to smuggle one.

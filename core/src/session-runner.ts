@@ -983,7 +983,7 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
     // arrive WITH the message and there is no upload-in-advance leg) work with no code of its own.
     // Throws MediaRejectedError on a refusal; nothing is enqueued, so the caller has nothing to
     // undo — it just tells the user which file and why.
-    const content = await ingestMedia(opts.content, opts.sessionId, deps.files);
+    const content = await ingestMedia(opts.content, opts.sessionId, deps.files, deps.notifier?.());
 
     // Decide interrupt vs queue for a submission arriving mid-turn. Steering is only meaningful
     // while a turn is running; with nothing running it enqueues and runs next regardless of mode.

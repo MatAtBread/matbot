@@ -1,4 +1,4 @@
-import { PLUGIN_API_VERSION, isReadOnlyError, notifyingStore, renderToolCheck as renderCheck } from '@matatbread/matbot-plugin-api';
+import { PLUGIN_API_VERSION, isReadOnlyError, renderToolCheck as renderCheck } from '@matatbread/matbot-plugin-api';
 import type {
   JSONSchema, MatbotMachine, MatbotPluginSpec, MessageContent, Session, Store,
   Tool, ToolContext, ToolEvent, ToolContract, ToolResultOf, ToolCheckOptions, ToolCheckReport,
@@ -1195,14 +1195,9 @@ export function createFunctionToolsPlugin(): MatbotPluginSpec {
 
     async setup(services) {
       const lineage = new Lineage(services.settings());
-      const docs = notifyingStore(
-        services.createStore<FunctionDoc>(NAMESPACE), services.Notifier, NAMESPACE, 'function',
-      );
-      const fns = new FunctionStore(services, docs, lineage);
+      const fns = new FunctionStore(services, services.createStore<FunctionDoc>(NAMESPACE), lineage);
       store = fns;
-      const pkgs = new PackageStore(services, notifyingStore(
-        services.createStore<PackageDoc>(PACKAGE_NAMESPACE), services.Notifier, PACKAGE_NAMESPACE, 'function-package',
-      ), lineage);
+      const pkgs = new PackageStore(services, services.createStore<PackageDoc>(PACKAGE_NAMESPACE), lineage);
       packages = pkgs;
       const sessionFns = new SessionFunctions(services, lineage);
       await fns.reload();

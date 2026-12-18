@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { MemoryFileStore, queryByListing } from '@matatbread/matbot-core/storage-base';
-import { supplyingProxy } from '@matatbread/matbot-core';
+import { ItemChangeKind, supplyingProxy } from '@matatbread/matbot-core';
 import type { ImplementationOf, MatbotMachine, MimeType, Tool, ToolContext, ToolEvent } from '@matatbread/matbot-core';
 import { createMediaActionTool } from '@matatbread/matbot-media-query';
 
@@ -24,7 +24,9 @@ async function setup() {
   const ws = await put(media, 'image/png', 'workspace');
   // As the machine presents it: the store has no query of its own, and core's is supplied.
   const FileStore = supplyingProxy<'FileStore'>(() => media, current => ({ query: q => queryByListing(current, q) }));
-  const tool: Tool = createMediaActionTool({ FileStore } as unknown as MatbotMachine);
+  const notified: unknown[] = [];
+  const Notifier = { notify: (n: unknown) => { notified.push(n); } };
+  const tool: Tool = createMediaActionTool({ FileStore, Notifier } as unknown as MatbotMachine);
   const run = async (input: unknown): Promise<ToolEvent[]> => {
     const out: ToolEvent[] = [];
     for await (const ev of tool.executor.execute(input, {} as ToolContext)) out.push(ev);
@@ -35,7 +37,7 @@ async function setup() {
     assert.ok(r, `a result for ${JSON.stringify(input)}`);
     return r.value as Page;
   };
-  return { run, query, png, pdf, jpeg, ws, media };
+  return { run, query, png, pdf, jpeg, ws, media, notified };
 }
 
 test('media_action query finds session media only, newest first by default, by any filter', async () => {
@@ -76,14 +78,17 @@ test('media_action refuses bad input where the caller wrote it', async () => {
 });
 
 test('media_action delete removes a media file, and only a media file', async () => {
-  const { run, query, png, ws, media } = await setup();
+  const { run, query, png, ws, media, notified } = await setup();
   const ok = (await run({ action: 'delete', id: png.id })).find(e => e.type === 'result');
   assert.deepEqual(ok?.value, { id: png.id });
   assert.ok(!(await query({})).items.some(f => f.id === png.id), 'gone from the media');
+  assert.deepEqual(notified, [{ kind: ItemChangeKind, source: 'media', operation: 'deleted', namespace: 'files', id: png.id,
+    detail: { namespace: 'session-media', name: png.name } }], 'announced under files, which the Attachments panel refreshes on');
 
   const error = async (input: unknown) => (await run(input)).find(ev => ev.type === 'error') as { failure?: string; message: string } | undefined;
   assert.equal((await error({ action: 'delete', id: png.id }))?.failure, 'invalid', 'already gone');
   assert.equal((await error({ action: 'delete' }))?.failure, 'invalid', 'no id');
   assert.equal((await error({ action: 'delete', id: ws.id }))?.failure, 'invalid', 'a workspace file is not media');
   assert.ok(await media.get(ws.id), 'and is left alone');
+  assert.equal(notified.length, 1, 'a refused delete announces nothing');
 });

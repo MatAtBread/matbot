@@ -48,6 +48,17 @@ churn and less likely to affect a consumer who doesn't use them.
   name. `storageBackend.open` is now optional, so a plugin offering only `openAt` (google-drive) is passed over
   by the boot pre-scan.
 
+### Bug fixes
+
+- **Every write through a store a plugin opened is announced as an `ItemChange`** (#134). The store a
+  plugin's `createStore` returns is wrapped in `notifyingStore`, under its namespace and attributed to the
+  plugin, so no plugin's store is silent: the Triggers panel and tool-store's per-store panels never
+  refreshed, because neither store announced anything. A plugin that wrapped its own store in
+  `notifyingStore` now announces each write twice, and should stop.
+- **An attached file is announced**, as an `ItemChange` under `files` with `detail: { namespace:
+  'session-media', name }`, as workspace announces its own files. The Attachments panel did not see a file
+  attached in a turn. `ingestMedia` takes the `Notifier` to announce through.
+
 ### Optional
 
 - **TypeScript 7.1: the repo and its compiler-using plugins move to the native compiler.** The catalog's
@@ -109,6 +120,10 @@ churn and less likely to affect a consumer who doesn't use them.
   See plugins/frontend/control-ui/README.md.
 - **`media-query`: no longer depends on core.** It reads attachments from `services.FileStore` and names
   their namespace itself, so it peer-depends on `plugin-api` alone.
+- **`function-tools`: its two stores are no longer wrapped in `notifyingStore` here,** which core now does for
+  every store a plugin opens.
+- **`media-query`: `media_action delete` announces the removed file** under `files`, so the Attachments panel
+  drops it.
 - **`frontend-web`: an icon strip beside the sidebar, as VS Code's.** Conversations is the first icon and the
   default; Skills has its own, with the skill list and editor; and each panel the control-ui plugin describes
   has one, drawn from `control_ui view`: rows with their fields, badges on a second line coloured by their

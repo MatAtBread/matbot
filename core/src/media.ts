@@ -1,5 +1,6 @@
 import type { FileStore, Message, MessageContent, MimeType, UserContent } from './types.js';
-import { attachmentId, collectBytes, decodeBase64, encodeBase64, mediaRejectedError, textOf } from '@matatbread/matbot-plugin-api';
+import { ItemChangeKind, attachmentId, collectBytes, decodeBase64, encodeBase64, mediaRejectedError, textOf, tryCurrentPrincipal } from '@matatbread/matbot-plugin-api';
+import type { Notifier } from '@matatbread/matbot-plugin-api';
 import { humanBytes } from './providers-base/text-document.js';
 
 export { attachmentId, findAttachment, listAttachments } from '@matatbread/matbot-plugin-api';
@@ -149,6 +150,7 @@ export async function ingestMedia(
   content:   readonly UserContent[],
   sessionId: string,
   store:     FileStore | undefined,
+  notifier?: Notifier,
 ): Promise<MessageContent[]> {
   // A ref counts: it is the arm that needs CHECKING rather than rewriting, and one cannot be honoured
   // without a store any more than a by-value arm can be stored without one.
@@ -222,6 +224,7 @@ export async function ingestMedia(
     // what it holds, which a store that predates it drops.
     const handle = await store.put(undefined, arm.mimeType, (async function *() { yield bytes; })(),
       { sessionId, namespace: MEDIA_NAMESPACE, allowed: true, originalName: name });
+    announceMedia(notifier, 'saved', handle.id, handle.name);
     out.push({ type: 'file-ref', fileId: handle.id, name, mimeType: arm.mimeType });
   }
   return out;
@@ -364,4 +367,15 @@ export async function resolveSessionMedia(
     if (byFileId.size > 0) resolved.set(msg.id, byFileId);
   }
   return resolved;
+}
+
+/** A media file written or removed, announced under `files`, the namespace the file store is routed by.
+ *  `detail` is what workspace's announcement carries: where the file sits, for an in-place update. */
+export function announceMedia(notifier: Notifier | undefined, operation: 'saved' | 'deleted', id: string, name: string): void {
+  const principal = tryCurrentPrincipal();
+  notifier?.notify({
+    kind: ItemChangeKind, source: 'media', operation, namespace: 'files', id,
+    detail: { namespace: MEDIA_NAMESPACE, name },
+    ...(principal !== undefined ? { principal } : {}),
+  });
 }
