@@ -11,6 +11,7 @@ import { HookRegistry } from './hooks.js';
 import { appendMessage, createMessage } from './session.js';
 import { foldOntoUserTurn, bindPluginOps, bindGate, defaultingPrompt, failureOf, isRoboSubmit, withSenderShown } from '@matatbread/matbot-plugin-api';
 import { addUsage } from './usage.js';
+import { promptRecorder } from './prompt-record.js';
 import { MEDIA_RESIDENCY_BYTES, resolveSessionMedia, withAttachmentsShown, withdrawMedia } from './media.js';
 
 // Establish a usage call site across an async iteration. Wrapping the *loop* would not work: this
@@ -75,6 +76,7 @@ const ABANDONED_TOOL_GRACE_MS = 30_000;
 
 /** Resolves `ABANDON` once the signal has been aborted for `ms`, and never otherwise. */
 const ABANDON = Symbol('abandon');
+const QUESTION = Symbol('question');
 function abandonDeadline(signal: AbortSignal, ms: number): { wait: Promise<typeof ABANDON>; dispose: () => void } {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let arm:   (() => void) | undefined;
@@ -268,7 +270,12 @@ export async function* runSession(opts: RunSessionOpts): AsyncIterable<TurnEvent
   const hookReg = opts.hooks   ?? new HookRegistry();
   // The stand-in answers with a field's own default where it has one — which is precisely why the gate
   // below is handed `opts.prompt` raw instead (see bindGate).
-  const promptFn: PromptFn = opts.prompt ?? defaultingPrompt;
+  // Every question the turn asks leaves a marker (see prompt-record.ts): the channels are wrapped once, here.
+  const asked = promptRecorder();
+  const promptFn: PromptFn = asked.prompt(opts.prompt ?? defaultingPrompt);
+  const gateAsk = opts.prompt !== undefined ? asked.prompt(opts.prompt) : undefined;
+  const recordingGate = (bound: Pick<ToolContext, 'gate' | 'gateSnapshot'>): Pick<ToolContext, 'gate' | 'gateSnapshot'> =>
+    ({ ...bound, gate: asked.gate(bound.gate) });
   const vault: Vault = opts.vault ?? {
     async createSecret() { throw new Error('No vault configured'); },
     async writeSecret()  { throw new Error('No vault configured'); },
@@ -289,6 +296,12 @@ export async function* runSession(opts: RunSessionOpts): AsyncIterable<TurnEvent
   // Nothing is written mid-turn, so "commit" here means the whole turn or none of it.
   // Closes over the reassigned `session` deliberately, so no exit can commit a stale copy.
   async function* end(terminal: TurnEvent): AsyncIterable<TurnEvent> {
+    // A question settled since the last round boundary — asked by a hook, or by work nobody awaited.
+    const questions = asked.take();
+    if (questions.length > 0) {
+      session = appendMessage(session, createMessage({ role: 'marker', content: questions, traceId }));
+      yield { type: 'marker', content: questions, traceId };
+    }
     // One last pull, because this is the funnel every exit passes through. A parallel reply that settled
     // since the previous round boundary may already be in the store (the session runner places one as it
     // settles, so a turn parked in a long tool call does not hide it) — and the write below is the whole
@@ -327,6 +340,11 @@ export async function* runSession(opts: RunSessionOpts): AsyncIterable<TurnEvent
   // rather than only on a later session reload. They are already persisted in screen.session.
   if (screen.markers.length > 0) {
     yield { type: 'marker', content: screen.markers, traceId };
+  }
+  const screened = asked.take();
+  if (screened.length > 0) {
+    session = appendMessage(session, createMessage({ role: 'marker', content: screened, traceId }));
+    yield { type: 'marker', content: screened, traceId };
   }
 
   // Turn-scoped ephemeral context from screen — appended to the TAIL of the outgoing messages
@@ -426,6 +444,9 @@ export async function* runSession(opts: RunSessionOpts): AsyncIterable<TurnEvent
     const appended:    Message[]        = [];
     const toolResults: MessageContent[] = [];
     const toolMarkers: MessageContent[] = [];
+    // Carried live as each question settles, so only written here: kept apart from `toolMarkers`, which are
+    // carried once, at the round's end.
+    const questions:   MessageContent[] = [];
     const toolMedia:   ModelContent[]   = [];
 
     for (const [callIdx, tc] of pendingCalls.entries()) {
@@ -497,6 +518,9 @@ export async function* runSession(opts: RunSessionOpts): AsyncIterable<TurnEvent
           toolResults.push({ type: 'tool-result', id: rest.id, result: stopped, isError: true });
         }
         appended.push(createMessage({ role: 'tool', content: toolResults, traceId }));
+        const late = asked.take();
+        if (late.length > 0) { questions.push(...late); yield { type: 'marker', content: late, traceId }; }
+        if (questions.length > 0) appended.push(createMessage({ role: 'marker', content: questions, traceId }));
         if (toolMarkers.length > 0) {
           appended.push(createMessage({ role: 'marker', content: toolMarkers, traceId }));
           yield { type: 'marker', content: toolMarkers, traceId };
@@ -528,7 +552,7 @@ export async function* runSession(opts: RunSessionOpts): AsyncIterable<TurnEvent
         // default, so a gate handed it could never tell "no human is reachable" from "a human answered
         // with the default" — and would get the fallback back one layer too late to reason about.
         // `ToolContext.prompt` keeps the stand-in exactly as before; only the gate sees the truth.
-        ...bindGate(opts.permissionGate, tool, opts.prompt, { session: session.id, turn: traceId }, opts.toolRegistry ?? { resolve: n => tools.get(n) ?? null }),
+        ...recordingGate(bindGate(opts.permissionGate, tool, gateAsk, { session: session.id, turn: traceId }, opts.toolRegistry ?? { resolve: n => tools.get(n) ?? null })),
         ...(opts.workdir     !== undefined ? { workdir:     opts.workdir     } : {}),
         ...(opts.files       !== undefined ? { files:       opts.files       } : {}),
         ...(opts.appender    !== undefined ? { appender:    opts.appender    } : {}),
@@ -541,8 +565,15 @@ export async function* runSession(opts: RunSessionOpts): AsyncIterable<TurnEvent
       const events   = siteScoped(site, tool.executor.execute(tc.input, toolCtx))[Symbol.asyncIterator]();
       const deadline = abandonDeadline(signal, ABANDONED_TOOL_GRACE_MS);
       try {
+        let next = events.next();
         for (;;) {
-          const step = await Promise.race([events.next(), deadline.wait]);
+          const step = await Promise.race([next, deadline.wait, asked.ready().then((): typeof QUESTION => QUESTION)]);
+          if (step === QUESTION) {
+            const settled = asked.take();
+            questions.push(...settled);
+            yield { type: 'marker', content: settled, traceId };
+            continue;
+          }
           if (step === ABANDON) {
             console.warn(`[matbot] tool "${tc.name}" did not return ${ABANDONED_TOOL_GRACE_MS}ms after the turn was aborted — abandoned.`);
             // Not awaited: a tool that ignored the abort may well not return from `return()` either, and
@@ -552,6 +583,7 @@ export async function* runSession(opts: RunSessionOpts): AsyncIterable<TurnEvent
             break;
           }
           if (step.done === true) break;
+          next = events.next();
           const toolEv = step.value;
           switch (toolEv.type) {
             case 'stdout':   yield { type: 'tool:stdout', callId: tc.id, chunk: toolEv.chunk, traceId }; break;
@@ -614,6 +646,9 @@ export async function* runSession(opts: RunSessionOpts): AsyncIterable<TurnEvent
     // Add tool results message, then loop for the next provider call.
     const toolMsg = createMessage({ role: 'tool', content: toolResults, traceId });
     appended.push(toolMsg);
+    const late = asked.take();
+    if (late.length > 0) { questions.push(...late); yield { type: 'marker', content: late, traceId }; }
+    if (questions.length > 0) appended.push(createMessage({ role: 'marker', content: questions, traceId }));
 
     // Media the tools handed over for the model to look at. Held wire-side only — pinned directly
     // after the tool message it came from (so it keeps a stable history position, and so the model

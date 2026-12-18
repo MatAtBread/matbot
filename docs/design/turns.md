@@ -407,3 +407,14 @@ can change. `callId` is on the runner's frame only, because only that call is re
 be joined to. A marker with no `by` came from no tool — a hook, the runner's own bookkeeping, a trigger's
 dispatch, or a session written before 0.5.0 — and its absence answers nothing.
 
+**A question a turn asks leaves a `matbot-prompt` marker** (`PromptRecord`), written by the runner as the
+question settles: the channels a turn hands its tools (`ToolContext.prompt`, and the `ask` behind `ctx.gate`)
+are wrapped once, in `runSession` (core `prompt-record.ts`). The runner writes it, not a frontend when
+the answer arrives, because a turn writes its in-memory session back whole and would undo a write from
+outside. Writing it in core also means every frontend gets the record. It is carried live as it settles,
+ahead of the call's end, and written after the round's tool message. Only a pick is kept, by its label;
+whatever was typed may be a secret and is recorded as answered with no value. A gate decided by its
+fallback, with nobody there, is recorded as `unattended`. A stand-in prompt is never wrapped: its identity
+is how a gate or a sub-turn knows nobody is there. A channel already recording is not wrapped again, so a
+sub-turn asking through its caller's channel is recorded once, in the conversation the person sees.
+

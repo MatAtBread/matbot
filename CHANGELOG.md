@@ -47,6 +47,13 @@ churn and less likely to affect a consumer who doesn't use them.
   (plugin-api) checks it, refusing as `invalid` a missing or empty `location` and any key the backend does not
   name. `storageBackend.open` is now optional, so a plugin offering only `openAt` (google-drive) is passed over
   by the boot pre-scan.
+- **Every question a turn asks leaves a `matbot-prompt` marker** (#135). The runner records the question
+  and what came of it (`PromptRecord`: answered, cancelled, or `unattended` with what a gate's fallback
+  decided). The marker is carried live as the question settles and is kept in the session, so the answer
+  survives a reload, as the dialog does not. Only a pick is recorded, by its label: a `select` option
+  (for `axes`, the label of each axis) or a `confirm`'s Yes or No. Anything typed, whether a `text` or
+  `password` field, a free question or a select's "Other…", is recorded as answered, without the value.
+  A question a sub-turn asks through its caller's channel is recorded once, in the caller's conversation.
 
 ### Bug fixes
 

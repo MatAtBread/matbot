@@ -34,7 +34,8 @@ const promptOf = (messages: readonly Message[]): string => {
   const user = messages.findLast(m => m.role === 'user');
   return (user?.content ?? []).flatMap(c => (c.type === 'text' ? [c.text] : [])).at(-1) ?? '';
 };
-const answered = (messages: readonly Message[]): boolean => messages.at(-1)?.role === 'tool';
+// Markers are the adapter's to elide, and a fake adapter sees them.
+const answered = (messages: readonly Message[]): boolean => messages.filter(m => m.role !== 'marker').at(-1)?.role === 'tool';
 
 async function machine(t: { after(fn: () => Promise<void>): void }, script: Script, extraTools: Tool[] = []) {
   const dir = await mkdtemp(join(tmpdir(), 'matbot-single-turn-'));
