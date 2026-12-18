@@ -58,6 +58,18 @@ churn and less likely to affect a consumer who doesn't use them.
 - **An attached file is announced**, as an `ItemChange` under `files` with `detail: { namespace:
   'session-media', name }`, as workspace announces its own files. The Attachments panel did not see a file
   attached in a turn. `ingestMedia` takes the `Notifier` to announce through.
+- **A stand-in prompt handed on as a channel no longer answers a gate** (#133). A tool forwarding its `ctx`
+  to `invokeTool` passes on its `prompt`. From an unattended turn (`defaultingPrompt`), a non-interactive
+  `invokeTool` (`rejectingPrompt`) or frontend-web's `POST /tools/:name`, that prompt is a stand-in, and the
+  callee's gate asked through it. Under the default policy the outcome was the site's fallback, but it was
+  reported as a person's answer ("the user refused"), and the unattended log line never fired: the
+  Permissions panel's **Clear** on a denial said the user had kept it. `bindGate` now reads a stand-in
+  (`isStandInPrompt`, exported with `defaultingPrompt` and `rejectingPrompt` from core) as no channel, so
+  the decision is the site's fallback and is reported as unattended. Two outcomes change: under the bare
+  `askPermissionGate` (no `PermissionGate` registered), a `fallback: true` site was refused by the
+  stand-in's "no" and is now allowed; and a gate reached through a nested call whose `prompt` was
+  `rejectingPrompt` threw "cannot prompt" and now falls back. frontend-web's route uses the shared
+  `defaultingPrompt` in place of its own copy.
 
 ### Optional
 

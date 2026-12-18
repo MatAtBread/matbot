@@ -42,7 +42,11 @@ export function bindPluginOps(host: PluginOps, prompt: PromptFn): Pick<ToolConte
  * tool known only by a bare name, there is nothing to check against, so a namespace is refused.
  *
  * `ask` is the RAW per-turn prompt, never a stand-in that answers with a field's default: `undefined`
- * is how "no human is reachable" reaches the policy, and a substitute would make that undecidable.
+ * is how "no human is reachable" reaches the policy, and a substitute would make that undecidable. A
+ * known stand-in is therefore read as `undefined` here, the one place every door passes through: a tool
+ * forwarding its own `ToolContext` to {@link invokeTool} hands on whatever `prompt` it was given, and from
+ * an unattended turn or the HTTP route that is a stand-in, which answered the callee's gate with its
+ * default and was reported as a person's answer.
  * `gate` is the registered `PermissionGate`; it is a non-optional service, but a hand-assembled
  * machine (a test, a minimal embedder) may still have none, so the asking default stands in.
  *
@@ -58,6 +62,7 @@ export function bindGate(
   context: PermissionContext,
   tools?:  { resolve(name: string): Pick<Tool, 'pluginName'> | null },
 ): Pick<ToolContext, 'gate' | 'gateSnapshot'> {
+  if (ask !== undefined && isStandInPrompt(ask)) ask = undefined;
   const name  = typeof tool === 'string' ? tool : tool.name;
   const owner = typeof tool === 'string' ? undefined : tool.pluginName;
   const qualify = ({ namespace, ...req }: PermissionRequest & { namespace?: string }): PermissionRequest => {
@@ -151,7 +156,8 @@ export function invokeTool<K extends string, const P>(
     ...bindPluginOps(machine, prompt),
     // The raw `opts.prompt`, not the rejecting stand-in above: a gate must be able to tell "nobody is
     // here" from "a human answered", and `POST /tools/:name` reaching a privileged tool is exactly the
-    // non-interactive case the request's `fallback` exists to answer.
+    // non-interactive case the request's `fallback` exists to answer. A caller's own stand-in, forwarded
+    // in its `ctx`, bindGate reads as no channel.
     ...bindGate(machine.PermissionGate, tool, opts.prompt, { session: opts.session.id }, machine.tools),
     ...(opts.provider      !== undefined ? { provider:   opts.provider      } : {}),
     ...(opts.turnTools     !== undefined ? { turnTools:  opts.turnTools     } : {}),
@@ -277,6 +283,15 @@ export const defaultingPrompt: PromptFn = (((p: string | FormField, def?: string
   const fallback = typeof p === 'string' ? def : p.default;
   return fallback !== undefined ? Promise.resolve(fallback) : cannotPrompt(p);
 }) as PromptFn);
+
+/**
+ * Whether `prompt` is one of the stand-ins above rather than a channel to a person. Anything that hands a
+ * prompt on as a channel (a gate's `ask`, a sub-turn's `prompt`) asks this first, so "nobody is here"
+ * reaches the far side as no channel at all.
+ */
+export function isStandInPrompt(prompt: PromptFn): boolean {
+  return prompt === defaultingPrompt || prompt === rejectingPrompt;
+}
 
 /** Compact a value to one trace line. */
 function compactTrace(v: unknown): string {

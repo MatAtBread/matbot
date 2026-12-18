@@ -2,7 +2,7 @@ import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { CONFIRM_NO, askPermissionGate, bindGate, createSession, HookRegistry, installSettingsDefaults, makePluginSettings,
          optionValue, optionLabel, permitted, refused, refusalMessage, slugSettingsNamespace, HTTP_TOOL_SESSION,
-         installPrincipalCarrier, runAs } from '@matatbread/matbot-core';
+         installPrincipalCarrier, runAs, defaultingPrompt, rejectingPrompt } from '@matatbread/matbot-core';
 import { createAlsPrincipalCarrier } from '@matatbread/matbot-host-node';
 import type { FormField, PermissionContext, PermissionGate, PermissionRequest, PromptFn, SettingsDoc, Store, Tool } from '@matatbread/matbot-core';
 import { createDefaultGate, makeGateActionTool, DEFAULT_GATE_SETTINGS_NS } from '@matatbread/matbot-core';
@@ -75,6 +75,22 @@ test('a refusal with nobody to ask is logged for someone to act on, once per gat
   assert.equal(logged.length, 2, logged.join('\n'));
   assert.match(logged[0]!, /Refused unattended_probe\.connect for "https:\/\/a\.example" \(tool unattended_probe\): nobody was there to ask/);
   assert.match(logged[1]!, /"https:\/\/b\.example"/);
+});
+
+test('a stand-in prompt forwarded as a channel is read as nobody there (#133)', async () => {
+  // A tool forwarding its own ctx to invokeTool hands on its prompt; from the HTTP route or an unattended
+  // turn that is a stand-in, which answered the callee's gate with its default as though a person had.
+  const orig = console.error;
+  console.error = () => {};
+  try {
+    for (const stand of [defaultingPrompt, rejectingPrompt]) {
+      const { gate } = bindGate(undefined, 'forwarded_probe', stand, NOWHERE);
+      const refusedNow = await gate({ gate: 'forget', subject: 's', label: 'x', fallback: false });
+      assert.deepEqual([refusedNow.allowed, refusedNow.source], [false, 'fallback']);
+      const allowedNow = await gate({ gate: 'forget', subject: 's', label: 'x', fallback: true });
+      assert.deepEqual([allowedNow.allowed, allowedNow.source], [true, 'fallback']);
+    }
+  } finally { console.error = orig; }
 });
 
 test('a refusal by the policy names the gate and subject an answer would be stored under', async () => {

@@ -8,7 +8,7 @@ import {
   createSession, promptCancelledError, runAs, tryCurrentPrincipal, ItemChangeKind, RegistryChangeKind,
   isMediaRejectedError, failureOf, FAILURE_STATUS,
 } from '@matatbread/matbot-core';
-import { bindGate, HTTP_TOOL_SESSION, SessionBusyKind } from '@matatbread/matbot-plugin-api';
+import { bindGate, defaultingPrompt, HTTP_TOOL_SESSION, SessionBusyKind } from '@matatbread/matbot-plugin-api';
 import { sseComment, sseEvent } from './sse-writer.js';
 import { makeWebEnvTool } from './web-env.js';
 import { trackOwnConnections } from './own-connections.js';
@@ -221,15 +221,10 @@ function corsHeaders(origin: string): Record<string, string> {
 // `/stream/tools/:name`) have no session and no answer channel, so they CANNOT prompt
 // interactively — a known, deliberate blind spot. Any UI flow that needs to ask the user
 // something must drive the tool through `/submit` instead. This fallback makes that boundary
-// explicit: take the default if one was offered, otherwise fail loudly rather than hang.
+// explicit: take the default if one was offered, otherwise fail loudly rather than hang. It is the shared
+// `defaultingPrompt`, not a copy, because that identity is how a gate further down knows nobody is here: a
+// tool forwarding this context to another (`control_ui run`) hands it on as the callee's channel.
 interface ParkedPrompt { traceId: string; event: string; resolve: (answer: string) => void; cancel: () => void }
-
-const nonInteractivePrompt: PromptFn =((p: string | FormField, def?: string) => {
-  const fallback = typeof p === 'string' ? def : p.default;
-  return fallback !== undefined
-    ? Promise.resolve(fallback)
-    : Promise.reject(new Error(`Non-interactive context (use /submit for interactive prompts): "${typeof p === 'string' ? p : p.label}"`));
-}) as PromptFn;
 
 export function createWebServer(deps: WebServerDeps) {
   const origin = deps.cors;
@@ -648,8 +643,8 @@ export function createWebServer(deps: WebServerDeps) {
       vault:      deps.vault,
       loadPlugin:   deps.loadPlugin,
       unloadPlugin: deps.unloadPlugin,
-      prompt:       nonInteractivePrompt,
-      // `undefined`, never `nonInteractivePrompt`: the stand-in answers with a field's own default, so a
+      prompt:       defaultingPrompt,
+      // `undefined`, never `defaultingPrompt`: the stand-in answers with a field's own default, so a
       // gate handed it could not tell "nobody is here" from "a human answered". This route has no human.
       ...bindGate(deps.permissionGate?.(), tool, undefined, { session: stubSession.id }, deps.tools),
       ...(deps.workdir    !== undefined ? { workdir:    deps.workdir    } : {}),
