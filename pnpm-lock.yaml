@@ -72,6 +72,9 @@ importers:
       '@matatbread/matbot-media-query':
         specifier: workspace:^
         version: link:../../plugins/media-query
+      '@matatbread/matbot-more-panels':
+        specifier: workspace:^
+        version: link:../../plugins/more-panels
       '@matatbread/matbot-parallel-map-reduce':
         specifier: workspace:^
         version: link:../../plugins/parallel-map-reduce
@@ -496,6 +499,25 @@ importers:
       '@matatbread/matbot-plugin-api':
         specifier: workspace:^
         version: link:../../plugin-api
+      typescript:
+        specifier: 'catalog:'
+        version: 6.0.3
+
+  plugins/more-panels:
+    dependencies:
+      '@matatbread/matbot-control-ui-types':
+        specifier: workspace:^
+        version: link:../frontend/control-ui-types
+    devDependencies:
+      '@matatbread/matbot-function-tools':
+        specifier: workspace:^
+        version: link:../function-tools
+      '@matatbread/matbot-plugin-api':
+        specifier: workspace:^
+        version: link:../../plugin-api
+      '@matatbread/matbot-tool-store':
+        specifier: workspace:^
+        version: link:../tool-store
       typescript:
         specifier: 'catalog:'
         version: 6.0.3

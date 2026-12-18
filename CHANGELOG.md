@@ -39,6 +39,11 @@ churn and less likely to affect a consumer who doesn't use them.
   shows the others (`control_ui hide` / `show`): a hidden panel is not offered, viewed, run, linked to or
   offered as choices, and its tools are not called; only `control_ui list` names it, as hidden. The names
   hidden are a list, `hidden`, in control-ui's settings.
+- **`more-panels` (new): control-ui panels for other plugins' things.** A Functions panel lists what
+  `tool_function` has defined (functions, packages, session functions), each with its source; and each store
+  tool-store manages has a panel of its own, listing its documents, gained and lost as stores are created and
+  removed. It needs neither plugin to run, showing a panel only while its tool is registered.
+  `tool-store` exports its `StoreDef` and `StoreRecord` types.
 - **`triggers`, `tool-workspace`, `media-query`: each describes its own control-ui panel** (Triggers, Files,
   Attachments), registered while control-ui is loaded and withdrawn when the plugin is. `media_action query`
   reports each file's `name` and `namespace`, what the file store finds it by, so a reader opens an attachment

@@ -67,6 +67,7 @@ plugins/            — one directory per package, flat but for the frontend/pro
     caching-tool-types/— tool-types + its build persisted in settings across restarts (node)
     tool-router/   — ToolPresenter: bounded per-turn tool window + tool_search
     tool-store/    — store_action: named persistent stores with generated CRUD tools
+    more-panels/   — control-ui panels for others' things: function-tools' functions, a panel per tool-store store
     edit-session/  — session_edit tool (cut/fork/split/compact)
     sessions/      — session_action: list/get/rename/hide/append/detach; read state (`Session.readAt`, added by
                      augmentation, so core carries none of it) and each session's `state` for a list
