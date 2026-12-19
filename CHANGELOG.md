@@ -72,6 +72,11 @@ churn and less likely to affect a consumer who doesn't use them.
 
 ### Bug fixes
 
+- **A provider dropping its connection mid-response says so, and is `unavailable`.** `parseSSE` reported
+  it as fetch's bare `TypeError: terminated` (`network error` in a browser), unclassified, so a turn ended
+  with an error that named neither the provider nor what happened. It is now "The provider dropped the
+  connection before its response was complete (terminated: read ECONNRESET)", with the original as its
+  `cause`. An abort still rejects with its reason, unchanged.
 - **Every write through a store a plugin opened is announced as an `ItemChange`** (#134). The store a
   plugin's `createStore` returns is wrapped in `notifyingStore`, under its namespace and attributed to the
   plugin, so no plugin's store is silent: the Triggers panel and tool-store's per-store panels never
