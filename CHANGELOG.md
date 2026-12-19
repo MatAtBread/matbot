@@ -176,6 +176,8 @@ churn and less likely to affect a consumer who doesn't use them.
   Forgetting a denial asks (`gate_action.forget-denial`), and a tool call from a panel has nobody to ask, so
   Clear on a denial always said the denial was kept. Clear on an allow stays a direct call. The structure
   check refuses `ephemeral` on anything but a prompt.
+  The Plugins panel's verbs (Reload, Retry, Remove, Add, Install) are ephemeral too, so acting on a plugin
+  leaves nothing in whichever conversation happens to be open.
 - **`frontend-web`: an `ephemeral` verb runs on `POST /ephemeral` with the provider selected**, its question
   floating over the page and its reply shown as the panel's status. A verb's button is disabled while its
   call is in flight, for every verb, so a second click starts nothing.

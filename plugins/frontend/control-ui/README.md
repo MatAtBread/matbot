@@ -85,9 +85,10 @@ knows only core features: conversations, the composer, the turn view.
 - **The tool interface does not change.** A description says which call lists the items and which calls
   act on one; the frontend fills in placeholders such as `$selected` and `$session` when it makes them.
 - **A verb is a tool call, a prompt, or opening a conversation.** A prompt is submitted to the conversation
-  ("Remove the plugin …"), so the model does the work and a gate can be asked and answered there. A prompt
-  marked `ephemeral` is submitted as a turn of its own instead, for an act that belongs to no conversation
-  but must ask a person (clearing a denial): a tool call from a panel has nobody to ask. Opening a
+  ("Look at the workspace file …"), so the model does the work and a gate can be asked and answered there. A
+  prompt marked `ephemeral` is submitted as a turn of its own instead, for an act that belongs to no
+  conversation but must ask a person (clearing a denial, adding or removing a plugin): a tool call from a
+  panel has nobody to ask. Opening a
   conversation is the frontend's own act, which no tool does. A verb asks no confirmation of its own: the
   tool's gate is the confirmation.
 - **The registry is an optional plugin, not core.** Producers register descriptions and consumers

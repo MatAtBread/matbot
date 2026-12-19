@@ -97,6 +97,25 @@ test('control-ui: a prompt may run as a turn of its own, and nothing else may (#
   assert.deepEqual(await run('verbs.1'), { kind: 'prompt', text: 'Say it' });
 });
 
+test('control-ui: every prompt of the plugins panel runs as a turn of its own, not in the open conversation (#135)', async () => {
+  const { m } = machine({ Vault: {} });
+  await plugin.setup!(m);
+  const ui = (m as unknown as { FrontendControlUI: FrontendControlUI }).FrontendControlUI;
+  const verbs: { name: string; do: unknown; ephemeral?: true }[] = [];
+  const walk = (x: unknown): void => {
+    if (Array.isArray(x)) { x.forEach(walk); return; }
+    if (x === null || typeof x !== 'object') return;
+    for (const [k, v] of Object.entries(x)) {
+      if (k === 'verbs' && Array.isArray(v)) verbs.push(...(v as typeof verbs));
+      walk(v);
+    }
+  };
+  walk(ui.get('plugins'));
+  const prompts = verbs.filter(v => typeof v.do === 'string');
+  assert.deepEqual(prompts.map(v => v.name), ['Reload', 'Remove', 'Retry', 'Remove', 'Add', 'Install']);
+  for (const v of prompts) assert.equal(v.ephemeral, true, v.name);
+});
+
 test('control-ui-types is types alone: every file compiles to nothing, so it is never loaded', () => {
   const dir = join(import.meta.dirname, '../../../plugins/frontend/control-ui-types/src');
   const api = new API();

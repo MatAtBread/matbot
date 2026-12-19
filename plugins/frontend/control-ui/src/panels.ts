@@ -19,8 +19,8 @@ const plugins: Panel<TypedCall> = {
           { path: 'description', as: 'text' },
         ],
         verbs: [
-          { name: 'Reload', icon: '↻', do: 'Reload the plugin $selected' },
-          { name: 'Remove', icon: '×', do: 'Remove the plugin $selected' },
+          { name: 'Reload', icon: '↻', ephemeral: true, do: 'Reload the plugin $selected and say in one sentence what happened.' },
+          { name: 'Remove', icon: '×', ephemeral: true, do: 'Remove the plugin $selected and say in one sentence what happened.' },
         ],
         children: { rows: 'tools', item: { id: 'name',
           fields: [{ path: 'name', as: 'id' }, { path: 'description', as: 'text' }] } } } },
@@ -32,8 +32,8 @@ const plugins: Panel<TypedCall> = {
           { path: 'error', as: ['text', 'error'] },
         ],
         verbs: [
-          { name: 'Retry', icon: '↻', do: 'Reload the plugin $selected' },
-          { name: 'Remove', icon: '×', do: 'Remove the plugin $selected' },
+          { name: 'Retry', icon: '↻', ephemeral: true, do: 'Reload the plugin $selected and say in one sentence what happened.' },
+          { name: 'Remove', icon: '×', ephemeral: true, do: 'Remove the plugin $selected and say in one sentence what happened.' },
         ] } },
     // A configured plugin is listed under Loaded or Failed already.
     { label: 'Available', list: { tool: 'plugin', params: { action: 'discover_local' } }, rows: '', when: { op: 'exists', field: 'configuredVia', value: false },
@@ -45,10 +45,11 @@ const plugins: Panel<TypedCall> = {
           { path: 'matbotRuntime', as: 'badge', when: { op: 'not', clause: { op: 'arrayContains', field: 'matbotRuntime', value: '$runtime' } } },
           { path: 'description', as: 'text' },
         ],
-        verbs: [{ name: 'Add', icon: '+', when: { op: 'arrayContains', field: 'matbotRuntime', value: '$runtime' }, do: 'Add the plugin $selected' }] } },
+        verbs: [{ name: 'Add', icon: '+', when: { op: 'arrayContains', field: 'matbotRuntime', value: '$runtime' }, ephemeral: true,
+          do: 'Add the plugin $selected and say in one sentence what happened.' }] } },
   ],
   verbs: [{ name: 'Install', icon: '+', input: { spec: { prompt: 'Package name, path or URL' } },
-            do: 'Install the plugin $input.spec' }],
+            ephemeral: true, do: 'Install the plugin $input.spec and say in one sentence what happened.' }],
 };
 
 // Grouped by adapter, the one long field, or by endpoint. An alias's row is its target's, under its own name: it shows the
