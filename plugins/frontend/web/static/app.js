@@ -5025,7 +5025,7 @@ async function runEphemeral(text) {
 // and goes when it settles. Several stack: the server still shows one per session at a time, so more than one
 // is a conversation's and ephemeral turns'. A conversation's (`owner.sid`) is shown only while it is open:
 // another opened retires it unanswered, and the server sends it again when it is reopened.
-/** @type {Map<string, { sid?: string, dismiss: () => void }>} */
+/** @type {Map<string | object, { sid?: string, dismiss: () => void }>} */
 const floating = new Map();
 /** @param {{ sid?: string, promptId?: string }} [owner] */
 function floatPrompt(dialog, owner = {}) {
@@ -5036,7 +5036,7 @@ function floatPrompt(dialog, owner = {}) {
     document.body.appendChild(layer);
   }
   // The same question sent again (a reconnect) replaces the one drawn before.
-  const key = owner.promptId ?? crypto.randomUUID();
+  const key = owner.promptId ?? dialog;
   floating.get(key)?.dismiss();
   floating.set(key, { sid: owner.sid, dismiss: dialog.dismiss });
   dialog.block.classList.add('floating');
