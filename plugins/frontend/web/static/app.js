@@ -2529,7 +2529,7 @@ function renderMarker(part) {
     const icon = document.createElement('span');
     icon.className = 'marker-icon';
     // `pending` is this page's own, never core's: where a question floating over the page was asked.
-    icon.textContent = data.outcome === 'answered' ? '💬' : data.outcome === 'cancelled' ? '✕' : data.outcome === 'pending' ? '❔' : '⏸';
+    icon.textContent = data.outcome === 'answered' ? '❓' : data.outcome === 'cancelled' ? '✕' : data.outcome === 'pending' ? '❔' : '⏸';
     note.appendChild(icon);
     const body = document.createElement('div');
     body.className = 'marker-prompt-body';
