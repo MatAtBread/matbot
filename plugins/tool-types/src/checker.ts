@@ -328,6 +328,20 @@ const TS_WORKER_JS = `
 const { parentPort, workerData } = require('node:worker_threads');
 const path = require('node:path');
 let api = null;
+// TypeScript 7's sync channel unrefs its tsc child and close() only signals it, so this thread could end
+// before the child's exit was reaped, and only the event loop that spawned a child reaps it: every check
+// left a zombie tsc (microsoft/TypeScript#66020). The child is private; where it is not found this closes as
+// before.
+const reply = function (msg) {
+  const open = api;
+  api = null;
+  const child = open && open.client && open.client.channel && open.client.channel.child;
+  const reaped = child && typeof child.ref === 'function' && child.exitCode === null && child.signalCode === null
+    ? new Promise(function (resolve) { child.ref(); child.once('exit', resolve); })
+    : Promise.resolve();
+  if (open) open.close();
+  reaped.then(function () { parentPort.postMessage(msg); });
+};
 try {
   const paths = workerData.typescriptPaths;
   const ts = Object.assign({}, require(paths.ast), require(paths.fs), require(paths.sync));
@@ -800,10 +814,9 @@ try {
     ? parametersModule().parametersOf(ts, checker, program.getSourceFile(virtual), workerData.parametersOf)
     : undefined;
   const records = errors.map(rec);
-  api.close();
-  parentPort.postMessage({ ok: errors.length === 0, diagnostics: records, ...(parameters ? { parameters } : {}) });
+  reply({ ok: errors.length === 0, diagnostics: records, ...(parameters ? { parameters } : {}) });
   } catch (e) {
-    parentPort.postMessage({ error: String((e && e.message) || e) });
+    reply({ error: String((e && e.message) || e) });
   }
   };
 
@@ -814,6 +827,6 @@ try {
     parentPort.postMessage({ ask: asked });
   }
 } catch (e) {
-  parentPort.postMessage({ error: String((e && e.message) || e) });
+  reply({ error: String((e && e.message) || e) });
 }
 `;
