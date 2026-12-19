@@ -2521,6 +2521,41 @@ function renderMarker(part) {
     return wrap;
   }
 
+  // A question a turn asked, and what came of it (core's `matbot-prompt`). Live, it takes the place of the
+  // dialog once that settles (renderTurn's `marker` case); on a reload, where the dialog is gone, it is all
+  // that is left of the question. Only a pick's label is ever recorded: what was typed is not kept.
+  if (part.creator === 'matbot-prompt') {
+    note.classList.add('marker-prompt');
+    const icon = document.createElement('span');
+    icon.className = 'marker-icon';
+    // `pending` is this page's own, never core's: where a question floating over the page was asked.
+    icon.textContent = data.outcome === 'answered' ? '💬' : data.outcome === 'cancelled' ? '✕' : data.outcome === 'pending' ? '❔' : '⏸';
+    note.appendChild(icon);
+    const body = document.createElement('div');
+    body.className = 'marker-prompt-body';
+    const q = document.createElement('div');
+    q.className = 'marker-prompt-q md-body';
+    q.innerHTML = md(String(data.question ?? ''));
+    body.appendChild(q);
+    const a = document.createElement('div');
+    a.className = 'marker-prompt-a';
+    if (data.outcome === 'answered' && typeof data.answer === 'string') {
+      a.append('You said: ');
+      const b = document.createElement('strong');
+      b.textContent = data.answer;
+      a.appendChild(b);
+    } else {
+      a.textContent = data.outcome === 'answered'  ? 'You answered. What you typed is not kept.'
+                    : data.outcome === 'cancelled' ? 'You cancelled it.'
+                    : data.outcome === 'pending'   ? 'Waiting for your answer…'
+                    : `Nobody was there to ask, so it was ${data.allowed ? 'allowed' : 'refused'} by default.`;
+    }
+    body.appendChild(a);
+    note.appendChild(body);
+    if (data.outcome === 'pending') note.classList.add('pending');
+    return note;
+  }
+
   // A hook threw and was skipped — surface it as a warning so a misconfigured hook (e.g. a provider
   // with an unresolved secret) is visible rather than silently degrading.
   if (part.creator === 'matbot-hooks') {
@@ -2948,6 +2983,7 @@ async function resyncSession(sid) {
 }
 
 async function connectSessionStream(sid) {
+  retireFloats(sid);
   if (streamAc) streamAc.abort();
   streamAc = new AbortController();
   streamSessionId = sid;
@@ -3242,6 +3278,209 @@ function focusPromptSafely(block, question, cancelBtn) {
   block.focus();
 }
 
+// One question's dialog, not yet placed: the caller puts `block` where it belongs and calls `focus` once it is
+// in the page. `answered` settles once: with `{ answer }`, `{ cancelled }`, or `{ dismissed }` when `dismiss`
+// retires it because another browser answered first.
+function makePromptDialog(ev) {
+  const field      = ev.field;
+  const rawQ       = ev.question ?? '';
+  // Buttons come from a structured select/confirm field; failing that, from a
+  // legacy trailing [A/B] in the question text. Otherwise it's a free-text input.
+  const choiceMatch = field ? null : /\[([^\/\]]+)\/([^\/\]]+)\]\s*$/.exec(rawQ);
+  // { value, label } throughout: the button shows the label and answers with the value. A bare
+  // string option (and a legacy [A/B] question) is both, so nothing else here changes.
+  const asChoice = o => typeof o === 'string' ? { value: o, label: o } : { value: o.value, label: o.label };
+  const choices = field
+    ? (field.type === 'select'  ? (field.options ?? []).map(asChoice)
+     : field.type === 'confirm' ? ['yes', 'no'].map(asChoice)
+     : null)
+    : (choiceMatch ? [choiceMatch[1], choiceMatch[2]].map(asChoice) : null);
+  const questionText = field ? field.label
+    : (choiceMatch ? rawQ.slice(0, choiceMatch.index).trimEnd() : rawQ);
+  const defaultValue = field ? field.default : ev.defaultValue;
+  const inputType    = field && field.type === 'password' ? 'password' : 'text';
+  // Cancel is the "give up" path (default on); only an explicit cancelable:false suppresses it.
+  const cancelable   = !(field && field.cancelable === false);
+  const allowOther   = !!(field && field.type === 'select' && field.allowOther);
+  let block, dismiss, focus;
+  const answered = new Promise(resolve => {
+    block = document.createElement('div');
+    block.className = 'prompt-block';
+    // As core records it: a field's label, or the question as it was put.
+    block.dataset.question = field ? field.label : rawQ;
+    // Settle the dialog: disable every control (incl. the cancel ×) once answered or cancelled.
+    const done = () => block.querySelectorAll('button, input, select').forEach(el => { el.disabled = true; });
+    // Settled with no choice made (cancelled, or answered elsewhere): the default wasn't picked either.
+    const unmark = () => block.querySelectorAll('.prompt-choice-btn.primary').forEach(b => b.classList.remove('primary'));
+    // Retire the dialog without answering — someone else got there first. Resolving with
+    // `dismissed` keeps the single settle path below from POSTing an answer nobody asked for.
+    dismiss = () => {
+      unmark();
+      done();
+      block.classList.add('settled');
+      const note = document.createElement('div');
+      note.className = 'prompt-note';
+      note.textContent = 'Answered elsewhere.';
+      block.appendChild(note);
+      resolve({ dismissed: true });
+    };
+    let cancelX = null;
+    if (cancelable) {
+      const x = cancelX = document.createElement('button');
+      x.type = 'button';
+      x.className = 'prompt-cancel-x';
+      x.title = 'Cancel';
+      x.setAttribute('aria-label', 'Cancel');
+      x.textContent = '×';
+      x.onclick = () => { unmark(); done(); resolve({ cancelled: true }); };
+      block.appendChild(x);
+    }
+    const q = document.createElement('div');
+    q.className = 'prompt-question';
+    q.innerHTML = md(questionText);
+    block.appendChild(q);
+    // A select that is the product of independent choices (a permission's subject, lifetime and
+    // effect) gets one control per axis. The answer is the chosen values joined by '|' in axis order —
+    // the encoding every flat option's value already uses — and the initial choices are the default
+    // split the same way. An axis marked `submit` (allow / deny) is drawn as the buttons that send the
+    // answer, so the row reads as a phrase ending in its verb; with none, an OK button sends it. A
+    // frontend that ignores `axes` answers from the flat options instead.
+    const axes = field && field.type === 'select' && Array.isArray(field.axes) && field.axes.length > 0 ? field.axes : null;
+    if (axes) {
+      const row = document.createElement('div');
+      row.className = 'prompt-row prompt-axes';
+      const initial = (defaultValue ?? '').split('|');
+      const submitAt = axes.findIndex(a => a.submit === true);
+      const selects = axes.map((axis, i) => {
+        if (i === submitAt) return null;
+        const wrap = document.createElement('label');
+        wrap.className = 'prompt-axis';
+        if (axis.label) {
+          const cap = document.createElement('span');
+          cap.className = 'prompt-axis-label';
+          cap.textContent = axis.label;
+          wrap.appendChild(cap);
+        }
+        const sel = document.createElement('select');
+        sel.className = 'prompt-axis-select';
+        const opts = (axis.options ?? []).map(asChoice);
+        for (const o of opts) {
+          const opt = document.createElement('option');
+          opt.value = o.value;
+          opt.textContent = o.label;
+          sel.appendChild(opt);
+        }
+        if (opts.some(o => o.value === initial[i])) sel.value = initial[i];
+        wrap.appendChild(sel);
+        row.appendChild(wrap);
+        return sel;
+      });
+      const answerWith = (value, btn) => {
+        if (btn) row.querySelectorAll('.prompt-choice-btn').forEach(b => b.classList.toggle('primary', b === btn));
+        done();
+        resolve({ answer: axes.map((_, i) => i === submitAt ? value : selects[i].value).join('|') });
+      };
+      const buttons = document.createElement('div');
+      buttons.className = 'prompt-axis-buttons';
+      if (submitAt >= 0) {
+        for (const o of (axes[submitAt].options ?? []).map(asChoice)) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'prompt-choice-btn' + (o.value === initial[submitAt] ? ' primary' : '');
+          btn.textContent = o.label;
+          btn.onclick = () => answerWith(o.value, btn);
+          buttons.appendChild(btn);
+        }
+      } else {
+        const ok = document.createElement('button');
+        ok.type = 'button';
+        ok.className = 'prompt-submit';
+        ok.textContent = 'OK';
+        ok.onclick = () => answerWith();
+        buttons.appendChild(ok);
+      }
+      row.appendChild(buttons);
+      block.appendChild(row);
+      focus = () => focusPromptSafely(block, q, cancelX);
+    } else if (choices) {
+      const row = document.createElement('div');
+      row.className = 'prompt-choices';
+      // Once answered, the highlight moves from the default to what was actually picked — a
+      // settled dialog left showing the default reads as though the default had been chosen.
+      const markChosen = btn => row.querySelectorAll('button').forEach(b => b.classList.toggle('primary', b === btn));
+      for (const choice of choices) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        // The default names a VALUE, so a reworded label still highlights the right button.
+        const isDefault = choice.value.toLowerCase() === (defaultValue ?? '').toLowerCase();
+        btn.className = 'prompt-choice-btn' + (isDefault ? ' primary' : '');
+        const cl = choice.value.toLowerCase();
+        btn.textContent = cl === 'y' || cl === 'yes' ? 'Yes'
+          : cl === 'n' || cl === 'no' ? 'No'
+          : choice.label;
+        btn.onclick = () => { markChosen(btn); done(); resolve({ answer: choice.value }); };
+        row.appendChild(btn);
+      }
+      if (allowOther) {
+        const otherBtn = document.createElement('button');
+        otherBtn.type = 'button';
+        otherBtn.className = 'prompt-choice-btn';
+        otherBtn.textContent = 'Other…';
+        otherBtn.onclick = () => {
+          row.querySelectorAll('button').forEach(b => { b.disabled = true; });
+          const orow = document.createElement('div');
+          orow.className = 'prompt-row';
+          const inp = document.createElement('textarea');
+          inp.className = 'prompt-input';
+          inp.rows = 2;
+          const sbtn = document.createElement('button');
+          sbtn.type = 'button';
+          sbtn.className = 'prompt-submit';
+          sbtn.textContent = 'Submit';
+          const submitOther = () => {
+            const v = inp.value.trim();
+            if (field.required && !v) return;
+            markChosen(otherBtn);
+            done();
+            resolve({ answer: v });
+          };
+          sbtn.onclick = submitOther;
+          inp.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); submitOther(); } });
+          orow.appendChild(inp);
+          orow.appendChild(sbtn);
+          block.appendChild(orow);
+          inp.focus();
+        };
+        row.appendChild(otherBtn);
+      }
+      block.appendChild(row);
+      focus = () => focusPromptSafely(block, q, cancelX);
+    } else {
+      const row = document.createElement('div');
+      row.className = 'prompt-row';
+      const inp = document.createElement('input');
+      inp.type = inputType;
+      inp.className = 'prompt-input';
+      inp.value = defaultValue ?? '';
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'prompt-submit';
+      btn.textContent = 'Submit';
+      const submit = () => {
+        done();
+        resolve({ answer: inp.value.trim() || defaultValue || '' });
+      };
+      btn.onclick = submit;
+      inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); submit(); } });
+      row.appendChild(inp);
+      row.appendChild(btn);
+      block.appendChild(row);
+      focus = () => inp.focus();
+    }
+  });
+  return { block, answered, dismiss, focus };
+}
+
 // Render one turn by draining its event queue, keyed by traceId. The user bubble is created from
 // the 'queued' event (so it lands in the live delta in stream order); the assistant wrap + loading
 // dots are created lazily on first activity. A turn we merely joined (the in-progress run, replayed
@@ -3261,6 +3500,10 @@ async function renderTurn(sid, traceId) {
   // One at a time: the server queues a turn's concurrent prompts and shows the next once this settles.
   /** @type {{ promptId?: string, dismiss: () => void }} */
   let livePrompt = null;
+  // This turn's dialogs, oldest first, each until the `matbot-prompt` marker recording its question arrives
+  // and is drawn in its place.
+  /** @type {HTMLElement[]} */
+  const askedBlocks = [];
 
   // First visible activity for this turn: drop the queued egg-timer and create the assistant wrap
   // with loading dots. Idempotent.
@@ -3575,218 +3818,22 @@ async function renderTurn(sid, traceId) {
 
         case 'prompt': {
           removeLoading();
-          const field      = ev.field;
-          const rawQ       = ev.question ?? '';
-          // Buttons come from a structured select/confirm field; failing that, from a
-          // legacy trailing [A/B] in the question text. Otherwise it's a free-text input.
-          const choiceMatch = field ? null : /\[([^\/\]]+)\/([^\/\]]+)\]\s*$/.exec(rawQ);
-          // { value, label } throughout: the button shows the label and answers with the value. A bare
-          // string option (and a legacy [A/B] question) is both, so nothing else here changes.
-          const asChoice = o => typeof o === 'string' ? { value: o, label: o } : { value: o.value, label: o.label };
-          const choices = field
-            ? (field.type === 'select'  ? (field.options ?? []).map(asChoice)
-             : field.type === 'confirm' ? ['yes', 'no'].map(asChoice)
-             : null)
-            : (choiceMatch ? [choiceMatch[1], choiceMatch[2]].map(asChoice) : null);
-          const questionText = field ? field.label
-            : (choiceMatch ? rawQ.slice(0, choiceMatch.index).trimEnd() : rawQ);
-          const defaultValue = field ? field.default : ev.defaultValue;
-          const inputType    = field && field.type === 'password' ? 'password' : 'text';
-          // Cancel is the "give up" path (default on); only an explicit cancelable:false suppresses it.
-          const cancelable   = !(field && field.cancelable === false);
-          const allowOther   = !!(field && field.type === 'select' && field.allowOther);
-          const answered = new Promise(resolve => {
-            const block = document.createElement('div');
-            block.className = 'prompt-block';
-            // Settle the dialog: disable every control (incl. the cancel ×) once answered or cancelled.
-            const done = () => block.querySelectorAll('button, input, select').forEach(el => { el.disabled = true; });
-            // Settled with no choice made (cancelled, or answered elsewhere): the default wasn't picked either.
-            const unmark = () => block.querySelectorAll('.prompt-choice-btn.primary').forEach(b => b.classList.remove('primary'));
-            // Retire the dialog without answering — someone else got there first. Resolving with
-            // `dismissed` keeps the single settle path below from POSTing an answer nobody asked for.
-            livePrompt = { promptId: ev.promptId, dismiss: () => {
-              unmark();
-              done();
-              block.classList.add('settled');
-              const note = document.createElement('div');
-              note.className = 'prompt-note';
-              note.textContent = 'Answered elsewhere.';
-              block.appendChild(note);
-              resolve({ dismissed: true });
-            } };
-            let cancelX = null;
-            if (cancelable) {
-              const x = cancelX = document.createElement('button');
-              x.type = 'button';
-              x.className = 'prompt-cancel-x';
-              x.title = 'Cancel';
-              x.setAttribute('aria-label', 'Cancel');
-              x.textContent = '×';
-              x.onclick = () => { unmark(); done(); resolve({ cancelled: true }); };
-              block.appendChild(x);
-            }
-            const q = document.createElement('div');
-            q.className = 'prompt-question';
-            q.innerHTML = md(questionText);
-            block.appendChild(q);
-            // A select that is the product of independent choices (a permission's subject, lifetime and
-            // effect) gets one control per axis. The answer is the chosen values joined by '|' in axis order —
-            // the encoding every flat option's value already uses — and the initial choices are the default
-            // split the same way. An axis marked `submit` (allow / deny) is drawn as the buttons that send the
-            // answer, so the row reads as a phrase ending in its verb; with none, an OK button sends it. A
-            // frontend that ignores `axes` answers from the flat options instead.
-            const axes = field && field.type === 'select' && Array.isArray(field.axes) && field.axes.length > 0 ? field.axes : null;
-            if (axes) {
-              const row = document.createElement('div');
-              row.className = 'prompt-row prompt-axes';
-              const initial = (defaultValue ?? '').split('|');
-              const submitAt = axes.findIndex(a => a.submit === true);
-              const selects = axes.map((axis, i) => {
-                if (i === submitAt) return null;
-                const wrap = document.createElement('label');
-                wrap.className = 'prompt-axis';
-                if (axis.label) {
-                  const cap = document.createElement('span');
-                  cap.className = 'prompt-axis-label';
-                  cap.textContent = axis.label;
-                  wrap.appendChild(cap);
-                }
-                const sel = document.createElement('select');
-                sel.className = 'prompt-axis-select';
-                const opts = (axis.options ?? []).map(asChoice);
-                for (const o of opts) {
-                  const opt = document.createElement('option');
-                  opt.value = o.value;
-                  opt.textContent = o.label;
-                  sel.appendChild(opt);
-                }
-                if (opts.some(o => o.value === initial[i])) sel.value = initial[i];
-                wrap.appendChild(sel);
-                row.appendChild(wrap);
-                return sel;
-              });
-              const answerWith = (value, btn) => {
-                if (btn) row.querySelectorAll('.prompt-choice-btn').forEach(b => b.classList.toggle('primary', b === btn));
-                done();
-                resolve({ answer: axes.map((_, i) => i === submitAt ? value : selects[i].value).join('|') });
-              };
-              const buttons = document.createElement('div');
-              buttons.className = 'prompt-axis-buttons';
-              if (submitAt >= 0) {
-                for (const o of (axes[submitAt].options ?? []).map(asChoice)) {
-                  const btn = document.createElement('button');
-                  btn.type = 'button';
-                  btn.className = 'prompt-choice-btn' + (o.value === initial[submitAt] ? ' primary' : '');
-                  btn.textContent = o.label;
-                  btn.onclick = () => answerWith(o.value, btn);
-                  buttons.appendChild(btn);
-                }
-              } else {
-                const ok = document.createElement('button');
-                ok.type = 'button';
-                ok.className = 'prompt-submit';
-                ok.textContent = 'OK';
-                ok.onclick = () => answerWith();
-                buttons.appendChild(ok);
-              }
-              row.appendChild(buttons);
-              block.appendChild(row);
-              turnWrap.appendChild(block);
-              if (!isScrollSuppressed()) {
-                programmaticScrollTo(() => {
-                  messagesEl.scrollTop = messagesEl.scrollHeight;
-                });
-              }
-              focusPromptSafely(block, q, cancelX);
-            } else if (choices) {
-              const row = document.createElement('div');
-              row.className = 'prompt-choices';
-              // Once answered, the highlight moves from the default to what was actually picked — a
-              // settled dialog left showing the default reads as though the default had been chosen.
-              const markChosen = btn => row.querySelectorAll('button').forEach(b => b.classList.toggle('primary', b === btn));
-              for (const choice of choices) {
-                const btn = document.createElement('button');
-                btn.type = 'button';
-                // The default names a VALUE, so a reworded label still highlights the right button.
-                const isDefault = choice.value.toLowerCase() === (defaultValue ?? '').toLowerCase();
-                btn.className = 'prompt-choice-btn' + (isDefault ? ' primary' : '');
-                const cl = choice.value.toLowerCase();
-                btn.textContent = cl === 'y' || cl === 'yes' ? 'Yes'
-                  : cl === 'n' || cl === 'no' ? 'No'
-                  : choice.label;
-                btn.onclick = () => { markChosen(btn); done(); resolve({ answer: choice.value }); };
-                row.appendChild(btn);
-              }
-              if (allowOther) {
-                const otherBtn = document.createElement('button');
-                otherBtn.type = 'button';
-                otherBtn.className = 'prompt-choice-btn';
-                otherBtn.textContent = 'Other…';
-                otherBtn.onclick = () => {
-                  row.querySelectorAll('button').forEach(b => { b.disabled = true; });
-                  const orow = document.createElement('div');
-                  orow.className = 'prompt-row';
-                  const inp = document.createElement('textarea');
-                  inp.className = 'prompt-input';
-                  inp.rows = 2;
-                  const sbtn = document.createElement('button');
-                  sbtn.type = 'button';
-                  sbtn.className = 'prompt-submit';
-                  sbtn.textContent = 'Submit';
-                  const submitOther = () => {
-                    const v = inp.value.trim();
-                    if (field.required && !v) return;
-                    markChosen(otherBtn);
-                    done();
-                    resolve({ answer: v });
-                  };
-                  sbtn.onclick = submitOther;
-                  inp.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); submitOther(); } });
-                  orow.appendChild(inp);
-                  orow.appendChild(sbtn);
-                  block.appendChild(orow);
-                  inp.focus();
-                };
-                row.appendChild(otherBtn);
-              }
-              block.appendChild(row);
-              turnWrap.appendChild(block);
-              // Prompt requires user attention — scroll to show it.
-              if (!isScrollSuppressed()) {
-                programmaticScrollTo(() => {
-                  messagesEl.scrollTop = messagesEl.scrollHeight;
-                });
-              }
-              focusPromptSafely(block, q, cancelX);
-            } else {
-              const row = document.createElement('div');
-              row.className = 'prompt-row';
-              const inp = document.createElement('input');
-              inp.type = inputType;
-              inp.className = 'prompt-input';
-              inp.value = defaultValue ?? '';
-              const btn = document.createElement('button');
-              btn.type = 'button';
-              btn.className = 'prompt-submit';
-              btn.textContent = 'Submit';
-              const submit = () => {
-                done();
-                resolve({ answer: inp.value.trim() || defaultValue || '' });
-              };
-              btn.onclick = submit;
-              inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); submit(); } });
-              row.appendChild(inp);
-              row.appendChild(btn);
-              block.appendChild(row);
-              turnWrap.appendChild(block);
-              if (!isScrollSuppressed()) {
-                programmaticScrollTo(() => {
-                  messagesEl.scrollTop = messagesEl.scrollHeight;
-                });
-              }
-              inp.focus();
-            }
-          });
+          const dialog = makePromptDialog(ev);
+          // The question floats over the conversation; here, where it was asked, a note waits for the
+          // `matbot-prompt` marker that records what came of it, and is replaced by it.
+          const asked = renderMarker({ creator: 'matbot-prompt', data: { question: dialog.block.dataset.question, outcome: 'pending' } });
+          asked.dataset.question = dialog.block.dataset.question;
+          askedBlocks.push(asked);
+          turnWrap.appendChild(asked);
+          livePrompt = { promptId: ev.promptId, dismiss: dialog.dismiss };
+          // The context it asks about is usually just above: keep it in view.
+          if (!isScrollSuppressed()) {
+            programmaticScrollTo(() => {
+              messagesEl.scrollTop = messagesEl.scrollHeight;
+            });
+          }
+          floatPrompt(dialog, { sid, promptId: ev.promptId });
+          const answered = dialog.answered;
           // Deliberately NOT awaited: this loop must keep consuming the turn's events while the dialog is
           // up. Parking here stalls everything behind it — including the `prompt-resolved` that retires
           // this very dialog when another browser answers, which is a deadlock, not just a lag.
@@ -3824,7 +3871,15 @@ async function renderTurn(sid, traceId) {
           // A marker appended to the session this turn (e.g. a hook that threw). Render it inline now;
           // on a later reload it comes back through renderSession's role==='marker' path identically.
           removeLoading();
-          appendMarker(ev.content ?? [], ev.traceId);
+          const rest = [];
+          for (const part of ev.content ?? []) {
+            const at = part.type === 'marker' && part.creator === 'matbot-prompt'
+              ? askedBlocks.findIndex(b => b.dataset.question === part.data?.question) : -1;
+            if (at < 0) { rest.push(part); continue; }
+            const [block] = askedBlocks.splice(at, 1);
+            block.replaceWith(renderMarker(part));
+          }
+          if (rest.length) appendMarker(rest, ev.traceId);
           break;
         }
 
@@ -3907,6 +3962,8 @@ async function renderTurn(sid, traceId) {
     // Don't markStarted() here — a turn that was only queued then cancelled must not spawn an empty
     // assistant wrap. Just clear any loading dots that are still showing.
     if (loadingEl) { loadingEl.remove(); loadingEl = null; }
+    // A question the turn left behind, released at its end, has no marker coming, and waits for nothing now.
+    for (const b of askedBlocks.splice(0)) b.remove();
     if (progress) { progress.el.remove(); progress = null; }
     refreshSessions();
     // If the output extends below the viewport fold, morph the send button
@@ -4578,7 +4635,7 @@ async function renderPanel(panel) {
   head.appendChild(title);
   const verbs = document.createElement('span');
   verbs.className = 'cp-verbs';
-  for (const v of (view?.verbs ?? []).filter(cpCanRun)) verbs.appendChild(verbButton(v, () => runVerb(panel, v, { visible: visible() })));
+  for (const v of (view?.verbs ?? []).filter(cpCanRun)) verbs.appendChild(verbButton(v, () => runVerb(panel, v, { visible: visible() }), false, inFlightKey(panel, v, {})));
   if (view?.grouping) {
     const pick = document.createElement('select');
     pick.className = 'cp-group-by';
@@ -4660,7 +4717,7 @@ async function renderPanel(panel) {
       if (sverbs.length > 0) {
         const actions = document.createElement('span');
         actions.className = 'plugin-actions';
-        for (const v of sverbs) actions.appendChild(verbButton(v, () => runVerb(panel, v, { key: s.key, ...(filter ? { where: filter } : {}) })));
+        for (const v of sverbs) actions.appendChild(verbButton(v, () => runVerb(panel, v, { key: s.key, ...(filter ? { where: filter } : {}) }), false, inFlightKey(panel, v, { key: s.key })));
         sh.appendChild(actions);
       }
       sh.appendChild(n);
@@ -4792,7 +4849,7 @@ function renderItem(panel, r) {
   if (verbs.length > 0) {
     const actions = document.createElement('span');
     actions.className = 'plugin-actions';
-    for (const v of verbs) actions.appendChild(verbButton(v, () => runVerb(panel, v, { selected: r.id })));
+    for (const v of verbs) actions.appendChild(verbButton(v, () => runVerb(panel, v, { selected: r.id }), false, inFlightKey(panel, v, { selected: r.id })));
     line.appendChild(actions);
   }
   el.appendChild(line);
@@ -4840,19 +4897,43 @@ function renderLink(l) {
   return btn;
 }
 
-function verbButton(verb, run, wide = false) {
+function verbButton(verb, run, wide = false, busy = undefined) {
   const btn = document.createElement('button');
   btn.className = 'plugin-action-btn cp-verb';
   btn.textContent = wide ? `${verb.icon ?? ''} ${verb.name}`.trim() : (verb.icon || verb.name);
   btn.title = verb.name;
+  if (busy !== undefined) {
+    btn.dataset.busy = busy;
+    btn.disabled = verbsInFlight.has(busy);
+  }
   btn.onclick = e => { e.preventDefault(); e.stopPropagation(); void run(); };
   return btn;
 }
+
+// Verbs whose call is in flight, by panel, verb and target. A second click on one starts nothing, and its
+// button is drawn disabled until the call settles, in whichever redraw it lands. A verb that runs a turn
+// takes a second or more, long enough to be clicked again.
+const verbsInFlight = new Set();
+/** @param {{ selected?: string, key?: string | null }} req */
+const inFlightKey = (panel, verb, req) => JSON.stringify([panel.name, verb.ref, req.selected ?? null, req.key ?? null]);
+const markInFlight = (key, busy) => {
+  if (busy) verbsInFlight.add(key); else verbsInFlight.delete(key);
+  for (const b of document.querySelectorAll('button.cp-verb')) if (/** @type {HTMLElement} */ (b).dataset.busy === key) /** @type {HTMLButtonElement} */ (b).disabled = busy;
+};
 
 // ── A verb ──
 
 /** @param {{ selected?: string, visible?: string[], key?: string | null, where?: Record<string, string> }} req */
 async function runVerb(panel, verb, req) {
+  const busy = inFlightKey(panel, verb, req);
+  if (verbsInFlight.has(busy)) return;
+  markInFlight(busy, true);
+  try { await runVerbOnce(panel, verb, req); }
+  finally { markInFlight(busy, false); }
+}
+
+/** @param {{ selected?: string, visible?: string[], key?: string | null, where?: Record<string, string> }} req */
+async function runVerbOnce(panel, verb, req) {
   let input;
   if (verb.input) {
     input = await askInputs(verb);
@@ -4864,6 +4945,13 @@ async function runVerb(panel, verb, req) {
     panelStatus = null;
     switch (out.kind) {
       case 'prompt':
+        if (out.ephemeral) {
+          panelStatus = { panel: panel.name, text: `${verb.name}…`, error: false };
+          if (activeView === 'panel:' + panel.name) await renderPanel(panel);
+          const said = await runEphemeral(out.text);
+          panelStatus = said ? { panel: panel.name, text: said, error: false } : null;
+          break;
+        }
         // The model does the work, so a gate can ask and be answered in the conversation.
         closeSidebar();
         await submit(out.text);
@@ -4885,6 +4973,83 @@ async function runVerb(panel, verb, req) {
     panelStatus = { panel: panel.name, text: String(e?.message ?? e), error: true };
   }
   if (activeView === 'panel:' + panel.name) await renderPanel(panel);
+}
+
+// A panel's `ephemeral` verb: its prompt run as a turn of its own (`T.ephemeral`), on the provider selected.
+// It has no conversation to draw its questions in, so they float over the page wherever the user is. What
+// the model said after its last tool call is what the verb reports.
+async function runEphemeral(text) {
+  const provider = providerSel.value;
+  if (!provider) throw new Error('Choose a provider first.');
+  let sessionId;
+  let reply = '';
+  let failure;
+  let finished = false;
+  /** @type {{ promptId?: string, dismiss: () => void } | null} */
+  let live = null;
+  for await (const ev of T.ephemeral({ content: text, provider })) {
+    switch (ev.type) {
+      case 'ephemeral': sessionId = ev.sessionId; break;
+      case 'prompt': {
+        const dialog = makePromptDialog(ev);
+        live = { promptId: ev.promptId, dismiss: dialog.dismiss };
+        floatPrompt(dialog);
+        void dialog.answered.then(result => {
+          live = null;
+          if (result.dismissed) return;
+          const id = ev.promptId !== undefined ? { promptId: ev.promptId } : {};
+          return T.answerPrompt(sessionId, result.cancelled ? { ...id, cancel: true } : { ...id, answer: result.answer });
+        });
+        break;
+      }
+      case 'prompt-resolved':
+        if (ev.promptId === undefined || live?.promptId === undefined || live.promptId === ev.promptId) live?.dismiss();
+        break;
+      case 'tool:start': reply = ''; break;
+      case 'text-delta': reply += ev.delta; break;
+      case 'error':      failure = ev.error; break;
+      case 'aborted':    failure = ev.reason === 'user-abort' ? 'Cancelled.' : ev.reason; break;
+      case 'cancelled':  failure = 'Cancelled.'; break;
+      case 'done':       finished = true; break;
+    }
+  }
+  live?.dismiss();
+  // A stop (its question's ✕) ends the stream, with no terminal of the turn's to say so.
+  if (failure === undefined && !finished) failure = 'Cancelled.';
+  if (failure !== undefined) throw new Error(failure);
+  return reply.trim();
+}
+
+// Questions drawn over the page: centred, but not modal, so the conversation underneath stays visible and
+// scrollable, which matters for a gate, whose context is usually the tool call just above. Each has its own ✕
+// and goes when it settles. Several stack: the server still shows one per session at a time, so more than one
+// is a conversation's and ephemeral turns'. A conversation's (`owner.sid`) is shown only while it is open:
+// another opened retires it unanswered, and the server sends it again when it is reopened.
+/** @type {Map<string | object, { sid?: string, dismiss: () => void }>} */
+const floating = new Map();
+/** @param {{ sid?: string, promptId?: string }} [owner] */
+function floatPrompt(dialog, owner = {}) {
+  let layer = document.getElementById('prompt-float');
+  if (!layer) {
+    layer = document.createElement('div');
+    layer.id = 'prompt-float';
+    document.body.appendChild(layer);
+  }
+  // The same question sent again (a reconnect) replaces the one drawn before.
+  const key = owner.promptId ?? dialog;
+  floating.get(key)?.dismiss();
+  floating.set(key, { sid: owner.sid, dismiss: dialog.dismiss });
+  dialog.block.classList.add('floating');
+  layer.appendChild(dialog.block);
+  void dialog.answered.then(() => {
+    dialog.block.remove();
+    if (floating.get(key)?.dismiss === dialog.dismiss) floating.delete(key);
+  });
+  dialog.focus();
+}
+// Every conversation's question but `sid`'s goes; an ephemeral turn's (no `sid`) stays wherever the user is.
+function retireFloats(sid) {
+  for (const f of [...floating.values()]) if (f.sid !== undefined && f.sid !== sid) f.dismiss();
 }
 
 async function askInputs(verb) {

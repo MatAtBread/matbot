@@ -47,6 +47,19 @@ churn and less likely to affect a consumer who doesn't use them.
   (plugin-api) checks it, refusing as `invalid` a missing or empty `location` and any key the backend does not
   name. `storageBackend.open` is now optional, so a plugin offering only `openAt` (google-drive) is passed over
   by the boot pre-scan.
+- **Every question a turn asks leaves a `matbot-prompt` marker** (#135). The runner records the question
+  and what came of it (`PromptRecord`: answered, cancelled, or `unattended` with what a gate's fallback
+  decided). The marker is carried live as the question settles and is kept in the session, so the answer
+  survives a reload, as the dialog does not. Only a pick is recorded, by its label: a `select` option
+  (for `axes`, the label of each axis) or a `confirm`'s Yes or No. Anything typed, whether a `text` or
+  `password` field, a free question or a select's "Other…", is recorded as answered, without the value.
+  A question a sub-turn asks through its caller's channel is recorded once, in the caller's conversation.
+- **`services.ephemeral({ transient: true })`: a run whose sessions are made for it** (#135). Its turns state
+  `PermissionContext.transient` (through `SessionRunnerDeps.transient` and `RunSessionOpts.transient`), and the
+  default policy offers no *for this session* lifetime there: the id never comes back, so the grant would be
+  a one-time answer that left an entry behind. It is opt-in, because a sub-turn's run works under its
+  caller's id, where a session answer is meant to hold. `runEphemeralTurn` takes a `traceId`, for a caller whose prompt
+  carries it.
 
 ### Bug fixes
 
@@ -157,6 +170,31 @@ churn and less likely to affect a consumer who doesn't use them.
   tool calls had no `gate`, so any tool that asks one (`plugin add`, a panel's Delete) failed with
   "ctx.gate is not a function". They now meet the gate as the server's tool route does: nobody is asked, a
   standing answer decides, and the answer is held against the same `#http` session.
+- **`control-ui`: a prompt verb can run as a turn of its own (`ephemeral: true`), and Permissions → Clear on a
+  denial is one** (#135). `run` returns `{ kind: 'prompt', text, ephemeral: true }`, and a frontend submits
+  the prompt on a session made for it, not to the open conversation, so its gate asks whoever clicked.
+  Forgetting a denial asks (`gate_action.forget-denial`), and a tool call from a panel has nobody to ask, so
+  Clear on a denial always said the denial was kept. Clear on an allow stays a direct call. The structure
+  check refuses `ephemeral` on anything but a prompt.
+  The Plugins panel's verbs (Reload, Retry, Remove, Add, Install) are ephemeral too, so acting on a plugin
+  leaves nothing in whichever conversation happens to be open.
+- **`frontend-web`: an `ephemeral` verb runs on `POST /ephemeral` with the provider selected**, its question
+  floating over the page and its reply shown as the panel's status. A verb's button is disabled while its
+  call is in flight, for every verb, so a second click starts nothing.
+- **`frontend-web`: `POST /ephemeral` runs one turn on a session made for it** (#135). `{ content, provider }`
+  starts the turn on `services.ephemeral()`: no conversation context, held in memory, gone when it ends. Its
+  events, questions included, stream back on the request, starting with `{ type: 'ephemeral', sessionId }`.
+  The questions are answered and the turn stopped through the usual `/sessions/:id/prompt` and `/abort`, and
+  closing the stream stops it too. The transports gain `ephemeral(body, signal)`, in-process as well.
+- **`frontend-web`: a question floats over the page** (#135). It is centred but not modal, so the conversation
+  underneath, usually the tool call it asks about, stays visible and scrollable. Each has its own red ✕.
+  Where it was asked, the conversation shows *Waiting for your answer…*, replaced by the answer's marker.
+  A conversation's question is shown only while that conversation is open: opening another retires it
+  unanswered, and it is asked again on return. An ephemeral turn's question shows wherever the user is.
+- **`frontend-web`: an answered question stays in the conversation** (#135). The `matbot-prompt` marker is
+  drawn where the dialog was, in its place once the question settles, showing the question and then the
+  answer: the label picked, *answered* for something typed, *cancelled*, or, with nobody there, what was
+  decided by default. A reload draws it the same way, where before the question and its answer were gone.
 - **`frontend-web`: the open conversation is drawn first.** The session a link or reload names is the page's
   first request and is drawn as it arrives, no longer waiting on the session list; skills and panels are
   asked for after it. The sidebar stays on the view it was left on while the panels load, rather than

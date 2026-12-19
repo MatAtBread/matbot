@@ -85,7 +85,10 @@ knows only core features: conversations, the composer, the turn view.
 - **The tool interface does not change.** A description says which call lists the items and which calls
   act on one; the frontend fills in placeholders such as `$selected` and `$session` when it makes them.
 - **A verb is a tool call, a prompt, or opening a conversation.** A prompt is submitted to the conversation
-  ("Remove the plugin …"), so the model does the work and a gate can be asked and answered there. Opening a
+  ("Look at the workspace file …"), so the model does the work and a gate can be asked and answered there. A
+  prompt marked `ephemeral` is submitted as a turn of its own instead, for an act that belongs to no
+  conversation but must ask a person (clearing a denial, adding or removing a plugin): a tool call from a
+  panel has nobody to ask. Opening a
   conversation is the frontend's own act, which no tool does. A verb asks no confirmation of its own: the
   tool's gate is the confirmation.
 - **The registry is an optional plugin, not core.** Producers register descriptions and consumers
@@ -167,6 +170,7 @@ interface Verb {
   do:      Call | string | { session: string } | { file: { namespace: string; name: string } };
   result?: Path;                 // a call's: what to show from its result (default: nothing)
   url?:    Path;                 // a call's: open the URL at this path in its result
+  ephemeral?: true;              // a prompt's: run it as a turn of its own, not in the open conversation
 }
 
 interface SectionVerb extends Verb {
@@ -197,7 +201,7 @@ params, and holds every other call to its contract.
 | `do` | Running it | Where |
 |---|---|---|
 | `{ tool, params? }` | Calls the tool with the placeholders in `params` bound. With `url`, opens the URL at that path in the result; otherwise shows the value at `result`, if given. | any verb |
-| `"a prompt"` | Submits the prompt, placeholders bound, to the open conversation (`$session`). | any verb |
+| `"a prompt"` | Submits the prompt, placeholders bound, to the open conversation (`$session`). With `ephemeral: true`, as a turn of its own instead: on a session made for it, with no conversation's context, gone when it ends. Its questions are put to whoever ran the verb, and its reply is the verb's result. | any verb |
 | `{ session: "$…" }` | Opens the conversation whose id the placeholder holds: `"$row.sessionId"`, `"$key"`. No tool is called, so it has no `result` or `url`. A frontend that cannot open a conversation (a chat frontend whose chat is fixed) leaves the verb out. | any verb |
 | `{ file: { namespace, name } }` | Opens the stored file the file store finds by that namespace and name, the key every file has (one stored without a name is named by its id). Each is a literal or a placeholder: `{ namespace: "workspace", name: "$selected" }`, `{ namespace: "$row.namespace", name: "$row.name" }`. No tool is called, so it has no `result` or `url`. The frontend opens it its own way (a route, the bytes in the page, the file sent as a document), or leaves the verb out. | any verb |
 | `{ each: "Name" }` | Runs the item's verb of that name on each row of the section, one at a time, and reports how many were done, passed over (that verb's `when` did not hold) and failed, with each failure's text. The rest still run when one fails; each call asks its gate. The named verb must call a tool and open nothing; its `input` is asked once, for every row. The section verb has no `input`, `result` or `url` of its own. | section verbs |
@@ -308,7 +312,8 @@ frontend shows now (a panel verb; one using `$visible` is refused without it, th
 verb using `$row` gets the row afresh, by listing its group; a section verb using `$rows`, or `each`, gets
 the section's rows the same way. It returns one of:
 
-- `{ kind: 'prompt', text }`: the prompt with its placeholders bound, for the frontend to submit.
+- `{ kind: 'prompt', text, ephemeral? }`: the prompt with its placeholders bound, for the frontend to submit,
+  as a turn of its own when `ephemeral`.
 - `{ kind: 'open', url }`: the value at the verb's `url`, to open.
 - `{ kind: 'session', id }`: the conversation to open.
 - `{ kind: 'file', namespace, name }`: the stored file to open.
@@ -401,8 +406,9 @@ links can be expanded (a `<details>` with a ▸): those are drawn only when it i
 |---|---|
 | `input` | A modal form, one field per input: a select for `choices`, otherwise a required text box; `default` fills it. Cancel abandons the verb. |
 | `choices: { panel }` | The other panel's rows: each row's `id` as the value, its first shown `label` as the text (resolved by `view`). |
-| any verb | Shows "*name*…" in the status line and asks `control_ui run`. |
+| any verb | Shows "*name*…" in the status line and asks `control_ui run`. Its button is disabled until that settles, so a second click starts nothing. |
 | `do` as a prompt | Closes the drawer on a narrow screen and submits the prompt `run` returns to the open conversation, creating one if none is open. |
+| `ephemeral` | Runs the prompt on `POST /ephemeral` with the provider selected, leaving the drawer open. A question it asks floats over the page wherever the user is; the reply is the status line, and the panel is redrawn. |
 | `do` as a call | When `run` returns, redraws the panel. |
 | `result` | The value at that path, as the status line. Without `result`, the status clears. |
 | `url` | Opens the value at that path in a new tab; "Nothing to open." if there is none. |
@@ -423,9 +429,12 @@ with section verbs. A small one:
     "item": { "id": "id",
       "fields": [{ "path": "subject", "as": "label" }, { "path": "gate", "as": "id" },
                  { "path": "effect", "as": "badge" }],
-      "verbs": [{ "name": "Clear", "icon": "×",
+      "verbs": [{ "name": "Clear", "icon": "×", "when": { "op": "eq", "field": "effect", "value": "allow" },
                   "do": { "tool": "gate_action", "params": { "action": "clear", "ids": ["$selected"] } },
-                  "result": "message" }] } }],
+                  "result": "message" },
+                { "name": "Clear", "icon": "×", "when": { "op": "eq", "field": "effect", "value": "deny" },
+                  "ephemeral": true,
+                  "do": "Call gate_action with { \"action\": \"clear\", \"ids\": [$selected] } and say what it reported." }] } }],
   "verbs": [{ "name": "Clear shown", "icon": "×",
               "do": { "tool": "gate_action", "params": { "action": "clear", "ids": "$visible" } },
               "result": "message" }]
@@ -437,7 +446,7 @@ it is (`groups.0.item.verbs.1.do`): every path, condition and placeholder parses
 `input`, `$visible` appears only in panel verbs, `$selected` and `$row` only where there is a row, `$key`
 and `$rows` only in section verbs, and each `as` has exactly one kind and at most one colour, a name, hex
 value or colour function. `do` is one of the forms its place
-allows; `{ session }` and `{ file }` have no `result` or `url`, and a `{ file }` has both `namespace` and `name`; `{ each }` names a verb of the group's item that calls a
+allows; only a prompt is `ephemeral`; `{ session }` and `{ file }` have no `result` or `url`, and a `{ file }` has both `namespace` and `name`; `{ each }` names a verb of the group's item that calls a
 tool and opens nothing, and has no `input`, `result` or `url` of its own; a date, size or number grouping
 has no verbs. It is synchronous and cheap.
 

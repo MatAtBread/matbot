@@ -95,6 +95,26 @@ export interface MarkerData {
    *  text before its final reply, in order. Held for a person to examine, never sent to a model. */
   // `reason`: why the turn was detached (`DetachOpts.reason`), when it was.
   'matbot-trail': { traceId: string; messages: Message[]; reason?: string };
+  /** A question a turn put to a person, and what came of it. Written by the runner as the question settles,
+   *  so it survives a reload the dialog does not. See {@link PromptRecord}. */
+  'matbot-prompt': PromptRecord;
+}
+
+/**
+ * What is kept of one question: the question as asked, and its outcome.
+ *
+ * `answer` is the LABEL of what was picked, and only for a pick (a `select` or `confirm` field): what a
+ * person typed — a `text` or `password` field, a free question, a select's "Other…" — may be a secret, so
+ * it is recorded as answered and no more. `unattended`: nobody could be asked, and a gate's `fallback`
+ * decided, `allowed` saying which way.
+ */
+export interface PromptRecord {
+  question: string;
+  outcome:  'answered' | 'cancelled' | 'unattended';
+  answer?:  string;
+  allowed?: boolean;
+  /** The qualified gate, where the question was a gate's. */
+  gate?:    string;
 }
 
 export type Marker<K extends string = string> = {

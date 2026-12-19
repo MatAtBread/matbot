@@ -389,7 +389,10 @@ export interface MatbotRuntime {
    * unload waits until the run ends. Its appends, and its edits of other sessions, do not: each waits only
    * for a turn of the session it writes (`SessionRunner.write`).
    */
-  ephemeral?(opts?: { appender?: SessionAppender }): EphemeralRun;
+  // `transient`: the sessions it holds are made for it, under ids nothing else holds, so the turns say so to the
+  // permission policy (`PermissionContext.transient`), which offers no session lifetime there. Leave it off for a
+  // run that works under a session id that does come back (a sub-turn runs under its caller's).
+  ephemeral?(opts?: { appender?: SessionAppender; transient?: true }): EphemeralRun;
   /** The same object as {@link MatbotServices.FileStore}, by its earlier role name. */
   readonly files?:          FileStore;
   readonly hooks:           HookRegistrar;

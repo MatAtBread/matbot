@@ -282,7 +282,7 @@ export class Resolver {
 
   private async perform(verb: Verb | SectionVerb, b: Bindings): Promise<RunOutcome> {
     const d = verb.do;
-    if (typeof d === 'string') return { kind: 'prompt', text: bindPrompt(d, b) };
+    if (typeof d === 'string') return { kind: 'prompt', text: bindPrompt(d, b), ...('ephemeral' in verb && verb.ephemeral === true ? { ephemeral: true as const } : {}) };
     if ('session' in d) {
       const id = bindParams(d.session, b);
       if (typeof id === 'string' && id) return { kind: 'session', id };

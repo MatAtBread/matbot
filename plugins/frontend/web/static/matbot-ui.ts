@@ -60,6 +60,10 @@ declare global {
     createSession(opts?: { status?: 'active' | 'archived' | 'pinned' }): Promise<{ id: string }>;
     submit(sessionId: string, body: { content: unknown; provider?: string; concatQueue?: boolean; mode?: string }): Promise<{ queued: boolean; traceId?: string }>;
     sessionEvents(sessionId: string, signal?: AbortSignal): AsyncIterable<any>;
+    /** One turn on a session nobody else holds, made for it and gone when it ends: its events, its questions
+     *  among them, to its terminal. The first is `{ type: 'ephemeral', sessionId, traceId }`, the session
+     *  `answerPrompt` and `abort` take. Ending the iteration stops the turn. */
+    ephemeral(body: { content: string; provider: string }, signal?: AbortSignal): AsyncIterable<any>;
     answerPrompt(sessionId: string, body: unknown): Promise<void>;
     answerEnv(sessionId: string, body: unknown): Promise<void>;
     /** With a traceId, stops that ONE parallel turn; without, everything: the running turn, the queue and every parallel turn. */
