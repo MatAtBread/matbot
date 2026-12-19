@@ -222,6 +222,10 @@ Fixes for Windows, each a path written with `\` where `/` was expected, or a nam
 - **`tool-types`: the tool-call checker checks on Windows.** It looked for its snippet under a `\`-separated
   name where TypeScript keeps `/`, found nothing, and so passed every call. The synthetic contracts file of
   the dts build had the same fault.
+- **`tool-types`: a check no longer leaves a zombie `tsc` process behind.** TypeScript 7's sync API does not
+  wait for the `tsc --api` child it stops, and the worker a check ran in could end first, so the child was
+  never reaped: one `<defunct>` process per check, until the host exited (microsoft/TypeScript#66020). The
+  worker now waits for the child to exit before it answers.
 - **`storage-filesystem`: a file listed in a subdirectory has a `/`-separated id,** as it was put, not
   `sessions\abc\x.png`.
 - **`skills_compiler`: a dangling `plugin-api` link in a compiled skill is replaced.** On Windows `access()`
