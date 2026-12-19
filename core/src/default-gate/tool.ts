@@ -1,4 +1,4 @@
-import { refusalMessage, type PluginSettings, type Tool, type ToolContext, type ToolContract, type ToolResultOf } from '@matatbread/matbot-plugin-api';
+import { HTTP_TOOL_SESSION, refusalMessage, type PluginSettings, type Tool, type ToolContext, type ToolContract, type ToolResultOf } from '@matatbread/matbot-plugin-api';
 import { DEFAULT_GATE_SETTINGS_NS, EVERYWHERE, SESSION_STORE_KEY, answersFor, denyKey, isPolicyOption, migratedFor, persistSessionMemory, rememberStanding, serialised, sessionMemory, toScopedAnswers, type ScopedAnswers, type StandingAnswer } from './gate.js';
 
 /** A standing answer in force for one gate in one scope: `always` allows every subject, `subjects` allows
@@ -50,6 +50,9 @@ declare module '@matatbread/matbot-plugin-api' {
       // A standing denial, everywhere, once the user confirms it. `subject` absent denies every subject of the
       // gate. `denied` is the entry as "list" reports it, absent when nothing was stored.
       | ToolContract<{ denied?: GateEntry; message: string }, { action: 'deny'; gate: string; subject?: string }>
+      // A standing allow at a DOOR nobody stands behind (`#http`, the default), once the user confirms it.
+      // `allowed` is the entry as "list" reports it, absent when nothing was stored.
+      | ToolContract<{ allowed?: GateEntry; message: string }, { action: 'allow'; gate: string; subject: string; door?: string }>
       // Where a "for this session" answer is kept. `store` absent reports it; `null` reverts to the
       // installation's configured default (memory, unless configured otherwise).
       | ToolContract<SessionStoreReport, { action: 'session-store'; store?: SessionStore | null }>;
@@ -72,11 +75,19 @@ const STORES: readonly SessionStore[] = ['memory', 'settings'];
  *  deny key (`deny:…`), and not the bare suffix a prompt never shows. */
 const GATE_ID = /^[^\s.#:]+\.\S+$/;
 
+/** A door's sentinel, as its host states it in a `PermissionContext.session`: `#` and a name. */
+const DOOR = /^#[^\s#]+$/;
+
+/** What a door is, for the prompt that grants something there. */
+const doorNamed = (door: string): string =>
+  door === HTTP_TOOL_SESSION ? `${door} (a tool called over HTTP — a dashboard, a script)` : door;
+
 type GateInput =
   | { action: 'get';   gate?: string }
   | { action: 'list';  gate?: string; match?: string }
   | { action: 'clear'; gate?: string; subject?: string; ids?: string[] }
   | { action: 'deny';  gate: string; subject?: string }
+  | { action: 'allow'; gate: string; subject: string; door?: string }
   | { action: 'session-store'; store?: SessionStore | null };
 
 const DENY = denyKey('');
@@ -223,8 +234,14 @@ export function makeGateActionTool(settings: PluginSettings): Tool<ToolResultOf<
       'just that subject, in every session. Forgetting a whole gate reverts it to the configured default, ' +
       'so a gate an installation configured keeps that setting.\n\n' +
       'Forgetting a DENIAL asks the user first, every time, since it undoes a refusal they chose; ' +
-      'forgetting an allow does not. This tool cannot GRANT permission: the only way to author a standing ' +
-      'allow at runtime is to answer a prompt that names the specific act.\n\n' +
+      'forgetting an allow does not. A standing allow is otherwise authored only by answering a prompt that ' +
+      'names the specific act.\n\n' +
+      '"allow" with "gate", "subject" and "door" is the exception, for a DOOR nobody stands behind: "#http" ' +
+      '(the default), where a dashboard or script calls a tool over HTTP and a refusal says "nobody could be ' +
+      'asked". A conversation where the same act succeeds never asks, because an answer there already covers ' +
+      'it, so nothing there could grant it to the door. "allow" asks the user to confirm, every time, and ' +
+      'stores the subject for that door alone. Use the gate and subject the refusal names — it says how. ' +
+      'gate_action\'s own gates cannot be allowed.\n\n' +
       '"deny" with "gate" and "subject" adds a standing DENIAL, everywhere, once the user confirms it — for ' +
       'what nobody is ever asked about because a broader answer already allows it, such as one file inside ' +
       'a directory a function may read ("gate": "tool_function.fs-read", "subject": "* /home/me/project/.env" ' +
@@ -239,11 +256,12 @@ export function makeGateActionTool(settings: PluginSettings): Tool<ToolResultOf<
       type:     'object',
       required: ['action'],
       properties: {
-        action:  { type: 'string', enum: ['get', 'list', 'clear', 'deny', 'session-store'], description: 'The operation to perform.' },
-        gate:    { type: 'string', description: 'A gate id, e.g. "plugin.add" or "tools.overwrite". Absent means every gate (required for "deny"). Not with "ids".' },
+        action:  { type: 'string', enum: ['get', 'list', 'clear', 'deny', 'allow', 'session-store'], description: 'The operation to perform.' },
+        gate:    { type: 'string', description: 'A gate id, e.g. "plugin.add" or "tools.overwrite". Absent means every gate (required for "deny" and "allow"). Not with "ids".' },
         match:   { type: 'string', description: 'list only: keep entries whose gate, subject or session contains this text.' },
         ids:     { type: 'array', items: { type: 'string' }, description: 'clear only: the ids of entries "list" reported, to forget exactly those.' },
-        subject: { type: 'string', description: 'clear: forget just this subject (a tool name, plugin specifier, provider profile, MCP server) rather than the whole gate; requires "gate", and prefer "ids". deny: the subject to refuse; absent denies every subject of the gate.' },
+        subject: { type: 'string', description: 'clear: forget just this subject (a tool name, plugin specifier, provider profile, MCP server) rather than the whole gate; requires "gate", and prefer "ids". deny: the subject to refuse; absent denies every subject of the gate. allow: the subject to allow at the door, exactly as the refusal names it (required).' },
+        door:    { type: 'string', description: 'allow only: the door the answer is held at, a "#" sentinel. Default "#http".' },
         store:   { type: ['string', 'null'], enum: ['memory', 'settings', null], description: 'session-store only: where "for this session" answers are kept from now on; null reverts to the configured default. Absent reports it.' },
       },
     },
@@ -440,6 +458,55 @@ export function makeGateActionTool(settings: PluginSettings): Tool<ToolResultOf<
           return;
         }
 
+        if (act.action === 'allow') {
+          // An allow, which this tool otherwise never authors: the write path for one is a prompt naming the
+          // act. This IS that prompt, asked of a person in a conversation, for an act whose own prompt can
+          // never appear — at a door nobody stands behind it falls to the fallback, and in the conversation an
+          // answer already covers it. So it is held at the DOOR, never everywhere or for a session (each has its
+          // own prompt), asked every time (an "always" here would let the model grant anything at any door),
+          // and for one subject: "every subject" at a door is the call site's "every …" answered unattended.
+          const { gate, subject } = act;
+          const door = act.door ?? HTTP_TOOL_SESSION;
+          if (typeof gate !== 'string' || !GATE_ID.test(gate)) {
+            yield { type: 'error', message: 'allow: "gate" is a qualified gate id such as "tool_function.connect" — "<tool>.<gate>", as the refusal names it.' };
+            return;
+          }
+          if (gate.startsWith('gate_action.')) {
+            yield { type: 'error', message: 'allow: gate_action\'s own gates cannot be allowed — they are asked every time.' };
+            return;
+          }
+          if (typeof subject !== 'string' || subject.trim() === '') {
+            yield { type: 'error', message: 'allow: "subject" is the subject to allow, exactly as the refusal names it.' };
+            return;
+          }
+          if (typeof door !== 'string' || !DOOR.test(door)) {
+            yield { type: 'error', message: `allow: "door" is a door's "#" sentinel, such as "${HTTP_TOOL_SESSION}" — not a session (a session's answers are given at its own prompt) and not everywhere.` };
+            return;
+          }
+          const what = `"${subject}" at ${gate}`;
+          const held = toScopedAnswers(await answersFor(settings).get(gate))?.get(door);
+          if (held === true || held?.includes(subject) === true) {
+            yield { type: 'result', value: { message: `${what} is already allowed at ${door}; nothing was changed.` } };
+            return;
+          }
+          const decision = await ctx.gate({
+            gate: 'allow', subject: `${gate} ${door} ${subject}`, fallback: false, lifetimes: [],
+            answers: { yes: 'Allow', no: 'Cancel' },
+            label: `Allow ${what} at ${doorNamed(door)}, with nobody asked? Anything that can reach that door can then do it ` +
+                   'unattended — including this assistant, through a tool that can make that call — until the answer is forgotten.',
+          });
+          if (!decision.allowed) {
+            yield { type: 'result', value: { message: refusalMessage(decision, `Allow ${what} at ${door}`) } };
+            return;
+          }
+          await rememberStanding(settings, gate, door, subject);
+          const now = await entriesOf(rowsOf(await stored()));
+          const allowed = now.find(e => e.key === gate && e.scope === door && !e.memory && e.subject === subject);
+          yield { type: 'result', value: { ...(allowed !== undefined ? { allowed: shown(allowed) } : {}),
+            message: `Allowed ${what} at ${door}: it proceeds there without asking until forgotten with "clear".` } };
+          return;
+        }
+
         if (act.action === 'session-store') {
           // Not gated: it changes where an answer someone already gave is kept, and how long — never what
           // is allowed. Every answer it keeps was given at a prompt that named the act.
@@ -463,7 +530,7 @@ export function makeGateActionTool(settings: PluginSettings): Tool<ToolResultOf<
           return;
         }
 
-        yield { type: 'error', message: `Unknown action "${String((act as { action: unknown }).action)}" — expected "get", "list", "clear", "deny" or "session-store".` };
+        yield { type: 'error', message: `Unknown action "${String((act as { action: unknown }).action)}" — expected "get", "list", "clear", "deny", "allow" or "session-store".` };
       },
     },
   };

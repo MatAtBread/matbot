@@ -852,7 +852,8 @@ test('forgetting a configured answer stores the override, and only for its scope
   assert.deepEqual(storedData(docs)['http.request'], { [HTTP_TOOL_SESSION]: [], '*': ['https://b'] });
   const at = (subject: string, session?: string) =>
     gate.decide(req({ gate: 'http.request', subject }), undefined, session === undefined ? NOWHERE : { session });
-  assert.deepEqual(await at('https://c', HTTP_TOOL_SESSION), refused('fallback'), 'the door answer is forgotten');
+  const { resolution: _said, ...forgotten } = await at('https://c', HTTP_TOOL_SESSION);
+  assert.deepEqual(forgotten, refused('fallback'), 'the door answer is forgotten');
   assert.deepEqual(await at('https://b'), permitted('configuration'));
   assert.deepEqual(await at('https://a'), refused('fallback'));
 });
@@ -1165,6 +1166,104 @@ test('an answer for the HTTP door is configured against #http, and one held ever
   assert.deepEqual(await at('https://a', HTTP_TOOL_SESSION), permitted('configuration'));
   assert.deepEqual(await at('https://a', 'a-real-session'), refused('fallback'));
   assert.deepEqual(await at('https://b', HTTP_TOOL_SESSION), permitted('configuration'));
+});
+
+// ── Granting a door from a conversation ──────────────────────────────────────
+// A dashboard calling a function over `POST /tools/:name` was refused "nobody could be asked", while the
+// conversation where the same function ran never asked — an answer there already covered it — so there was
+// no prompt anywhere at which a person could allow it for the dashboard.
+
+const connectReq = (over: Partial<PermissionRequest> = {}): PermissionRequest => ({
+  gate: 'tool_function.connect', subject: 'Cells__curves@abc http://house:8123', label: 'l', fallback: false,
+  standing: [
+    { subject: 'Cells__curves@abc http://house:8123', label: 'function "Cells__curves" to connect to http://house:8123' },
+    { subject: '* http://house:8123',                 label: 'ANY function to connect to http://house:8123' },
+  ], ...over,
+});
+
+test('a refusal at a door says how a person in a conversation can allow it there', async () => {
+  const { gate } = policy();
+  const door = await gate.decide(connectReq(), undefined, { session: HTTP_TOOL_SESSION });
+  assert.equal(door.allowed, false);
+  assert.equal(door.source, 'fallback', 'the source is the layer that answered, untouched');
+  assert.match(door.resolution ?? '', /^To allow it at #http, ask the user in a conversation to confirm gate_action \{"action":"allow","gate":"tool_function\.connect","door":"#http","subject":"Cells__curves@abc http:\/\/house:8123"\}, or with "subject" one of "\* http:\/\/house:8123" \(ANY function/);
+  assert.match(refusalMessage({ ...door, gate: 'tool_function.connect', subject: 'x' }, 'Connecting'), /non-interactive default applied \(gate .*\)\. Nothing is broken; .* To allow it at #http/);
+
+  const snap = await gate.snapshot({ session: HTTP_TOOL_SESSION });
+  assert.equal(snap(connectReq()).resolution, door.resolution, 'a snapshot says the same');
+
+  // Not where a session has nobody to ask (a job, a trigger): no door to grant; not where nothing could be
+  // stored; not for gate_action's own gates; and not for a person's "no".
+  assert.equal((await gate.decide(connectReq(), undefined, { session: 'a-real-session' })).resolution, undefined);
+  assert.equal((await gate.decide(connectReq(), undefined, NOWHERE)).resolution, undefined);
+  assert.equal((await gate.decide(connectReq({ lifetimes: [] }), undefined, { session: HTTP_TOOL_SESSION })).resolution, undefined);
+  assert.equal((await gate.decide(connectReq({ gate: 'gate_action.deny' }), undefined, { session: HTTP_TOOL_SESSION })).resolution, undefined);
+  assert.equal((await gate.decide(connectReq(), recorder('0|once|deny').ask, { session: HTTP_TOOL_SESSION })).resolution, undefined);
+
+  // With no standing subjects, the act's own subject is the one offered.
+  assert.match((await gate.decide(connectReq({ standing: [] }), undefined, { session: HTTP_TOOL_SESSION })).resolution ?? '',
+    /"subject":"Cells__curves@abc http:\/\/house:8123"\}\.$/);
+});
+
+test('allow stores a subject at the door once the user confirms it, asking every time', async () => {
+  const { settings, gate, docs } = policy({ 'tool_function.connect': { '*': ['other http://x'] } });
+  const tool = makeGateActionTool(settings);
+  const yes = asking(true);
+  const result = await call<{ allowed?: Entry & { session?: string }; message: string }>(tool,
+    { action: 'allow', gate: 'tool_function.connect', subject: 'Cells__curves@abc http://house:8123' }, yes.ctx);
+  assert.deepEqual(yes.asked.map(r => [r.gate, r.subject, r.fallback, r.lifetimes, r.answers]),
+    [['allow', 'tool_function.connect #http Cells__curves@abc http://house:8123', false, [], { yes: 'Allow', no: 'Cancel' }]]);
+  assert.match(yes.asked[0]!.label, /#http \(a tool called over HTTP/);
+  assert.deepEqual(storedData(docs)['tool_function.connect'], { [HTTP_TOOL_SESSION]: ['Cells__curves@abc http://house:8123'] },
+    'only the door is stored');
+  assert.deepEqual(await gate.decide(connectReq({ subject: 'other http://x', standing: [] }), undefined, NOWHERE), permitted('configuration'),
+    'the configured scope still holds beside it');
+  assert.equal(result.allowed?.effect, 'allow');
+  assert.equal(result.allowed?.session, HTTP_TOOL_SESSION);
+
+  // Held at the door and nowhere else.
+  assert.deepEqual(await gate.decide(connectReq(), undefined, { session: HTTP_TOOL_SESSION }), permitted('configuration'));
+  assert.equal((await gate.decide(connectReq(), undefined, { session: 'a-real-session' })).allowed, false);
+
+  const again = asking(true);
+  const dup = await call<{ message: string }>(tool, { action: 'allow', gate: 'tool_function.connect', subject: 'Cells__curves@abc http://house:8123' }, again.ctx);
+  assert.equal(again.asked.length, 0, 'already allowed there: nothing to ask');
+  assert.match(dup.message, /already allowed at #http/);
+});
+
+test('allow stores nothing the user declines, or when nobody can be asked', async () => {
+  const { settings } = policy();
+  const tool = makeGateActionTool(settings);
+  const declined = await call<{ allowed?: Entry; message: string }>(tool, { action: 'allow', gate: 'plugin.add', subject: '@x/foo' }, asking(false).ctx);
+  assert.equal(declined.allowed, undefined);
+  assert.match(declined.message, /the user declined/);
+  const unattended = { gate: async () => refused('fallback') } as never;
+  await call(tool, { action: 'allow', gate: 'plugin.add', subject: '@x/foo' }, unattended);
+  assert.deepEqual(Object.keys(await settings.entries()), []);
+});
+
+test('allow is for one subject at a door: not gate_action\'s gates, not a session, not everywhere', async () => {
+  const { settings } = policy();
+  const tool = makeGateActionTool(settings);
+  const refusedInput: [object, RegExp][] = [
+    [{ gate: 'gate_action.deny',  subject: 'x' }, /gate_action's own gates/],
+    [{ gate: 'connect',           subject: 'x' }, /"gate"/],
+    [{ gate: 'plugin.add' },                      /"subject"/],
+    [{ gate: 'plugin.add', subject: ' ' },        /"subject"/],
+    [{ gate: 'plugin.add', subject: 'x', door: '*' },               /"door"/],
+    [{ gate: 'plugin.add', subject: 'x', door: 'a-real-session' },  /"door"/],
+    [{ gate: 'plugin.add', subject: 'x', door: '#' },               /"door"/],
+  ];
+  for (const [input, error] of refusedInput) {
+    const seen = asking(true);
+    await assert.rejects(call(tool, { action: 'allow', ...input }, seen.ctx), error, JSON.stringify(input));
+    assert.equal(seen.asked.length, 0, JSON.stringify(input));
+  }
+  assert.deepEqual(Object.keys(await settings.entries()), []);
+
+  // Another door is its own scope.
+  await call(tool, { action: 'allow', gate: 'plugin.add', subject: '@x/foo', door: '#cron' }, asking(true).ctx);
+  assert.deepEqual(await settings.get('plugin.add'), { '#cron': ['@x/foo'] });
 });
 
 test('gate_action lists a session answer as such, and clear forgets it', async () => {

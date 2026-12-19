@@ -183,6 +183,11 @@ export interface PermissionDecision {
    *  the refusal can say which one would change it. A policy's own value is overwritten. */
   gate?:    string;
   subject?: string;
+  /** What would change the outcome, as the POLICY words it: a refusal names it after its own reason
+   *  ({@link refusalMessage}). The policy's, because what changes a decision is the policy's to know — the
+   *  default one names `gate_action allow` for a door nobody stands behind, which a replacement policy may
+   *  not have. The host passes it through untouched. */
+  resolution?: string;
 }
 
 /** The allow/deny pair, spelled once. */
@@ -203,13 +208,18 @@ export const refused   = (source: PermissionSource): PermissionDecision => ({ al
  * Where the refusal came from the policy rather than from a person — a standing answer, a policy's own
  * layer, or nobody to ask — it names the gate and subject the host stamped on the decision, because that
  * pair is what an answer that would change it is stored under. A person's "no" names neither: nothing in
- * the policy would change it.
+ * the policy would change it. It ends with the policy's {@link PermissionDecision.resolution} where it gave one.
  */
 export function refusalMessage(decision: PermissionDecision, act?: string): string {
   const what = act !== undefined ? `${act}: cancelled` : 'Cancelled';
   const stop = 'This is a decision, not a fault — do not retry it or look for a way around it.';
   const key = decision.gate === undefined ? ''
     : ` (gate "${decision.gate}"${decision.subject === undefined ? '' : `, subject "${decision.subject}"`})`;
+  const reason = refusalReason(decision, what, stop, key);
+  return decision.resolution !== undefined ? `${reason} ${decision.resolution}` : reason;
+}
+
+function refusalReason(decision: PermissionDecision, what: string, stop: string, key: string): string {
   switch (decision.source) {
     case 'user':          return `${what} — the user declined. ${stop}`;
     case 'configuration': return `${what} — the installation's permission policy does not allow it${key}. ${stop}`;

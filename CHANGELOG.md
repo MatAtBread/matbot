@@ -60,6 +60,15 @@ churn and less likely to affect a consumer who doesn't use them.
   a one-time answer that left an entry behind. It is opt-in, because a sub-turn's run works under its
   caller's id, where a session answer is meant to hold. `runEphemeralTurn` takes a `traceId`, for a caller whose prompt
   carries it.
+- **`gate_action allow`: a standing allow at a door, confirmed in a conversation.** `{ gate, subject, door }`
+  (`door` defaults to `#http`) asks the user, every time, and stores the subject for that door alone. A
+  dashboard calling a tool over `POST /tools/:name` was refused "nobody could be asked", while the conversation
+  where the same act ran never asked, because an answer there already covered it, so no prompt anywhere could
+  grant it to the door. It takes one subject and a `#` door only, never a session or everywhere, and refuses
+  `gate_action`'s own gates.
+- **`PermissionDecision.resolution`: what would change a decision, as the policy words it.** `refusalMessage`
+  ends with it. The default policy gives one for a refusal at a door with nobody to ask: the `gate_action allow`
+  call that would permit it there, with each subject the call site offers.
 
 ### Bug fixes
 

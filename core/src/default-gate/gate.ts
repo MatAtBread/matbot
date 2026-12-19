@@ -411,6 +411,26 @@ function standingDecision(read: (key: string) => ScopedAnswers | undefined, req:
   return best.deny ? refused(source) : permitted(source);
 }
 
+/**
+ * How a refusal at a door nobody stands behind (`#http`) can be changed: a person in a conversation confirms
+ * `gate_action allow` for that door. The conversation where the same act succeeds offers no prompt to say
+ * so — an answer there already covers it, so nothing asks — and the door itself has nobody to ask. Only
+ * where an answer could be stored at all, and never for `gate_action`'s own gates, which `allow` refuses.
+ * The call site's subjects are offered as it worded them, narrowest first, the act's own always among them.
+ */
+function atDoor(decision: PermissionDecision, req: PermissionRequest, context: PermissionContext): PermissionDecision {
+  const door = context.session;
+  if (decision.allowed || decision.source !== 'fallback' || door === undefined || !door.startsWith('#')
+      || req.lifetimes?.length === 0 || req.gate.startsWith('gate_action.')) return decision;
+  const offered = [...(req.standing ?? [])];
+  if (!offered.some(o => o.subject === req.subject)) offered.unshift({ subject: req.subject, label: 'this act' });
+  const call = (subject: string): string =>
+    `gate_action ${JSON.stringify({ action: 'allow', gate: req.gate, door, subject })}`;
+  const choice = offered.length === 1 ? call(req.subject)
+    : `${call(offered[0]!.subject)}, or with "subject" one of ${offered.slice(1).map(o => `${JSON.stringify(o.subject)} (${o.label})`).join(', ')}`;
+  return { ...decision, resolution: `To allow it at ${door}, ask the user in a conversation to confirm ${choice}.` };
+}
+
 // ── The prompt ────────────────────────────────────────────────────────────────
 
 /** The lifetimes a prompt can remember an answer for, beside "this time". */
@@ -596,7 +616,7 @@ export function createDefaultGate(
       const held = new Map([...sessionMemory()].map(([s, keys]) => [s, new Map(keys)]));
       const turn = new Map(turnAnswers(context.turn));
       const read = (key: string): ScopedAnswers | undefined => inEffect(scopedOf(key, entries[key]), key, context, held, turn);
-      return req => standingDecision(read, req, context) ?? before?.(req) ?? fallback(req);
+      return req => standingDecision(read, req, context) ?? atDoor(before?.(req) ?? fallback(req), req, context);
     },
 
     async decide(req, ask, context) {
@@ -613,7 +633,7 @@ export function createDefaultGate(
       // `req.fallback` — today's non-interactive behaviour at each site, stated by the site itself.
       // The predecessor's own source rides back out: it is the layer that answered, and rewriting it
       // here would erase the one fact `source` carries.
-      if (ask === undefined) return previous !== undefined ? previous.decide(req, ask, context) : fallback(req);
+      if (ask === undefined) return atDoor(previous !== undefined ? await previous.decide(req, ask, context) : fallback(req), req, context);
 
       const { field, subjects, lifetimes } = promptFor(req, context);
       const chosen = decode(await ask(field), subjects, lifetimes);
