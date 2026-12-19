@@ -69,8 +69,20 @@ const CONTENT_CONCURRENCY = 8;
 
 const c = { red: s => `\x1b[31m${s}\x1b[0m`, green: s => `\x1b[32m${s}\x1b[0m`, yellow: s => `\x1b[33m${s}\x1b[0m`, dim: s => `\x1b[2m${s}\x1b[0m`, bold: s => `\x1b[1m${s}\x1b[0m` };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const run = (cmd, args, opts = {}) => execFileSync(cmd, args, { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, ...opts });
-const runAsync = (cmd, args, opts = {}) => promisify(execFile)(cmd, args, { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, ...opts });
+// On Windows pnpm and npm are .cmd shims, which Node will start only through a shell. The line is
+// built whole because passing args alongside `shell: true` is deprecated (DEP0190).
+const winQuote = a => /^[\w@/\\.:=+,-]+$/.test(a) ? a : `"${a.replace(/"/g, '""')}"`;
+const viaShell = (cmd, args) => process.platform === 'win32' && (cmd === 'pnpm' || cmd === 'npm')
+  ? [[cmd, ...args.map(winQuote)].join(' '), [], { shell: true }]
+  : [cmd, args, {}];
+const run = (cmd, args, opts = {}) => {
+  const [file, argv, shell] = viaShell(cmd, args);
+  return execFileSync(file, argv, { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, ...shell, ...opts });
+};
+const runAsync = (cmd, args, opts = {}) => {
+  const [file, argv, shell] = viaShell(cmd, args);
+  return promisify(execFile)(file, argv, { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, ...shell, ...opts });
+};
 
 function step(n, title) {
   console.log(`\n${c.bold(`── ${n}. ${title}`)}`);
