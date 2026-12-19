@@ -17,7 +17,7 @@ export type MessageContent = (
   // ── inline media: bytes plus a mime type. The first three are also `ModelContent` — the arms a tool
   //    may hand the model to look at (see the `model-content` ToolEvent) — AND the boundary form of
   //    `UserContent`, the arms a person may attach to a submission. `file-ref` is what such an
-  //    attachment becomes once `open()` has written it through the `MediaStore`: it is the only media
+  //    attachment becomes once `open()` has written it to the `FileStore`: it is the only media
   //    arm that ever persists, and the runner resolves it back to inline bytes on the outgoing copy
   //    while it fits the residency budget. `image-url` remains unproduced. ──
   | { type: 'image';             data: string; mimeType: MimeType }
@@ -95,6 +95,26 @@ export interface MarkerData {
    *  text before its final reply, in order. Held for a person to examine, never sent to a model. */
   // `reason`: why the turn was detached (`DetachOpts.reason`), when it was.
   'matbot-trail': { traceId: string; messages: Message[]; reason?: string };
+  /** A question a turn put to a person, and what came of it. Written by the runner as the question settles,
+   *  so it survives a reload the dialog does not. See {@link PromptRecord}. */
+  'matbot-prompt': PromptRecord;
+}
+
+/**
+ * What is kept of one question: the question as asked, and its outcome.
+ *
+ * `answer` is the LABEL of what was picked, and only for a pick (a `select` or `confirm` field): what a
+ * person typed — a `text` or `password` field, a free question, a select's "Other…" — may be a secret, so
+ * it is recorded as answered and no more. `unattended`: nobody could be asked, and a gate's `fallback`
+ * decided, `allowed` saying which way.
+ */
+export interface PromptRecord {
+  question: string;
+  outcome:  'answered' | 'cancelled' | 'unattended';
+  answer?:  string;
+  allowed?: boolean;
+  /** The qualified gate, where the question was a gate's. */
+  gate?:    string;
 }
 
 export type Marker<K extends string = string> = {

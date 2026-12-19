@@ -32,7 +32,7 @@ function el<K extends keyof HTMLElementTagNameMap>(
  *
  * Resolves with an authorised {@link DriveAuth} once sign-in succeeds; rejects if the user cancels.
  */
-export function runDriveSetup(initial: { clientId?: string; rootFolder?: string }): Promise<DriveSetupResult> {
+export function runDriveSetup(initial: { clientId?: string; rootFolder?: string; folderFixed?: boolean }): Promise<DriveSetupResult> {
   const httpOrigin = location.protocol === 'http:' || location.protocol === 'https:';
 
   const backdrop = el('div',
@@ -99,7 +99,7 @@ export function runDriveSetup(initial: { clientId?: string; rootFolder?: string 
   const folderLabel = el('label', 'display:block;font-size:13px;font-weight:600;margin:0 0 4px;', { textContent: 'Drive folder (created if missing)' });
   const folder = el('input',
     'width:100%;box-sizing:border-box;padding:9px 11px;border:1px solid #ccc;border-radius:7px;font-size:14px;',
-    { type: 'text', value: initial.rootFolder ?? 'matbot' });
+    { type: 'text', value: initial.rootFolder ?? 'matbot', disabled: initial.folderFixed === true });
 
   // Status / error line.
   const status = el('p', 'margin:16px 0 0;font-size:13px;min-height:18px;');

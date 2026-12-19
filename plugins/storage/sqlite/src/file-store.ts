@@ -9,7 +9,7 @@ const file_table_name = 'file_meta';
 // `file_meta`. A fixed table must end in neither suffix.
 const partitioned_file_table_name = 'partitioned_file_meta';
 
-export class SQLiteFileStore implements ImplementationOf<'MediaStore'> {
+export class SQLiteFileStore implements ImplementationOf<'FileStore'> {
   private readonly db:    DatabaseSync;
   private readonly tbl:   string;
   private readonly part:  string | undefined;

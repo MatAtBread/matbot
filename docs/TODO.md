@@ -27,6 +27,6 @@ Things I think we're missing, esp in an enterprise env. No specific order
 
   If it is ever revisited: it belongs as a `matbot` subcommand rather than a `scripts/` helper (`scripts/`
   is not in the CLI's published `files`, so it reaches only source checkouts), it should open both backends
-  by spec via `plugin.storageBackend.open()` without ever calling `setup()` — loading a module is not
+  by spec via `plugin.storageBackend.openAt()` without ever calling `setup()` — loading a module is not
   loading a plugin, so nothing needs to take over the registry — and it must report what it did **not**
   traverse rather than returning a clean success over a partial copy.

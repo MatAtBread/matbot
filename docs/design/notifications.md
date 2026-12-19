@@ -46,8 +46,9 @@ by four plugins would become four types.
 build has never seen. Always `default` a `switch` over it; exhaustiveness checking is unsound here.
 
 **Which kind do I publish?** `ItemChange` whenever the fact is "the thing addressed by
-`(namespace, id)` is stale — re-read it", *whatever holds it*: a `Store` (via `notifyingStore`), a
-`FileStore`, a share that passes through neither, a directory a plugin watches. It is deliberately not
+`(namespace, id)` is stale — re-read it", *whatever holds it*: a `Store` (core wraps every store a
+plugin opens in `notifyingStore`, so a plugin's store writes announce themselves), a file its writer
+announces (a `FileStore` announces nothing itself: workspace and core's attachment ingest do), a share that passes through neither, a directory a plugin watches. It is deliberately not
 named `StoreChange` — the medium is an implementation concern, and making a plugin author answer "is
 my thing a Store?" to use the bus was the wrong first question. Define a kind of your own only when
 you carry something a consumer **cannot** get by re-reading — progress, a measurement, an external
@@ -59,7 +60,7 @@ table's (above): it is the only way "the medium under every namespace was replac
 outside this process.
 
 **`namespace` is an address space, not a plugin.** It looks 1:1 with plugins from the web UI's
-`switch`, and it isn't: `files` is emitted by workspace and by the profiles backend (a share); `sessions` has no plugin at all — the host wraps that store in
+`switch`, and it isn't: `files` is emitted by workspace, by core's attachment ingest and media-query's delete, and by the profiles backend (a share); `sessions` has no plugin at all — the host wraps that store in
 `notifyingStore`, behind which sit the turn pump, `session_action`, `session_edit` and the frontend;
 and the profiles backend takes `namespace` as a *parameter*, announcing for every space, none of which
 it owns. So a per-plugin `kind` cannot be derived — the emitter is not the owner — and it would

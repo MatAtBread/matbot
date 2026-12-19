@@ -15,9 +15,9 @@ import type { FileFilter, FileHandle, FilePutOptions, ImplementationOf, MimeType
  * `pick()` resolves the current-principal file store per call via the backend's ambient router, so a
  * captured `ProfilesFileStore` reference always follows the principal in force (turn/request scope).
  */
-export class ProfilesFileStore implements ImplementationOf<'MediaStore'> {
-  private readonly pick: () => ImplementationOf<'MediaStore'>;
-  constructor(pick: () => ImplementationOf<'MediaStore'>) { this.pick = pick; }
+export class ProfilesFileStore implements ImplementationOf<'FileStore'> {
+  private readonly pick: () => ImplementationOf<'FileStore'>;
+  constructor(pick: () => ImplementationOf<'FileStore'>) { this.pick = pick; }
 
   put(
     name:     string | undefined,

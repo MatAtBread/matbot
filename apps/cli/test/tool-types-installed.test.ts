@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { checkSnippetAgainst as CheckSnippetAgainst } from '@matatbread/matbot-tool-types';
+import { DIR_LINK } from './fixtures/dir-link.ts';
 
 // Issue #118: installed from npm, every package lives under node_modules, where node refuses to strip types
 // from a file. The checker's worker loads no hooks, so whatever it loads by path must not depend on node's
@@ -19,9 +20,9 @@ test('the checker reports parameter schemas when tool-types is installed under n
   const modules = join(root, 'node_modules');
   const pkg = join(modules, '@matatbread', 'matbot-tool-types');
   cpSync(src, join(pkg, 'src'), { recursive: true });
-  symlinkSync(dirname(require.resolve('typescript/package.json')), join(modules, 'typescript'), 'dir');
+  symlinkSync(dirname(require.resolve('typescript/package.json')), join(modules, 'typescript'), DIR_LINK);
   mkdirSync(join(modules, '@matatbread'), { recursive: true });
-  symlinkSync(realpathSync(join(src, '..', 'node_modules', '@matatbread', 'matbot-plugin-api')), join(modules, '@matatbread', 'matbot-plugin-api'), 'dir');
+  symlinkSync(realpathSync(join(src, '..', 'node_modules', '@matatbread', 'matbot-plugin-api')), join(modules, '@matatbread', 'matbot-plugin-api'), DIR_LINK);
 
   const { checkSnippetAgainst } = await import(pathToFileURL(join(pkg, 'src', 'checker.ts')).href) as { checkSnippetAgainst: typeof CheckSnippetAgainst };
   const report = await checkSnippetAgainst({

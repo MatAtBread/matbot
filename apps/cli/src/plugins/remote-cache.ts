@@ -20,7 +20,7 @@ import { createRequire, stripTypeScriptTypes } from 'node:module';
 import { randomUUID } from 'node:crypto';
 import process from 'node:process';
 import path from 'node:path';
-import { mirrorPath, mirroredFile, candidatesFor, recordOrigin } from './cache-layout.js';
+import { mirrorPath, mirroredFile, candidatesFor, recordOrigin, hostDirOf } from './cache-layout.js';
 import { exportsEntry } from './package-exports.js';
 
 // ── Specifier classification ────────────────────────────────────────────────────
@@ -680,7 +680,7 @@ export async function releaseRemote(spec: string, dotPlugins: string, others: re
   const aside = setAsidePath(pkgRoot, dotPlugins);
   await rm(pkgRoot, { recursive: true, force: true });
   await rm(aside, { recursive: true, force: true });
-  await pruneEmpty(path.dirname(pkgRoot), path.join(dotPlugins, new URL(manifest.pkgUrl).host));
+  await pruneEmpty(path.dirname(pkgRoot), hostDirOf(manifest.pkgUrl, dotPlugins));
   await pruneEmpty(path.dirname(aside), dotPlugins);
   manifestCache.delete(spec);
   return true;

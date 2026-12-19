@@ -43,7 +43,8 @@ test("a ${KEY} in a local server's env is read from the vault, named in the prom
     const ctx = { callId: 'c', signal: new AbortController().signal, gate: async (r: PermissionRequest) => { asked.push(r); return permitted('user'); } } as unknown as ToolContext;
     const events: ToolEvent[] = [];
     for await (const e of tools.get('mcp_action')!.executor.execute(
-      { action: 'add', name: 'probe', type: 'local', command: process.execPath, args: [script], env: { SERVER_TOKEN: '${SERVER_TOKEN}' } }, ctx)) events.push(e);
+      // Quoted, as `command` is a command line: node's path has a space in it on Windows (`Program Files`).
+      { action: 'add', name: 'probe', type: 'local', command: `"${process.execPath}"`, args: [script], env: { SERVER_TOKEN: '${SERVER_TOKEN}' } }, ctx)) events.push(e);
 
     const result = events.find(e => e.type === 'result') as { value: { tools: string[] } } | undefined;
     assert.ok(result, JSON.stringify(events));

@@ -1,10 +1,10 @@
 import type {
-  MatbotMachine, MatbotServices, MatbotPlugin, Store, Session, StorageBackend, Vault, Notifier, ImplementationOf,
+  MatbotMachine, MatbotServices, MatbotPlugin, Store, Session, StorageBackend, Vault, Notifier,
   KnowledgeIndex, PermissionGate, PluginSettings, ProviderConfig, ProviderAdapter, SessionRunner, SessionAppender, ServiceOrigin, Tool, Usage,
 } from '@matatbread/matbot-plugin-api';
 import {
   forwardingProxy, makeSwappable, supplyingProxy, createMountTable, scheduleAtEdge, createNotifier, recordUsage, singleTurnRequest,
-  HookRegistry,
+  HookRegistry, DERIVED_KEYS, isDerivedKey,
 } from '@matatbread/matbot-plugin-api/host';
 import type { CoreSupplies, SwapFn } from '@matatbread/matbot-plugin-api/host';
 import { notifyingStore, createMessage, describeProviders } from '@matatbread/matbot-plugin-api';
@@ -46,7 +46,8 @@ export async function preScanStorage(
     try {
       const mod  = await import(/* @vite-ignore */ importSpec) as Record<string, unknown>;
       const plug = (mod['plugin'] ?? (mod['default'] as Record<string, unknown> | undefined)?.['plugin']) as MatbotPlugin | undefined;
-      if (plug?.storageBackend !== undefined) return { backend: await plug.storageBackend.open(dir), spec };
+      const storage = plug?.storageBackend;
+      if (storage?.open !== undefined) return { backend: await storage.open(dir), spec };
     } catch { /* the loader surfaces it */ }
   }
   return undefined;
@@ -168,14 +169,10 @@ export function assembleMachine(opts: AssembleOptions): AssembledMachine {
   };
   // What `CoreMatbotImpls` promises, kept: each supplied member is made over the implementation in force.
   const supplies: CoreSupplies = {
-    MediaStore: current => ({ query: q => queryByListing(current, q) }),
+    FileStore: current => ({ query: q => queryByListing(current, q) }),
   };
   let activeFiles = activeBackend.fileStore;
-  const fileStore = supplyingProxy<'MediaStore'>(() => activeFiles, supplies.MediaStore);
-  // The host's file area doubles as the media store, so attachments work with no plugin; a registered one
-  // replaces it, and its unloading puts it back.
-  let activeMedia: ImplementationOf<'MediaStore'> = fileStore;
-  const mediaStore = supplyingProxy<'MediaStore'>(() => activeMedia, supplies.MediaStore);
+  const fileStore = supplyingProxy<'FileStore'>(() => activeFiles, supplies.FileStore);
   // Every session write announces itself: the namespace has many writers (the turn pump, session_action,
   // session_edit, a session minted over HTTP), and one wrapper covers them all, including the next.
   const sessions = notifyingStore(createStore<Session>('sessions'), notifier, 'sessions', 'session');
@@ -251,7 +248,7 @@ export function assembleMachine(opts: AssembleOptions): AssembledMachine {
   const gateSettings = makePluginSettings(gateStore, gate.namespace);
   let activeGate = gate.create(gateSettings, storedSettingsData(gateStore, gate.namespace));
 
-  const boot = { vault: activeVault, knowledge: knowledgeImpl, notifier: activeNotifier, gate: activeGate, media: activeMedia };
+  const boot = { vault: activeVault, knowledge: knowledgeImpl, notifier: activeNotifier, gate: activeGate };
 
   // ── The quiescent edge ────────────────────────────────────────────────────────────────────────────
   // A StorageBackend swap waits for it, since swapping the system of record under a running turn would
@@ -307,7 +304,7 @@ export function assembleMachine(opts: AssembleOptions): AssembledMachine {
   // The registry remembers each plugin's registration with the value it registered, so the holder of a
   // key is the registration whose value is the one in force. The storage pre-scan's backend has no such
   // registration (it was opened before the loader knew the plugin), and the host's own values none at all.
-  const SWAP_MEMBERS = ['StorageBackend', 'KnowledgeIndex', 'Vault', 'Notifier', 'PermissionGate', 'MediaStore'] as const;
+  const SWAP_MEMBERS = ['StorageBackend', 'KnowledgeIndex', 'Vault', 'Notifier', 'PermissionGate'] as const;
   const inForce = (key: string): unknown => {
     switch (key) {
       case 'StorageBackend': return activeBackend;
@@ -315,13 +312,13 @@ export function assembleMachine(opts: AssembleOptions): AssembledMachine {
       case 'Vault':          return activeVault;
       case 'Notifier':       return activeNotifier;
       case 'PermissionGate': return activeGate;
-      case 'MediaStore':     return activeMedia;
       default:               return serviceRegistry.get(key);
     }
   };
   const byPlugin = (name: string): ServiceOrigin =>
     ({ plugin: name, specifier: getRegisteredPlugins().find(p => p.name === name)?.specifier ?? name });
   const registeredBy = (key: string): ServiceOrigin | undefined => {
+    if (isDerivedKey(key)) return registeredBy(DERIVED_KEYS[key]);
     const value = inForce(key);
     if (value === undefined) return undefined;
     const owner = registrantOf(key, value);
@@ -353,25 +350,28 @@ export function assembleMachine(opts: AssembleOptions): AssembledMachine {
     // StorageBackend is staged for the quiescent edge, which marks its mount dirty once the swap lands;
     // the other swap-keys repoint at once and mark dirty for the edge to multicast.
     async register(key, value) {
+      // The type refuses it; this is for a caller that cast, whose value would otherwise sit in the
+      // registry under an own member that always shadows it.
+      if (isDerivedKey(key)) {
+        throw new Error(`services.${key} is not registered on its own: it follows ${DERIVED_KEYS[key]}. Register a ${DERIVED_KEYS[key]} instead.`);
+      }
       if (key === 'StorageBackend')      stageSwap(value as StorageBackend);
       else if (key === 'KnowledgeIndex') swapKnowledge(value as KnowledgeIndex);
       else if (key === 'Vault')          activeVault = value as Vault;
       else if (key === 'Notifier')       activeNotifier = value as Notifier;
       else if (key === 'PermissionGate') activeGate = value as PermissionGate;
-      else if (key === 'MediaStore')     activeMedia = value as ImplementationOf<'MediaStore'>;
       else serviceRegistry.set(key as string, value);
       if (key !== 'StorageBackend') { mountTable.markDirty(key); scheduleEdge(); }
     },
     // Symmetric with register: a swap-key or seeded key reverts to its boot value rather than dangling on
-    // the unloaded plugin's impl — unloading a plugin that put media on S3 leaves attachments working on
-    // disk, not off until a restart. Anything else is deleted.
+    // the unloaded plugin's impl — unloading a policy plugin leaves the boot policy in force, not none
+    // until a restart. Anything else is deleted.
     unregister(key: string) {
       if (key === 'StorageBackend')      stageSwap(bootBackend);
       else if (key === 'KnowledgeIndex') knowledgeImpl = boot.knowledge;
       else if (key === 'Vault')          activeVault = boot.vault;
       else if (key === 'Notifier')       activeNotifier = boot.notifier;
       else if (key === 'PermissionGate') activeGate = boot.gate;
-      else if (key === 'MediaStore')     activeMedia = boot.media;
       else if (key in seed)              serviceRegistry.set(key, seed[key as keyof MatbotServices]);
       else serviceRegistry.delete(key);
       if (key !== 'StorageBackend') { mountTable.markDirty(key as keyof MatbotServices); scheduleEdge(); }
@@ -424,7 +424,7 @@ export function assembleMachine(opts: AssembleOptions): AssembledMachine {
     tools,
     systemContext,
     StorageBackend: backend,
-    MediaStore:     mediaStore,
+    FileStore:      fileStore,
     Vault:          vault,
     Notifier:       notifier,
     get PermissionGate() { return activeGate; },
@@ -443,8 +443,9 @@ export function assembleMachine(opts: AssembleOptions): AssembledMachine {
   };
 
   // Services a plugin registers after boot are resolved live, per turn.
-  const makeRunner = (store: Store<Session>, extra?: { appender?: SessionAppender; announce?: true }): SessionRunner => createSessionRunner({
+  const makeRunner = (store: Store<Session>, extra?: { appender?: SessionAppender; announce?: true; transient?: true }): SessionRunner => createSessionRunner({
     store,
+    ...(extra?.transient !== undefined ? { transient: extra.transient } : {}),
     ...(extra?.appender !== undefined ? { appender: extra.appender } : {}),
     ...(extra?.announce !== undefined ? { notifier: () => services.Notifier } : {}),
     resolveProvider,
@@ -456,7 +457,6 @@ export function assembleMachine(opts: AssembleOptions): AssembledMachine {
     toolTypeIndex:  () => services.ToolTypeIndex,
     toolPresenter:  () => services.ToolPresenter,
     steeringPolicy: () => services.SteeringPolicy,
-    mediaStore:     () => services.MediaStore,
     permissionGate: () => services.PermissionGate,
     ...(services.workdir    !== undefined ? { workdir:    services.workdir }    : {}),
     loadPlugin:     services.loadPlugin.bind(services),

@@ -5,7 +5,7 @@ import type { Message, MessageContent } from '@matatbread/matbot-plugin-api';
 import { compactBefore } from '../../../plugins/edit-session/src/compaction.ts';
 
 // A tool call can be made again; an attachment or a form answer is what a person supplied, and cannot be
-// asked for again. Compaction stripped both, which left the bytes in the MediaStore with nothing naming
+// asked for again. Compaction stripped both, which left the bytes in the file store with nothing naming
 // them: an attachment id is an address within the messages, so the ref was the only way back to the file.
 
 const at = new Date(0).toISOString();

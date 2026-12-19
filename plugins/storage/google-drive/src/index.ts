@@ -1,5 +1,5 @@
 import type { MatbotPluginSpec, MatbotMachine } from '@matatbread/matbot-plugin-api';
-import { PLUGIN_API_VERSION, isProviderAlias } from '@matatbread/matbot-plugin-api';
+import { PLUGIN_API_VERSION, isProviderAlias, storageLocation, withFailure } from '@matatbread/matbot-plugin-api';
 import { GoogleDriveStorageBackend, DRIVE_SCOPE } from './drive-backend.js';
 import { DriveAuth } from './drive-auth.js';
 import { runDriveSetup } from './drive-setup-overlay.js';
@@ -56,6 +56,38 @@ async function authoriseAndBuild(): Promise<GoogleDriveStorageBackend> {
   return GoogleDriveStorageBackend.fromAuth(result.auth, result.rootFolder);
 }
 
+/**
+ * A Drive store under another root folder, for `openAt`: signed in as setup signs in, but reading and
+ * writing no stored choice of folder, so the store in use stays where it is. The client ID is kept only
+ * where none was, as the answer the person just gave for this origin.
+ */
+async function openFolder(rootFolder: string): Promise<GoogleDriveStorageBackend> {
+  if (typeof document === 'undefined') {
+    throw withFailure(new Error('storage-google-drive: a Drive store is opened from a browser, where it can sign in'), 'unavailable');
+  }
+  const clientId = readLocal(CLIENT_ID_KEY);
+  let drive: GoogleDriveStorageBackend;
+  const cached = clientId ? new DriveAuth(clientId, DRIVE_SCOPE) : undefined;
+  if (cached?.hasFreshToken()) {
+    drive = GoogleDriveStorageBackend.fromAuth(cached, rootFolder);
+  } else {
+    let result: Awaited<ReturnType<typeof runDriveSetup>>;
+    try {
+      result = await runDriveSetup({ ...(clientId ? { clientId } : {}), rootFolder, folderFixed: true });
+    } catch (e) {
+      throw withFailure(e instanceof Error ? e : new Error(String(e)), 'denied');
+    }
+    if (!clientId) writeLocal(CLIENT_ID_KEY, result.clientId);
+    drive = GoogleDriveStorageBackend.fromAuth(result.auth, rootFolder);
+  }
+  try {
+    await drive.ready();
+  } catch (e) {
+    throw withFailure(new Error(`storage-google-drive: could not reach the Drive folder "${rootFolder}": ${e instanceof Error ? e.message : String(e)}`), 'unavailable');
+  }
+  return drive;
+}
+
 // teardown() receives no services, so capture the Drive-synced provider set + machine here to revert
 // each contributed profile on unload (restoring any boot profile it shadowed) — the provider analogue
 // of the StorageBackend/Vault reverting to the host's boot default.
@@ -70,11 +102,16 @@ let syncedProviders: { services: MatbotMachine; set: DriveProviderSet } | undefi
  * It deliberately does NOT declare `storageBackend.open`: that boot pre-scan hook gets no config and
  * cannot show UI, so activation always runs through `setup()` (i.e. `plugin add`, which the web bundle
  * then loads again on every boot). On node there is no `document`, so it throws and the host keeps
- * its filesystem backend.
+ * its filesystem backend. It does declare `openAt`, whose `location` is a root folder: a copy or a
+ * backup is asked for while someone is there to sign in.
  */
 export const plugin: MatbotPluginSpec = {
   apiVersion: PLUGIN_API_VERSION,
   manifest:   { description: 'Persist matbot sessions, settings, files and secrets to a folder in your Google Drive (browser).' },
+
+  storageBackend: {
+    openAt: at => openFolder(storageLocation(at, 'storage-google-drive')),
+  },
 
   async setup(services: MatbotMachine): Promise<void> {
     // Idempotency guard — duck-type through the cache wrapper rather than an `instanceof` on the

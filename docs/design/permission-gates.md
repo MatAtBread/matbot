@@ -39,7 +39,12 @@ session lifetime, with nothing failing. A registration (`tools.overwrite`) has n
 has no session of its own, so it states a fixed sentinel, `HTTP_TOOL_SESSION` (`#http`), as its stub
 session's id: something an installation can configure what that door may do unattended against, which a
 fresh id per request was not. A `#` session is a door, not work anybody is doing, so no *session* answer
-is offered there. Beside the session the runner states the **turn** (`PermissionContext.turn`, its
+is offered there. Nor is one offered in a transient run's session (`PermissionContext.transient`, stated by
+the runner `services.ephemeral({ transient: true })` makes): it was made for the run and is gone when it ends,
+and its id never comes back, so a *session* answer there would be a one-time answer dressed as a grant, and it
+would leave an entry for the Permissions panel to list that nothing could reach. Not every ephemeral run is
+transient: `single_turn`'s sub-turn runs on a private copy under its caller's id, and a session answer given
+there is meant to hold for the caller. Beside the session the runner states the **turn** (`PermissionContext.turn`, its
 `traceId`), which a *for this turn* answer is held against; a detached turn keeps its traceId, and so its
 answers. `invokeTool` states none, having no turn to name, so no turn lifetime is offered there. The
 context is open: a later field (which door a call came in by) is how
@@ -216,20 +221,33 @@ way (`default_settings: { '@matatbread/matbot-default-gate': { 'tools.overwrite'
 the name of the package the policy was published as until 0.5.0, kept because stored answers and every
 installation are keyed by it; the "names no loaded plugin" warning exempts that one key, since nothing
 loads it).
-`gate_action` (`get` / `list` / `clear` / `deny`) reports the standing answers **in effect** and forgets them —
+`gate_action` (`get` / `list` / `clear` / `deny` / `allow`) reports the standing answers **in effect** and forgets them —
 `list` one entry at a time (with its session, and whether only memory holds it), each with an id that is a digest of the entry, found by substring because a
 subject's format is its call site's, and `clear` takes the ids back; forgetting a *denial* is itself gated
 (`gate_action.forget-denial`), being a refusal the user chose, and asked EVERY time
 (`PermissionRequest.lifetimes: []`, which also means no stored or configured answer decides it) — an
 "always allow" there would let anything clear any denial unasked from then on. There is
 deliberately no `set` for an allow, because the write path for a runtime actor is answering a prompt that names
-the specific act. `deny` is the one exception, because it is the one thing that prompt can never be: a file
+the specific act. `deny` is an exception, because it is the one thing that prompt can never be: a file
 inside a directory already granted is never asked about, so there is nowhere to answer "deny". A denial only
 narrows (under the ranking above, adding one turns an allow or an ask into a refusal and nothing into an
 allow), but it is still gated, every time (`gate_action.deny`): a denial the model wrote unasked would be one
 the gated forget then protected, and could refuse the management gates (`plugin.add`, `tools.overwrite`) at
 will. `gate_action`'s own gates cannot be denied, since a denial of forgetting a denial could never be taken
-back through the tool. Both are CONFIRMATIONS — asked every time, nothing remembered — so their prompt is
+back through the tool. `allow` is the other exception, and for the same reason: an act at a **door** nobody stands behind
+(`#http`) can never be prompted about. There it falls to its fallback, and in the conversation where the same act
+succeeds an answer already covers it, so nothing asks — a dashboard refused there left no prompt anywhere at which
+a person could allow it. `allow` is that prompt: it names the gate, the subject and the door, is asked in a
+conversation every time (`gate_action.allow`, `lifetimes: []` — an "always" there would let the model grant
+anything at any door), and stores the subject under the door's scope alone. Never `'*'` or a session, each of
+which has its own prompt; never every subject, which at a door is the call site's "every …" answered unattended;
+never `gate_action`'s own gates. The refusal at the door says how to reach it: the default policy sets
+`PermissionDecision.resolution` on a `fallback` refusal at a `#` door, naming the `gate_action allow` call with each
+subject the call site offers, and `refusalMessage` appends it. The resolution is the policy's, not the prose
+helper's, because what changes a decision is the policy's to know: a replacement policy may have no `gate_action`,
+and plugin-api naming core's tool would point up the dependency graph. It is offered only at a door, where only
+an answer for the door can help — not in a session with nobody to ask (a job, a trigger), where a person present
+or an *always* answer is what is needed — and only where an answer could be stored at all. Both are CONFIRMATIONS — asked every time, nothing remembered — so their prompt is
 the question and two buttons, with no subject or lifetime to choose (those only say what would be stored,
 and a "this time" there read as the lifetime of the denial it confirmed). Their buttons say what they do
 (`PermissionRequest.answers`: Deny / Cancel, Forget / Keep), since "Allow" a denial is a double negative.

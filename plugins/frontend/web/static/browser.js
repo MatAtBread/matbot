@@ -11,8 +11,8 @@
 // The in-process transport is server.ts re-expressed without HTTP: per-session subscribe, the busy
 // push, prompt parking, and the buffered tool-call ctx, all ported faithfully.
 
-import { createSession, currentPrincipal, promptCancelledError } from '@matatbread/matbot-core';
-import { PLUGIN_API_VERSION, SessionBusyKind } from '@matatbread/matbot-plugin-api';
+import { createSession, currentPrincipal, promptCancelledError, runEphemeralTurn } from '@matatbread/matbot-core';
+import { PLUGIN_API_VERSION, SessionBusyKind, bindGate, HTTP_TOOL_SESSION } from '@matatbread/matbot-plugin-api';
 // The SAME tool definition the Node frontend registers (server.ts/plugin.ts) — identical name,
 // description, and schema in both UIs; only the evalInBrowser transport differs (hub vs HTTP SSE).
 import { makeWebEnvTool } from '../src/web-env.js';
@@ -74,10 +74,11 @@ function makeInProcessTransport(services) {
       : Promise.reject(new Error(`Non-interactive context (use submit for interactive prompts): "${typeof p === 'string' ? p : p.label}"`));
   };
 
-  function makeToolCtx(ac) {
+  function makeToolCtx(ac, tool) {
     const now = new Date().toISOString();
+    // The id the server's tool route uses, so a standing permission answer for that door holds here too.
     const stubSession = {
-      id: crypto.randomUUID(), version: crypto.randomUUID(),
+      id: HTTP_TOOL_SESSION, version: crypto.randomUUID(),
       ownerPrincipalId: currentPrincipal().id,
       status: 'active', contexts: [], messages: [],
       createdAt: now, updatedAt: now,
@@ -90,6 +91,8 @@ function makeInProcessTransport(services) {
       loadPlugin:   services.loadPlugin.bind(services),
       unloadPlugin: services.unloadPlugin.bind(services),
       prompt:       nonInteractivePrompt,
+      // No one to ask, as on the server's route: a gate decides by its standing answers, or refuses.
+      ...bindGate(services.PermissionGate, tool, undefined, { session: HTTP_TOOL_SESSION }, services.tools),
       ...(services.workdir    !== undefined ? { workdir:    services.workdir    } : {}),
       ...(services.files      !== undefined ? { files:      services.files      } : {}),
     };
@@ -102,7 +105,7 @@ function makeInProcessTransport(services) {
     const tool = services.tools.resolve(name);
     if (!tool) throw new Error(`Tool "${name}" not found (404)`);
     const ac = new AbortController();
-    const ctx = makeToolCtx(ac);
+    const ctx = makeToolCtx(ac, tool);
     // `input ?? {}` for the same reason the HTTP route defaults an empty body to `{}`: a no-argument
     // call reaches here as `undefined`, and every tool reads its params as an object. Kept in step with
     // the HTTP transport so the two are interchangeable.
@@ -192,6 +195,47 @@ function makeInProcessTransport(services) {
   // Register the identical tool here (the in-process analogue of plugin.ts): makeInProcessTransport
   // holds the hub + pendingEvalCalls the round-trip needs, just as createWebServer does on Node.
   services.tools.register(makeWebEnvTool(evalInBrowser));
+  services.tools.register(makeUrlForResourceTool());
+
+  // url_for_resource in-process: there is no route to name, so the URL is a `blob:` of the bytes, which
+  // lives as long as the page. It is kept apart from the media cache, which revokes to stay within its
+  // budget, because this URL may be quoted in a reply and must still open when clicked. One per file name:
+  // asking again revokes the last (its bytes may be stale), so what is held is bounded by the files there are.
+  function makeUrlForResourceTool() {
+    const minted = new Map();
+    return {
+      name: 'url_for_resource',
+      description:
+        'Return a URL at which the user can view a stored file, or null when it is not viewable. Use this to ' +
+        'hand the user a link to a file rather than guessing one. Pass the same path the file was stored ' +
+        'under. Only files marked viewable get one.\n' +
+        'This matbot runs in the user\'s browser page, with no server: the URL is a `blob:` URL, quoted ' +
+        'exactly as returned. It works only in this page and only while it stays open, and asking again for ' +
+        'the same file replaces the last one.',
+      inputSchema: {
+        type:     'object',
+        required: ['name'],
+        properties: {
+          name: { type: 'string', description: 'The path the file was stored under (e.g. "report.md", "charts/data.csv").' },
+        },
+      },
+      executor: {
+        async *execute(input, ctx) {
+          const name = input?.name;
+          if (!name) { yield { type: 'error', message: 'url_for_resource requires "name".' }; return; }
+          const handle = await ctx.files?.getByName(name);
+          if (!handle || !handle.allowed) { yield { type: 'result', value: { url: null } }; return; }
+          const chunks = [];
+          for await (const chunk of handle.stream()) chunks.push(chunk);
+          const url = URL.createObjectURL(new Blob(chunks, { type: handle.mimeType }));
+          const last = minted.get(name);
+          if (last) URL.revokeObjectURL(last);
+          minted.set(name, url);
+          yield { type: 'result', value: { url } };
+        },
+      },
+    };
+  }
 
   // Fire-and-forget enqueue: the turn's output reaches the UI over the separate sessionEvents()
   // subscription, not here (mirror the server's submit handler). The first submit of a busy period
@@ -302,6 +346,52 @@ function makeInProcessTransport(services) {
     }
   }
 
+  // The turns of ephemeral(), by session id, each stopped through its controller: they run on a run of their
+  // own, which `run` cannot reach (mirror server.ts).
+  const ephemerals = new Map();
+
+  // One turn on a session made for it (mirror server.ts POST /ephemeral): its events, with the `prompt`
+  // events makePromptFn injects into its hub, to its end. Ending the iteration stops the turn.
+  async function* ephemeral(body, signal) {
+    const eph = services.ephemeral?.({ transient: true });
+    if (eph === undefined) throw new Error('This installation offers no ephemeral runs.');
+    const sessionId = crypto.randomUUID();
+    const traceId   = crypto.randomUUID();
+    const ac = new AbortController();
+    signal?.addEventListener('abort', () => ac.abort(), { once: true });
+    ephemerals.set(sessionId, ac);
+    const queue = [];
+    let wake = null;
+    let done = false;
+    const pump = () => { if (wake) { const w = wake; wake = null; w(); } };
+    const inject = ev => { queue.push(ev); pump(); };
+    hub(sessionId).add(inject);
+    inject({ type: 'ephemeral', sessionId, traceId });
+    const feed = (async () => {
+      try {
+        const turn = runEphemeralTurn(eph, {
+          content: [{ type: 'text', text: body.content }], provider: body.provider, principal: currentPrincipal(),
+          signal: ac.signal, prompt: makePromptFn(sessionId, traceId), sessionId, traceId,
+        });
+        for await (const ev of turn) inject(ev);
+      } catch (e) { inject({ type: 'error', error: String(e), traceId }); }
+      finally { done = true; pump(); }
+    })();
+    try {
+      while (!done || queue.length) {
+        while (queue.length) yield queue.shift();
+        if (done) break;
+        await new Promise(r => { wake = r; });
+      }
+    } finally {
+      ac.abort();
+      for (const parked of parkedIn(sessionId)) parked.cancel();
+      ephemerals.delete(sessionId);
+      hubs.delete(sessionId);
+      void feed;
+    }
+  }
+
   async function answerPrompt(sid, body) {
     // The shown prompt, and only if it is the one named (mirror server.ts).
     const entry = shownIn(sid);
@@ -310,7 +400,9 @@ function makeInProcessTransport(services) {
       // Give up: reject the prompt (the tool closes its call with an error result) and abandon the
       // turn without disturbing the queue, its other prompts with it (mirror server.ts).
       for (const parked of parkedIn(sid, entry.traceId)) parked.cancel();
-      if (!run.abortParallel(sid, entry.traceId)) run.cancelTurn(sid);
+      const eph = ephemerals.get(sid);
+      if (eph !== undefined) eph.abort();
+      else if (!run.abortParallel(sid, entry.traceId)) run.cancelTurn(sid);
     } else {
       entry.resolve(body.answer ?? '');
     }
@@ -325,6 +417,8 @@ function makeInProcessTransport(services) {
   }
 
   async function abort(sid, traceId) {
+    const eph = ephemerals.get(sid);
+    if (eph !== undefined) { for (const parked of parkedIn(sid)) parked.cancel(); eph.abort(); return; }
     // A traceId names ONE parallel turn: stop that and nothing else, its prompts included.
     if (traceId !== undefined) {
       for (const parked of parkedIn(sid, traceId)) parked.cancel();
@@ -373,7 +467,7 @@ function makeInProcessTransport(services) {
   // frontend's url_for_resource). Default-deny: only files marked `allowed` get a URL.
   async function openFile(namespace, name) {
     const handle = await services.files?.getByName(name, namespace);
-    if (!handle || !handle.allowed) return;
+    if (!handle || !handle.allowed) return false;
     const chunks = [];
     let total = 0;
     for await (const chunk of handle.stream()) { chunks.push(chunk); total += chunk.byteLength; }
@@ -381,6 +475,7 @@ function makeInProcessTransport(services) {
     let offset = 0;
     for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
     window.open(URL.createObjectURL(new Blob([bytes], { type: handle.mimeType })), '_blank');
+    return true;
   }
 
   // How many bytes of minted `blob:` URLs to keep alive. Bounded in BYTES rather than entries for the
@@ -412,12 +507,10 @@ function makeInProcessTransport(services) {
     }
   }
 
-  // Same story as openFile: no HTTP media route in-process, so materialise a blob: URL. Reads through
-  // the MediaStore (falling back to the plain file area, which is what the host seeds it with anyway)
-  // and applies the store's own default-deny `allowed` flag — the identical gate the node route reads.
+  // Same story as openFile: no HTTP media route in-process, so materialise a blob: URL. Reads the file
+  // area and applies the store's own default-deny `allowed` flag — the identical gate the node route reads.
   async function mintMediaUrl(fileId) {
-    const store = services.MediaStore ?? services.files;
-    const handle = await store?.get(fileId);
+    const handle = await services.FileStore.get(fileId);
     if (!handle || !handle.allowed) return null;
     const chunks = [];
     let total = 0;
@@ -449,7 +542,7 @@ function makeInProcessTransport(services) {
   return {
     hostRuntime: 'browser',
     callTool, createSession: createSessionFn, submit,
-    sessionEvents, answerPrompt, answerEnv, abort, stop, statusEvents, notifications, openFile, mediaUrl,
+    sessionEvents, ephemeral, answerPrompt, answerEnv, abort, stop, statusEvents, notifications, openFile, mediaUrl,
   };
 }
 
@@ -465,11 +558,11 @@ function reviveScript(src) {
 // Append a (revived) script and resolve when it's ready. External scripts resolve on load/error (so
 // an offline file:// CDN miss degrades rather than hangs); inline scripts execute synchronously.
 function runScript(src) {
-  return new Promise(resolve => {
+  return /** @type {Promise<void>} */ (new Promise(resolve => {
     const s = reviveScript(src);
     if (s.src) { s.onload = () => resolve(); s.onerror = () => resolve(); document.head.appendChild(s); }
     else { document.head.appendChild(s); resolve(); }
-  });
+  }));
 }
 
 async function mountUI() {

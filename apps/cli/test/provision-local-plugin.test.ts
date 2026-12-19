@@ -1,14 +1,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
 import { mkdtemp, mkdir, rm, writeFile, readFile, access, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { planProvision, applyProvision, discardProvision, isRegistryRange } from '../src/plugins/provision.js';
 import { hostOwnPackageDir } from '../src/plugins/remote-cache.js';
 import { spawn } from 'node:child_process';
+import { npm } from './fixtures/npm.ts';
 
 const runNpm = (args: string[], cwd: string): Promise<void> => new Promise((res, rej) => {
-  const c = spawn('npm', args, { cwd, stdio: 'ignore' });
+  const [file, argv] = npm(args);
+  const c = spawn(file, argv, { cwd, stdio: 'ignore' });
   c.on('close', code => code === 0 ? res() : rej(new Error(`npm ${args.join(' ')} exited ${String(code)}`)));
 });
 
@@ -111,7 +114,7 @@ test('a workspace/catalog manifest is left alone rather than partly provisioned'
 });
 
 test('the real sqlite plugin is recognised as one to leave alone', async () => {
-  const dir = new URL('../../../plugins/storage/sqlite', import.meta.url).pathname;
+  const dir = fileURLToPath(new URL('../../../plugins/storage/sqlite', import.meta.url));
   // Read-only: the workspace has already pointed this plugin's plugin-api at the host's copy, which is
   // why provisioning writes no link here — the realpath matches and there is nothing to replace. Asserted
   // rather than assumed, because it is the reason the case above is safe.

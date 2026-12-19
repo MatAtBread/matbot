@@ -1,5 +1,5 @@
 import type { MatbotPluginSpec, MatbotMachine } from '@matatbread/matbot-plugin-api';
-import { PLUGIN_API_VERSION } from '@matatbread/matbot-plugin-api';
+import { PLUGIN_API_VERSION, storageLocation } from '@matatbread/matbot-plugin-api';
 import { FilesystemStorageBackend } from './backend.js';
 
 // FilesystemStorageBackend is exported for the host to construct its own boot base directly (apps/cli
@@ -12,8 +12,10 @@ export { FilesystemFileStore } from './file-store.js';
 
 export const plugin: MatbotPluginSpec = {
   apiVersion: PLUGIN_API_VERSION,
+  // `location` is a directory, as the data directory is.
   storageBackend: {
-    open: (dataDir: string) => FilesystemStorageBackend.open(dataDir),
+    open:   (dataDir: string) => FilesystemStorageBackend.open(dataDir),
+    openAt: at => FilesystemStorageBackend.open(storageLocation(at, 'storage-filesystem')),
   },
   async setup(services: MatbotMachine) {
     // Pre-scan already opened this backend at startup — nothing to do.

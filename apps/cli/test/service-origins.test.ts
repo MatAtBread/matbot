@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -16,7 +17,7 @@ import { ProfilesStorageBackend } from '@matatbread/matbot-storage-profiles';
 // filesystem profiles plugin (opened at startup, then displaced by SQLite) badged exactly like the one
 // serving, read file timestamps to decide between them, and named the wrong plugin as a copy target.
 
-const appDir = new URL('..', import.meta.url).pathname;
+const appDir = fileURLToPath(new URL('..', import.meta.url));
 const PROFILES = '../../plugins/storage/profiles';
 const SQLITE   = '../../plugins/storage/sqlite';
 
@@ -67,7 +68,7 @@ test('a storage plugin opened at startup and then displaced is reported as displ
   for await (const ev of about.executor.execute({}, ctx)) if (ev.type === 'result') value = ev.value as never;
   assert.equal(value?.services.StorageBackend, sqlite);
   assert.equal(value?.services.Vault, '(host)');
-  assert.equal(value?.services.MediaStore, '(host)');
+  assert.equal(value?.services.MediaStore, undefined, 'attachments are files: no service of their own');
   assert.equal(value?.services.SessionAppender, '(host)', 'a registry-held service is listed too');
 
   // Withdrawn, the machine is back on the host's own backend, which profiles partitions again.

@@ -1,12 +1,13 @@
-import type { MediaStore, Message, MessageContent, MimeType, UserContent } from './types.js';
-import { attachmentId, collectBytes, decodeBase64, encodeBase64, mediaRejectedError, textOf } from '@matatbread/matbot-plugin-api';
+import type { FileStore, Message, MessageContent, MimeType, UserContent } from './types.js';
+import { ItemChangeKind, attachmentId, collectBytes, decodeBase64, encodeBase64, mediaRejectedError, textOf, tryCurrentPrincipal } from '@matatbread/matbot-plugin-api';
+import type { Notifier } from '@matatbread/matbot-plugin-api';
 import { humanBytes } from './providers-base/text-document.js';
 
 export { attachmentId, findAttachment, listAttachments } from '@matatbread/matbot-plugin-api';
 
 /**
  * User-supplied session media: the two ends of the one path. Bytes arrive by value at the submission
- * boundary, are written through the `MediaStore` and replaced by a `file-ref` before anything is
+ * boundary, are written to the `FileStore` under {@link MEDIA_NAMESPACE} and replaced by a `file-ref` before anything is
  * enqueued ({@link ingestMedia}); the runner resolves those refs back to inline bytes on the *outgoing
  * copy only*, newest-first and inside a byte budget ({@link resolveSessionMedia}).
  *
@@ -15,7 +16,8 @@ export { attachmentId, findAttachment, listAttachments } from '@matatbread/matbo
  * ever reaches a session document.
  */
 
-/** Namespace session media is written under, so it is distinguishable from workspace files sharing a store. */
+/** The namespace session media is written under: what tells an attachment from any other file in the store.
+ *  A convention, not a setting — a reader outside core spells it `'session-media'`. */
 export const MEDIA_NAMESPACE = 'session-media';
 
 /**
@@ -131,10 +133,10 @@ function describe(name: string | undefined, mimeType: string): string {
 
 /**
  * The submission boundary, in one place so every frontend inherits it: rewrite each by-value media arm
- * to a `file-ref` against the `MediaStore`, leave text untouched, and VET each ref a caller supplied
+ * to a `file-ref` against the `FileStore`, leave text untouched, and VET each ref a caller supplied
  * itself.
  *
- * A text-only submission never touches the store, so a deployment with no `MediaStore` registered is
+ * A text-only submission never touches the store, so a runner given no file store is
  * completely unaffected — it only hears about one when someone actually attaches something, and then it
  * is told why rather than silently dropping it.
  *
@@ -147,7 +149,8 @@ function describe(name: string | undefined, mimeType: string): string {
 export async function ingestMedia(
   content:   readonly UserContent[],
   sessionId: string,
-  store:     MediaStore | undefined,
+  store:     FileStore | undefined,
+  notifier?: Notifier,
 ): Promise<MessageContent[]> {
   // A ref counts: it is the arm that needs CHECKING rather than rewriting, and one cannot be honoured
   // without a store any more than a by-value arm can be stored without one.
@@ -155,8 +158,8 @@ export async function ingestMedia(
 
   if (store === undefined) {
     throw mediaRejectedError('no-store',
-      'This deployment cannot accept attachments: no MediaStore is registered, so there is nowhere to ' +
-      'put the bytes. Send the message as text, or register a media store.');
+      'This deployment cannot accept attachments: it has no file store, so there is nowhere to put the ' +
+      'bytes. Send the message as text.');
   }
 
   // Derived, not counted — see MAX_MEDIA_BYTES_PER_SESSION. One listing for the whole batch.
@@ -221,6 +224,7 @@ export async function ingestMedia(
     // what it holds, which a store that predates it drops.
     const handle = await store.put(undefined, arm.mimeType, (async function *() { yield bytes; })(),
       { sessionId, namespace: MEDIA_NAMESPACE, allowed: true, originalName: name });
+    announceMedia(notifier, 'saved', handle.id, handle.name);
     out.push({ type: 'file-ref', fileId: handle.id, name, mimeType: arm.mimeType });
   }
   return out;
@@ -320,7 +324,7 @@ export function withdrawMedia(
  */
 export async function resolveSessionMedia(
   messages: readonly Message[],
-  store:    MediaStore | undefined,
+  store:    FileStore | undefined,
   budget    = MEDIA_RESIDENCY_BYTES,
   signal?:  AbortSignal,
 ): Promise<Map<string, Map<string, MessageContent>>> {
@@ -363,4 +367,15 @@ export async function resolveSessionMedia(
     if (byFileId.size > 0) resolved.set(msg.id, byFileId);
   }
   return resolved;
+}
+
+/** A media file written or removed, announced under `files`, the namespace the file store is routed by.
+ *  `detail` is what workspace's announcement carries: where the file sits, for an in-place update. */
+export function announceMedia(notifier: Notifier | undefined, operation: 'saved' | 'deleted', id: string, name: string): void {
+  const principal = tryCurrentPrincipal();
+  notifier?.notify({
+    kind: ItemChangeKind, source: 'media', operation, namespace: 'files', id,
+    detail: { namespace: MEDIA_NAMESPACE, name },
+    ...(principal !== undefined ? { principal } : {}),
+  });
 }

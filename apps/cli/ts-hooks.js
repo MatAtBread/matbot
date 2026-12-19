@@ -28,6 +28,8 @@
 //      "bare = the host's copy" means once the symlink farm is gone.
 
 import { stripTypeScriptTypes } from 'node:module';
+import { resolve as resolvePath, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { resolveFetchedSync, bareAnchor, isFetched, loadStored } from './remote-loader.js';
 
 // stripTypeScriptTypes is still flagged experimental, so it emits an ExperimentalWarning the
@@ -49,18 +51,19 @@ function freshOf(url) {
 }
 
 export function createHooks({ exclude = [] } = {}) {
-  // Normalise to decoded, trailing-separator'd path prefixes so `startsWith`
-  // cannot match a sibling dir (…/plugin-api vs …/plugin-api-extra).
+  // Trailing-separator'd path prefixes, so `startsWith` cannot match a sibling dir (…/plugin-api vs
+  // …/plugin-api-extra). Compared as file paths, not URL pathnames: a Windows URL's is `/C:/…` and the
+  // directories are `C:\…`, so nothing was ever excluded there and a reload duplicated the singletons.
   const excludePrefixes = exclude.map(p => {
-    const s = String(p);
-    return s.endsWith('/') ? s : s + '/';
+    const s = resolvePath(String(p));
+    return s.endsWith(sep) ? s : s + sep;
   });
 
   function isExcluded(fileUrl) {
-    let pathname;
-    try { pathname = decodeURIComponent(new URL(fileUrl).pathname); }
+    let file;
+    try { file = fileURLToPath(fileUrl); }
     catch { return false; }
-    return excludePrefixes.some(prefix => pathname.startsWith(prefix));
+    return excludePrefixes.some(prefix => file.startsWith(prefix));
   }
 
   // `registerHooks()` also runs for `require()`, which `register()`'s hooks never saw, and CommonJS has rules

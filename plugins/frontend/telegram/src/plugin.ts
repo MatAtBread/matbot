@@ -42,7 +42,7 @@ interface ChatUser { name?: string; username?: string }
  * Turn a Telegram message into the submission content. This is the case that proves the by-value
  * boundary: the bytes arrive WITH the message, there is no upload-in-advance leg and there cannot be
  * one, so the frontend hands the runner inline arms and the runner's own rewrite puts them in the
- * MediaStore before anything is enqueued. No media code lives here beyond fetching and typing.
+ * file store before anything is enqueued. No media code lives here beyond fetching and typing.
  *
  * A photo is sent in several renditions; the last is the largest, and the largest is what a model
  * should see — a thumbnail-sized image is the one that makes vision look bad.
@@ -547,7 +547,7 @@ export const plugin: MatbotPluginSpec = {
           // per-chat lock needed. We render only our own turn and its descendants (rootTraceId), so
           // concurrent submissions don't cross-render.
           // Attachments are fetched here and handed over BY VALUE; the runner writes them to the
-          // MediaStore and swaps in `file-ref`s before the turn is enqueued.
+          // file store and swaps in `file-ref`s before the turn is enqueued.
           const { content, failed } = await messageContent(botToken, msg, ac.signal);
           if (failed.length > 0) {
             await sendMessage(botToken, chatId, `I couldn't download: ${failed.join(', ')}. Try sending it again.`);

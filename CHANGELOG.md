@@ -9,6 +9,229 @@ filled**, and **Bug fixes** cover `core` (the contract consumers depend on);
 **Optional** covers new or updated plugins, frontends, and apps — more likely to
 churn and less likely to affect a consumer who doesn't use them.
 
+## 0.6.1
+
+### Breaking changes
+
+- **`register` takes a `RegistrableKey`: every `MatbotServices` key but a derived one** (`FileStore`, below).
+  A call naming a key is unaffected; a generic forwarder typed `<K extends keyof MatbotServices>` narrows to
+  `RegistrableKey`. A host that builds a `MatbotMachine` without `assembleMachine` adds `FileStore`.
+- **`MediaStore` is removed: an attachment is a file in the `FileStore`, under the namespace `session-media`.**
+  `services.MediaStore`, the `MediaStore` type and its `CoreMatbotImpls` entry are gone, and so is the
+  `mediaStore` member of `SessionRunnerDeps` and `RunSessionOpts`: the runner writes and reads attachments
+  through `files`, as tools do. `register('MediaStore', …)` no longer moves attachments anywhere; media on
+  another medium is a storage backend's to route, by namespace. A file store written
+  `ImplementationOf<'MediaStore'>` is renamed `ImplementationOf<'FileStore'>`, the same type. The two names
+  could disagree: `GET /files/`, `url_for_resource` and control-ui's `file` verb read the `FileStore`, while
+  core, `GET /media/` and media-query read the `MediaStore`, so a separate one would have left attachments
+  unopenable from a panel or a link, and outside a partitioning backend's `FilePartition`. `no-store` now
+  means a runner built with no `files`.
+
+### API gaps filled
+
+- **`services.FileStore`: the file area of the `StorageBackend` in force, under its interface's name.** The same
+  object as `services.files`. A file store is now written `implements ImplementationOf<'FileStore'>`, as the
+  in-repo backends are. `FileStore` is *derived* (`DerivedKeys`, kept at run time by `DERIVED_KEYS`
+  in `/host`): it changes only with the backend, so `register('FileStore', …)` is refused. A backend swap or
+  `mounted.invalidate('StorageBackend')` remounts it too, announcing `FileStore` on the bus beside
+  `StorageBackend`, and `registeredBy('FileStore')` names the backend's holder.
+- **`provider list` names each profile's aliases.** A profile's row carries `aliases`, the aliases that run on
+  it, so a reader sees what removing it would break without pairing rows up. Every host gets it from
+  `providerRows`.
+
+- **`storageBackend.openAt({ location })`: a store of a backend's kind somewhere other than the one in use**
+  (#131), for a backup or the far side of a copy. Present means the plugin can open such a store; absent means
+  it has only its one instance, and a caller refuses rather than falling back to `open`, the boot hook. It
+  registers nothing, runs no `setup()` and changes no state, and the caller closes what it returns.
+  `location` is the backend's to define. The argument is an object so options can be added: `storageLocation`
+  (plugin-api) checks it, refusing as `invalid` a missing or empty `location` and any key the backend does not
+  name. `storageBackend.open` is now optional, so a plugin offering only `openAt` (google-drive) is passed over
+  by the boot pre-scan.
+- **Every question a turn asks leaves a `matbot-prompt` marker** (#135). The runner records the question
+  and what came of it (`PromptRecord`: answered, cancelled, or `unattended` with what a gate's fallback
+  decided). The marker is carried live as the question settles and is kept in the session, so the answer
+  survives a reload, as the dialog does not. Only a pick is recorded, by its label: a `select` option
+  (for `axes`, the label of each axis) or a `confirm`'s Yes or No. Anything typed, whether a `text` or
+  `password` field, a free question or a select's "Other…", is recorded as answered, without the value.
+  A question a sub-turn asks through its caller's channel is recorded once, in the caller's conversation.
+- **`services.ephemeral({ transient: true })`: a run whose sessions are made for it** (#135). Its turns state
+  `PermissionContext.transient` (through `SessionRunnerDeps.transient` and `RunSessionOpts.transient`), and the
+  default policy offers no *for this session* lifetime there: the id never comes back, so the grant would be
+  a one-time answer that left an entry behind. It is opt-in, because a sub-turn's run works under its
+  caller's id, where a session answer is meant to hold. `runEphemeralTurn` takes a `traceId`, for a caller whose prompt
+  carries it.
+- **`gate_action allow`: a standing allow at a door, confirmed in a conversation.** `{ gate, subject, door }`
+  (`door` defaults to `#http`) asks the user, every time, and stores the subject for that door alone. A
+  dashboard calling a tool over `POST /tools/:name` was refused "nobody could be asked", while the conversation
+  where the same act ran never asked, because an answer there already covered it, so no prompt anywhere could
+  grant it to the door. It takes one subject and a `#` door only, never a session or everywhere, and refuses
+  `gate_action`'s own gates.
+- **`PermissionDecision.resolution`: what would change a decision, as the policy words it.** `refusalMessage`
+  ends with it. The default policy gives one for a refusal at a door with nobody to ask: the `gate_action allow`
+  call that would permit it there, with each subject the call site offers.
+
+### Bug fixes
+
+- **Every write through a store a plugin opened is announced as an `ItemChange`** (#134). The store a
+  plugin's `createStore` returns is wrapped in `notifyingStore`, under its namespace and attributed to the
+  plugin, so no plugin's store is silent: the Triggers panel and tool-store's per-store panels never
+  refreshed, because neither store announced anything. A plugin that wrapped its own store in
+  `notifyingStore` now announces each write twice, and should stop.
+- **An attached file is announced**, as an `ItemChange` under `files` with `detail: { namespace:
+  'session-media', name }`, as workspace announces its own files. The Attachments panel did not see a file
+  attached in a turn. `ingestMedia` takes the `Notifier` to announce through.
+- **A stand-in prompt handed on as a channel no longer answers a gate** (#133). A tool forwarding its `ctx`
+  to `invokeTool` passes on its `prompt`. From an unattended turn (`defaultingPrompt`), a non-interactive
+  `invokeTool` (`rejectingPrompt`) or frontend-web's `POST /tools/:name`, that prompt is a stand-in, and the
+  callee's gate asked through it. Under the default policy the outcome was the site's fallback, but it was
+  reported as a person's answer ("the user refused"), and the unattended log line never fired: the
+  Permissions panel's **Clear** on a denial said the user had kept it. `bindGate` now reads a stand-in
+  (`isStandInPrompt`, exported with `defaultingPrompt` and `rejectingPrompt` from core) as no channel, so
+  the decision is the site's fallback and is reported as unattended. Two outcomes change: under the bare
+  `askPermissionGate` (no `PermissionGate` registered), a `fallback: true` site was refused by the
+  stand-in's "no" and is now allowed; and a gate reached through a nested call whose `prompt` was
+  `rejectingPrompt` threw "cannot prompt" and now falls back. frontend-web's route uses the shared
+  `defaultingPrompt` in place of its own copy.
+
+### Optional
+
+- **TypeScript 7.1: the repo and its compiler-using plugins move to the native compiler.** The catalog's
+  `typescript` is `^7.1.2`, whose package has no in-process compiler API: it is a client of a native process,
+  split into `typescript/sync`, `typescript/ast` and `typescript/fs`. TS@7 is about 7x times faster at typecheck the matbot repo and plugins, and similarly faster when generating types for the LLM.
+  - **`tool-types`**: the tool dts build, the validator generator, the parameter schemas and the snippet and
+    project checker run on that client, each starting a compiler and closing it when done. `generateValidator`
+    and `buildToolValidator` take its `Checker` and `Type`s, and as `ts` the three modules in one object
+    (`loadTypeScript()`), in place of the `typescript` namespace and a `TypeChecker`. A synthetic contract's
+    parse is checked in one Program for all of them rather than one parse each.
+  - **`function-runner-node`**: a body's `import(…)` sites are found by the native parser, its parse errors
+    read from a one-file Program, a source file no longer carrying them.
+
+- **The storage backends offer `openAt`** (#131).
+  - **`storage-filesystem`**: `location` is a directory.
+  - **`storage-sqlite`**: a directory holding `matbot.db`, or a database file named by its extension (`.db`,
+    `.sqlite`, `.sqlite3`). `isDatabaseFile` is exported.
+  - **`storage-profiles`**: a directory, showing the caller's own partition. Unlike `open`, it does not mark the
+    module as boot-opened, which made a first `plugin add` of profiles after a copy had opened it skip
+    installing itself.
+  - **`matbot-browser`**: a store's name. `matbot` is the one the web bundle boots on; any other keeps its own
+    IndexedDB databases (`matbot.<name>/<namespace>`) and OPFS directory (`matbot.<name>-files`).
+    `BrowserStorageBackend` and `OPFSFileStore` take the name and directory in their constructors.
+  - **`storage-google-drive`**: a root folder. It signs in with the cached token or the setup dialog (its
+    folder fixed), never changes the folder the store in use lives in, and fails as `unavailable` outside a
+    browser or when Drive cannot be reached, and as `denied` when the dialog is cancelled.
+
+- **`control-ui` (new): panels as JSON descriptions, for any frontend.** The `FrontendControlUI` service holds
+  descriptions of a panel beside the conversation: which tool call lists its rows (with the fields they can be
+  grouped by), how each row's fields are
+  shown (`label`, `id`, `badge` — one per element of an array —, `date`, `size`, …, with the styles `error` and
+  `strike`, and a colour as a hint, `color: green`; permissions colour allow and deny), and what can be done to a row, to the panel, or to each section of a grouping: a tool call, a
+  prompt submitted to the session, opening a conversation, opening a stored file by its namespace and name
+  (`{ file: { namespace, name } }`, which each frontend opens its own way), or (for a section) a row's verb run
+  on each of its rows. A frontend leaves out a verb that opens what it cannot. A description registered later under the same name replaces the earlier one
+  until it is withdrawn. The `control_ui` tool lists them and checks one, its structure and, with tool-types
+  loaded, each call against the tool's contract. `view` resolves a panel where its tools are (every call made
+  once, conditions and placeholders settled, each row reduced to what is shown) and `run` runs one of its
+  verbs, so a frontend draws views and implements none of the format. Its types are a package of their own,
+  `control-ui-types`, which a plugin describing its own panel depends on by `import type`: types alone, never
+  loaded, and not a plugin. A typed panel names any tool it calls whose contract is not in scope
+  (`Panel<TypedCall<'some_tool'>>`), and every other call is held to its contract. A view is grouped as asked (a date, size or
+  number orders the rows instead), and lists the groupings the panel offers. A field, verb or group has a
+  condition, `when`, which is a store query's `Filter` tested against the row by core's own evaluator (so
+  control-ui peer-depends on core); a group's leaves out the rows it does not hold for. A verb that uses
+  `$visible` is refused when no list of the rows shown is given. It describes plugins (Available lists only
+  those not configured), providers (by adapter or endpoint) and permissions itself; a section of permissions clears all of its own. Its last panel, Panels ⚙️, hides and
+  shows the others (`control_ui hide` / `show`): a hidden panel is not offered, viewed, run, linked to or
+  offered as choices, and its tools are not called; only `control_ui list` names it, as hidden. The names
+  hidden are a list, `hidden`, in control-ui's settings.
+- **`more-panels` (new): control-ui panels for other plugins' things.** A Functions panel lists what
+  `tool_function` has defined (functions, packages, session functions), each with its source; and each store
+  tool-store manages has a panel of its own, listing its documents, gained and lost as stores are created and
+  removed. It needs neither plugin to run, showing a panel only while its tool is registered.
+  `tool-store` exports its `StoreDef` and `StoreRecord` types.
+- **`triggers`, `tool-workspace`, `media-query`: each describes its own control-ui panel** (Triggers, Files,
+  Attachments), registered while control-ui is loaded and withdrawn when the plugin is. `media_action query`
+  reports each file's `name` and `namespace`, what the file store finds it by, so a reader opens an attachment
+  as it opens any file. A file or attachment
+  opens the conversation it came from, as does a section of them by conversation; a section of files can also
+  delete all of its rows.
+  See plugins/frontend/control-ui/README.md.
+- **`media-query`: no longer depends on core.** It reads attachments from `services.FileStore` and names
+  their namespace itself, so it peer-depends on `plugin-api` alone.
+- **`function-tools`: its two stores are no longer wrapped in `notifyingStore` here,** which core now does for
+  every store a plugin opens.
+- **`media-query`: `media_action delete` announces the removed file** under `files`, so the Attachments panel
+  drops it.
+- **`frontend-web`: an icon strip beside the sidebar, as VS Code's.** Conversations is the first icon and the
+  default; Skills has its own, with the skill list and editor; and each panel the control-ui plugin describes
+  has one, drawn from `control_ui view`: rows with their fields, badges on a second line coloured by their
+  text, descriptions in the row's tooltip, the row's and a section's verbs on hover, inputs in a form, and links that open another panel filtered to the rows they count, or with one row selected. Without
+  control-ui the strip holds Conversations and Skills, and a + that asks for control-ui to be added.
+- **`frontend-web`: the built-in Workspace and Plugins sections are removed**, with the per-tool trigger
+  modal, in favour of the Files, Plugins and Triggers panels (the workspace plugin's, control-ui's and the
+  triggers plugin's). The page no longer re-lists the
+  workspace after every turn, or lists plugins and triggers at boot. Uploading to the workspace from the
+  sidebar and sharing a file with another profile go with them, for now (plugins/frontend/control-ui/README.md).
+- **`frontend-web`: `url_for_resource` in the browser bundle.** In-process it answers with a `blob:` URL of
+  the file, live while the page is open, so the model can give a link. A `blob:` link in a reply is kept by
+  the sanitiser. A panel's file verb opens a file through the page's own transport (the `/files/` route, or its
+  bytes in the bundle), and a file name with `#` or `?` in it now opens on the server.
+- **`frontend-web`: a gated tool called by the browser bundle's page is decided, not broken.** The page's own
+  tool calls had no `gate`, so any tool that asks one (`plugin add`, a panel's Delete) failed with
+  "ctx.gate is not a function". They now meet the gate as the server's tool route does: nobody is asked, a
+  standing answer decides, and the answer is held against the same `#http` session.
+- **`control-ui`: a prompt verb can run as a turn of its own (`ephemeral: true`), and Permissions → Clear on a
+  denial is one** (#135). `run` returns `{ kind: 'prompt', text, ephemeral: true }`, and a frontend submits
+  the prompt on a session made for it, not to the open conversation, so its gate asks whoever clicked.
+  Forgetting a denial asks (`gate_action.forget-denial`), and a tool call from a panel has nobody to ask, so
+  Clear on a denial always said the denial was kept. Clear on an allow stays a direct call. The structure
+  check refuses `ephemeral` on anything but a prompt.
+  The Plugins panel's verbs (Reload, Retry, Remove, Add, Install) are ephemeral too, so acting on a plugin
+  leaves nothing in whichever conversation happens to be open.
+- **`frontend-web`: an `ephemeral` verb runs on `POST /ephemeral` with the provider selected**, its question
+  floating over the page and its reply shown as the panel's status. A verb's button is disabled while its
+  call is in flight, for every verb, so a second click starts nothing.
+- **`frontend-web`: `POST /ephemeral` runs one turn on a session made for it** (#135). `{ content, provider }`
+  starts the turn on `services.ephemeral()`: no conversation context, held in memory, gone when it ends. Its
+  events, questions included, stream back on the request, starting with `{ type: 'ephemeral', sessionId }`.
+  The questions are answered and the turn stopped through the usual `/sessions/:id/prompt` and `/abort`, and
+  closing the stream stops it too. The transports gain `ephemeral(body, signal)`, in-process as well.
+- **`frontend-web`: a question floats over the page** (#135). It is centred but not modal, so the conversation
+  underneath, usually the tool call it asks about, stays visible and scrollable. Each has its own red ✕.
+  Where it was asked, the conversation shows *Waiting for your answer…*, replaced by the answer's marker.
+  A conversation's question is shown only while that conversation is open: opening another retires it
+  unanswered, and it is asked again on return. An ephemeral turn's question shows wherever the user is.
+- **`frontend-web`: an answered question stays in the conversation** (#135). The `matbot-prompt` marker is
+  drawn where the dialog was, in its place once the question settles, showing the question and then the
+  answer: the label picked, *answered* for something typed, *cancelled*, or, with nobody there, what was
+  decided by default. A reload draws it the same way, where before the question and its answer were gone.
+- **`frontend-web`: the open conversation is drawn first.** The session a link or reload names is the page's
+  first request and is drawn as it arrives, no longer waiting on the session list; skills and panels are
+  asked for after it. The sidebar stays on the view it was left on while the panels load, rather than
+  showing Conversations and then switching. Opening a conversation no longer re-lists every session to mark
+  it as the open one.
+- **`frontend-web`: a hidden conversation says so, and can be put back.** One opened by a link carries a
+  "hidden · restore" badge in its header; clicking it unhides the conversation, back into the list.
+- **`web-bundle`: `more-panels` is bundled,** offered by `plugin` discover and loaded on demand like the others.
+- **`cli`: `plugin discover_local` offers a local plugin by its package name.** Its `specifier` is the
+  name `add` would record whenever that name resolves back to the same directory, and a path only when nothing
+  else does; a cached remote plugin is still offered by its URL. The control-ui plugins panel's Add, which
+  passes that specifier on, now adds by module name.
+
+Fixes for Windows, each a path written with `\` where `/` was expected, or a name Windows does not allow:
+
+- **`tool-types`: the tool-call checker checks on Windows.** It looked for its snippet under a `\`-separated
+  name where TypeScript keeps `/`, found nothing, and so passed every call. The synthetic contracts file of
+  the dts build had the same fault.
+- **`storage-filesystem`: a file listed in a subdirectory has a `/`-separated id,** as it was put, not
+  `sessions\abc\x.png`.
+- **`skills_compiler`: a dangling `plugin-api` link in a compiled skill is replaced.** On Windows `access()`
+  answers for a junction itself, so a link to a removed target read as present.
+- **`cli`: a reloaded plugin shares the `plugin-api` singletons on Windows.** The hook that keeps them out of
+  the reload compared URL paths with Windows paths, matched none, and reloaded them too, breaking
+  `instanceof` across plugins.
+- **`cli`: a remote plugin served from a port other than the default is cached on Windows.** Its cache
+  directory was named `host:port`, which Windows refuses. There it is `host^port`; elsewhere unchanged.
+
 ## 0.6.0
 
 ### Breaking changes

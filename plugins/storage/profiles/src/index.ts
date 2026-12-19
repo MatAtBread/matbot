@@ -1,5 +1,5 @@
 import type { MatbotPluginSpec, MatbotMachine } from '@matatbread/matbot-plugin-api';
-import { PLUGIN_API_VERSION } from '@matatbread/matbot-plugin-api';
+import { PLUGIN_API_VERSION, storageLocation } from '@matatbread/matbot-plugin-api';
 import { filesystemRoot } from '@matatbread/matbot-storage-filesystem';
 import { resolve } from 'node:path';
 import { ProfilesStorageBackend } from './backend.js';
@@ -33,8 +33,11 @@ export const plugin: MatbotPluginSpec = {
 
   // Boot storage backend: the pre-scan opens it before the services object exists (list it before any
   // plugin whose setup() calls createStore). On a hot load there is no pre-scan; setup() installs it.
+  // `openAt` (a directory) leaves the flag alone: a copy opening one must not make a later first load of this
+  // module take itself for boot-opened and skip installing. What it shows is the caller's own partition.
   storageBackend: {
-    open: async (dataDir: string) => { openedByPreScan = true; return ProfilesStorageBackend.open(dataDir); },
+    open:   async (dataDir: string) => { openedByPreScan = true; return ProfilesStorageBackend.open(dataDir); },
+    openAt: at => ProfilesStorageBackend.open(storageLocation(at, 'storage-profiles')),
   },
 
   async setup(services: MatbotMachine) {

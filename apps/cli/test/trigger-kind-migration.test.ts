@@ -9,6 +9,7 @@ import { ProfilesStorageBackend } from '@matatbread/matbot-storage-profiles';
 import type { MatbotMachine, Store } from '@matatbread/matbot-plugin-api';
 import { TriggerManager } from '../../../plugins/triggers/src/index.ts';
 import type { Trigger } from '../../../plugins/triggers/src/index.ts';
+import { NO_FILE_SYMLINKS } from './fixtures/file-symlinks.ts';
 
 // `ephemeral` was `augment` before 0.5.0. A stored trigger still carrying the old name was judged on no
 // surface, so it never fired and nothing said so.
@@ -77,7 +78,7 @@ test('a write-back that throws costs that write and no read: every other trigger
   assert.equal((await manager.query({ tool: 'contextual_search' })).length, 2);
 });
 
-test('under a profiles backend, a shared trigger still stored as augment is read, and is not this principal\'s to write', async () => {
+test('under a profiles backend, a shared trigger still stored as augment is read, and is not this principal\'s to write', { skip: NO_FILE_SYMLINKS }, async () => {
   installPrincipalCarrier(createAlsPrincipalCarrier());
   const dir = await mkdtemp(join(tmpdir(), 'matbot-trigger-kind-'));
   const backend = await ProfilesStorageBackend.open(dir);

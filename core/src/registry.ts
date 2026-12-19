@@ -1,5 +1,5 @@
 import type { Tool, ToolRegistry, Hook, PromptFn, FrontendInfo, ProviderAdapter, ProviderConfig, FailedPlugin } from './types.js';
-import { RegistryChangeKind, failureOf, withFailure } from '@matatbread/matbot-plugin-api';
+import { RegistryChangeKind, failureOf, notifyingStore, withFailure } from '@matatbread/matbot-plugin-api';
 import type { ServiceOrigin, Store } from '@matatbread/matbot-plugin-api';
 import { scopedNotifier, askPermissionGate } from '@matatbread/matbot-plugin-api/host';
 import type {
@@ -441,7 +441,9 @@ export async function setupPlugin(plugin: MatbotPlugin, services: MatbotMachine,
         throw new Error(`Plugin "${plugin.name}" cannot open the store "${namespace}": a store's name is letters, digits, "_" and "-".`);
       if (namespace.toLowerCase() === SETTINGS_NAMESPACE)
         throw new Error(`Plugin "${plugin.name}" cannot open the "${namespace}" store: a plugin reaches its own settings through services.settings(), and no other plugin's.`);
-      return services.createStore<T>(namespace);
+      // Every write a plugin makes announces itself, here rather than in each plugin: a store left
+      // unannounced was a panel or watcher that never saw the change, found only by the one looking.
+      return notifyingStore(services.createStore<T>(namespace), ownNotifier, namespace, 'store');
     },
     self: {
       name:      plugin.name,

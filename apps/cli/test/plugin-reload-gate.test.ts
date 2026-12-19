@@ -7,6 +7,7 @@ import http from 'node:http';
 import type { ToolContext, ToolEvent } from '@matatbread/matbot-core';
 import { createPluginTool } from '../src/plugins/tools/plugin.js';
 import { pluginFingerprint, recordLoaded } from '../src/plugins/fingerprint.js';
+import { hostDirName } from '../src/plugins/cache-layout.js';
 
 // A reload imports whatever is on disk now, or freshly fetched upstream — and the model can change both. So
 // reloading a resident plugin is unasked only while its code is what was loaded; changed code is the
@@ -98,6 +99,6 @@ test('a refreshed upstream copy that changed is asked about, and refused restore
     const refused = host(p.configPath, false);
     assert.match(await refused.call({ action: 'reload', specifier: spec }), /restored and is active again/);
     assert.deepEqual(refused.asked, [`reload ${spec}`]);
-    assert.match(await import('node:fs/promises').then(fs => fs.readFile(join(p.dir, '.plugins', new URL(spec).host, 'p', 'index.ts'), 'utf8')), /v: 1/);
+    assert.match(await import('node:fs/promises').then(fs => fs.readFile(join(p.dir, '.plugins', hostDirName(new URL(spec).host), 'p', 'index.ts'), 'utf8')), /v: 1/);
   } finally { await p.cleanup(); await new Promise<void>(r => server.close(() => r())); }
 });

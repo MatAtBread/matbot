@@ -10,6 +10,7 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { hostDirName } from '../src/plugins/cache-layout.js';
 
 const execFileP = promisify(execFile);
 
@@ -58,7 +59,7 @@ test('a fetched plugin\'s imports are fetched on demand through the in-thread ho
     '/p/leaf.ts': `export const leaf: string = 'leaf';\n`,
   });
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'matbot-in-thread-fetch-')));
-  const hostDir = join(dir, '.plugins', new URL(srv.origin).host);
+  const hostDir = join(dir, '.plugins', hostDirName(new URL(srv.origin).host));
   try {
     // What a materialise leaves behind: the entry, and the scheme its host was fetched over.
     mkdirSync(join(hostDir, 'p'), { recursive: true });
@@ -105,7 +106,7 @@ test('a URL import keeps its URL, and its own imports — root-relative, bare, t
     assert.equal(mod.self, `${srv.origin}/ms@2.1.3`);
     assert.equal(mod.bare, 'bare');
     assert.equal(mod.typed, 'stripped');
-    assert.equal(existsSync(join(dotPlugins, new URL(srv.origin).host)), false, 'nothing mirrored under the CDN\'s name');
+    assert.equal(existsSync(join(dotPlugins, hostDirName(new URL(srv.origin).host))), false, 'nothing mirrored under the CDN\'s name');
   } finally {
     await srv.stop();
     rmSync(dir, { recursive: true, force: true });
@@ -115,7 +116,7 @@ test('a URL import keeps its URL, and its own imports — root-relative, bare, t
 test('a fetched plugin\'s import that nothing serves fails with the file that asked for it', { timeout: 30_000 }, async () => {
   const srv = await serve({});
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'matbot-in-thread-fetch-')));
-  const hostDir = join(dir, '.plugins', new URL(srv.origin).host);
+  const hostDir = join(dir, '.plugins', hostDirName(new URL(srv.origin).host));
   try {
     mkdirSync(join(hostDir, 'p'), { recursive: true });
     writeFileSync(join(hostDir, '.origin'), 'http:');
@@ -140,7 +141,7 @@ test('an origin that never answers fails the import instead of freezing the proc
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address() as AddressInfo;
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'matbot-in-thread-stall-')));
-  const hostDir = join(dir, '.plugins', `127.0.0.1:${port}`);
+  const hostDir = join(dir, '.plugins', hostDirName(`127.0.0.1:${port}`));
   try {
     mkdirSync(join(hostDir, 'p'), { recursive: true });
     writeFileSync(join(hostDir, '.origin'), 'http:');
@@ -163,7 +164,7 @@ test('an origin that never answers fails the import instead of freezing the proc
 // the plugin tool's dependency notes make exactly that call. Reading it as the former made it a fetch.
 test('a require of an absolute path from inside a fetched tree reads the file, fetching nothing', () => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'matbot-in-thread-require-')));
-  const tree = join(dir, '.plugins', '127.0.0.1:9', 'a');   // port 9 (discard): nothing would answer
+  const tree = join(dir, '.plugins', hostDirName('127.0.0.1:9'), 'a');   // port 9 (discard): nothing would answer
   try {
     mkdirSync(tree, { recursive: true });
     writeFileSync(join(dir, 'beside.json'), JSON.stringify({ name: 'beside' }));

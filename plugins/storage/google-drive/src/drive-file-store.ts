@@ -34,7 +34,7 @@ interface Slot {
  * demand when a handle is streamed. Uploads buffer the full blob in memory before sending — adequate
  * for the chat-attachment sizes this serves, not for very large files.
  */
-export class DriveFileStore implements ImplementationOf<'MediaStore'> {
+export class DriveFileStore implements ImplementationOf<'FileStore'> {
   private readonly drive:    DriveClient;
   private readonly folderId: Promise<string>;
   private readonly slots = new Map<string, Slot>();

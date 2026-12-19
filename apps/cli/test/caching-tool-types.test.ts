@@ -149,6 +149,10 @@ test('a file the build read changing is a miss', async () => {
     const fill = cachingFill(settings(), build);
     await fill(inputs(dir));
     await writeFile(file, 'export const x = 2;\n');
+    // An edit a moment later. Written at once, the same size, it can keep its mtime (Windows), and the
+    // cache, by design, trusts an unmoved mtime.
+    const later = new Date(Date.now() + 2000);
+    await utimes(file, later, later);
     await fill(inputs(dir));
     assert.equal(builds(), 2);
   } finally {

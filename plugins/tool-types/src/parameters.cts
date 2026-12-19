@@ -1,4 +1,4 @@
-import type TS from 'typescript';
+import type { TS, Sync, Ast } from './ts.js';
 
 // The JSON Schema of a function's parameters, from the CHECKER'S RESOLVED TYPES — what a defined tool's
 // `inputSchema` is on node. function-tools derives the same thing from the parameter text by hand, which is
@@ -23,13 +23,13 @@ const MAX_DEPTH = 6;
 // Their instances stringify to `{}`: state behind accessors or internal slots, so nothing reaches the wire.
 const EMPTY_JSON = new Set(['Map', 'Set', 'WeakMap', 'WeakSet', 'WeakRef', 'RegExp', 'Promise', 'Error']);
 
-function schemaOf(ts: typeof TS, checker: TS.TypeChecker, location: TS.Node, root: TS.Type): Schema {
+function schemaOf(ts: TS, checker: Sync.Checker, location: Ast.Node, root: Sync.Type): Schema {
   const F = ts.TypeFlags;
-  const onPath = new Set<TS.Type>();
+  const onPath = new Set<number>();
 
-  const scalar = (t: TS.Type): { type: string; value?: string | number | boolean } | undefined => {
-    if (t.flags & F.StringLiteral)  return { type: 'string',  value: (t as TS.StringLiteralType).value };
-    if (t.flags & F.NumberLiteral)  return { type: 'number',  value: (t as TS.NumberLiteralType).value };
+  const scalar = (t: Sync.Type): { type: string; value?: string | number | boolean } | undefined => {
+    if (t.isStringLiteralType())    return { type: 'string',  value: t.value };
+    if (t.isNumberLiteralType())    return { type: 'number',  value: t.value };
     if (t.flags & F.BooleanLiteral) return { type: 'boolean', value: checker.typeToString(t) === 'true' };
     if (t.flags & F.String)  return { type: 'string' };
     if (t.flags & F.Number)  return { type: 'number' };
@@ -38,12 +38,12 @@ function schemaOf(ts: typeof TS, checker: TS.TypeChecker, location: TS.Node, roo
     return undefined;
   };
 
-  const walk = (t: TS.Type, depth: number): Schema => {
-    if (depth > MAX_DEPTH || onPath.has(t)) return {};
+  const walk = (t: Sync.Type, depth: number): Schema => {
+    if (depth > MAX_DEPTH || onPath.has(t.id)) return {};
     if (t.flags & (F.Any | F.Unknown | F.TypeParameter | F.Never)) return {};
 
-    if (t.isUnion()) {
-      const arms = t.types.filter(m => !(m.flags & (F.Undefined | F.Void)));
+    if (t.isUnionType()) {
+      const arms = t.getTypes().filter(m => !(m.flags & (F.Undefined | F.Void)));
       if (arms.length === 0) return {};
       if (arms.length === 1) return walk(arms[0]!, depth);
       const scalars = arms.map(scalar);
@@ -72,26 +72,26 @@ function schemaOf(ts: typeof TS, checker: TS.TypeChecker, location: TS.Node, roo
       if (sig !== undefined) return walk(checker.getReturnTypeOfSignature(sig), depth + 1);
     }
 
-    onPath.add(t);
+    onPath.add(t.id);
     try {
-      if (checker.isArrayType(t)) {
-        const el = checker.getTypeArguments(t as TS.TypeReference)[0];
+      if (checker.isArrayType(t) && t.isTypeReference()) {
+        const el = checker.getTypeArguments(t)[0];
         return { type: 'array', ...(el !== undefined ? { items: walk(el, depth + 1) } : {}) };
       }
       if (checker.isTupleType(t)) return { type: 'array' };
-      const name = t.getSymbol()?.getName();
+      const name = t.getSymbol()?.name;
       if (name !== undefined && EMPTY_JSON.has(name)) return { type: 'object' };
-      if (!(t.flags & F.Object) && !t.isIntersection()) return {};
+      if (!(t.flags & F.Object) && !t.isIntersectionType()) return {};
 
       const properties: Record<string, Schema> = {};
       const required: string[] = [];
       for (const p of checker.getPropertiesOfType(t)) {
-        const pt = checker.getTypeOfSymbolAtLocation(p, p.valueDeclaration ?? location);
-        if (pt.getCallSignatures().length > 0 && !pt.isUnion()) continue;   // a method: never on the wire
-        properties[p.getName()] = walk(pt, depth + 1);
+        const pt = checker.getTypeOfSymbolAtLocation(p, p.valueDeclaration?.resolve() ?? location);
+        if (pt.getCallSignatures().length > 0 && !pt.isUnionType()) continue;   // a method: never on the wire
+        properties[p.name] = walk(pt, depth + 1);
         const optional = (p.flags & ts.SymbolFlags.Optional) !== 0
-          || (pt.isUnion() && pt.types.some(m => m.flags & F.Undefined));
-        if (!optional) required.push(p.getName());
+          || (pt.isUnionType() && pt.getTypes().some(m => m.flags & F.Undefined));
+        if (!optional) required.push(p.name);
       }
       const index = checker.getIndexTypeOfType(t, ts.IndexKind.String);
       return {
@@ -101,7 +101,7 @@ function schemaOf(ts: typeof TS, checker: TS.TypeChecker, location: TS.Node, roo
         ...(index !== undefined ? { additionalProperties: walk(index, depth + 1) } : {}),
       };
     } finally {
-      onPath.delete(t);
+      onPath.delete(t.id);
     }
   };
 
@@ -110,7 +110,7 @@ function schemaOf(ts: typeof TS, checker: TS.TypeChecker, location: TS.Node, roo
 
 /** The function a top-level declaration of `name` gives the file: a function declaration, or a `const`
  *  initialised with a function or arrow expression. `export` or not. */
-function findFunction(ts: typeof TS, sf: TS.SourceFile, name: string): TS.SignatureDeclaration | undefined {
+function findFunction(ts: TS, sf: Ast.SourceFile, name: string): Ast.SignatureDeclaration | undefined {
   for (const st of sf.statements) {
     if (ts.isFunctionDeclaration(st) && st.name?.text === name) return st;
     if (ts.isVariableStatement(st)) {
@@ -124,7 +124,7 @@ function findFunction(ts: typeof TS, sf: TS.SourceFile, name: string): TS.Signat
 }
 
 /** Each named function's parameters with their schemas; a name the file does not declare is absent. */
-function parametersOf(ts: typeof TS, checker: TS.TypeChecker, sf: TS.SourceFile, names: readonly string[]): Record<string, Parameter[]> {
+function parametersOf(ts: TS, checker: Sync.Checker, sf: Ast.SourceFile, names: readonly string[]): Record<string, Parameter[]> {
   const out: Record<string, Parameter[]> = {};
   for (const name of names) {
     const fn = findFunction(ts, sf, name);

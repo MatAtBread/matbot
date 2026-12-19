@@ -1,14 +1,15 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type {
-  MatbotPlugin, Principal, Session, Store, Tool, ToolRegistry, FileStore, MediaStore, Vault,
+  MatbotPlugin, Principal, Session, Store, Tool, ToolRegistry, FileStore, Vault,
   FormField, PromptFn, SessionRunner, WatchVisibility, VisibilityQuery, FilePartition, SteeringMode,
   Notifier, Notification, UserContent, MimeType, MediaRejectedError, PermissionGate, PipelineEvent, SessionPrompter,
+  EphemeralRun,
 } from '@matatbread/matbot-core';
 import {
   createSession, promptCancelledError, runAs, tryCurrentPrincipal, ItemChangeKind, RegistryChangeKind,
-  isMediaRejectedError, failureOf, FAILURE_STATUS,
+  isMediaRejectedError, failureOf, FAILURE_STATUS, runEphemeralTurn,
 } from '@matatbread/matbot-core';
-import { bindGate, HTTP_TOOL_SESSION, SessionBusyKind } from '@matatbread/matbot-plugin-api';
+import { bindGate, defaultingPrompt, HTTP_TOOL_SESSION, SessionBusyKind } from '@matatbread/matbot-plugin-api';
 import { sseComment, sseEvent } from './sse-writer.js';
 import { makeWebEnvTool } from './web-env.js';
 import { trackOwnConnections } from './own-connections.js';
@@ -44,11 +45,6 @@ export interface WebServerDeps {
    *  resolves the `~<partition>` segment of a `GET /files/` URL back to the area those bytes were written
    *  to. Absent ⇒ one undivided file area, and the segment (if any) is moot. */
   filePartition?: () => FilePartition | undefined;
-  /** Where session media lives, for `GET /media/:id`. A thunk for the same reason as the two above: a
-   *  plugin may register a different medium after this frontend sets up, and capturing the value would
-   *  pin the render route to whatever was there at boot. Absent ⇒ the route 404s and history renders the
-   *  filename chip with no thumbnail; the turn itself is unaffected. */
-  mediaStore?:    () => MediaStore | undefined;
   /** The notification bus this frontend both publishes to (a session created over HTTP) and subscribes
    *  to (the firehose). */
   notifier:       Notifier;
@@ -65,6 +61,9 @@ export interface WebServerDeps {
    *  reads it from `GET /ui-config` and derives its own idle deadline, rather than hardcoding a number
    *  that had to be kept consistent with this one by hand. */
   heartbeatMs?:   number;
+  /** A private run for `POST /ephemeral` (`MatbotRuntime.ephemeral`, `transient`: each session is made for its
+   *  turn). Absent ⇒ that route answers 501. */
+  ephemeral?:     () => EphemeralRun | undefined;
 }
 
 /**
@@ -220,21 +219,16 @@ function corsHeaders(origin: string): Record<string, string> {
   };
 }
 
-// The single interactive prompt implementation is the SSE round-trip built per-submit (see the
-// `/sessions/:id/submit` handler): it parks on `pendingPrompts` and is answered via
+// The single interactive prompt implementation is the SSE round-trip built per turn (see the
+// `/sessions/:id/submit` and `/ephemeral` handlers): it parks on `pendingPrompts` and is answered via
 // `POST /sessions/:id/prompt`. The direct tool-invocation endpoints (`/tools/:name`,
 // `/stream/tools/:name`) have no session and no answer channel, so they CANNOT prompt
-// interactively — a known, deliberate blind spot. Any UI flow that needs to ask the user
-// something must drive the tool through `/submit` instead. This fallback makes that boundary
-// explicit: take the default if one was offered, otherwise fail loudly rather than hang.
+// interactively. A UI flow that needs to ask the user something drives the tool through a turn instead:
+// `/submit` for one in a conversation, `/ephemeral` for one that belongs to none (a panel's `ephemeral` verb). This fallback makes that boundary
+// explicit: take the default if one was offered, otherwise fail loudly rather than hang. It is the shared
+// `defaultingPrompt`, not a copy, because that identity is how a gate further down knows nobody is here: a
+// tool forwarding this context to another (`control_ui run`) hands it on as the callee's channel.
 interface ParkedPrompt { traceId: string; event: string; resolve: (answer: string) => void; cancel: () => void }
-
-const nonInteractivePrompt: PromptFn =((p: string | FormField, def?: string) => {
-  const fallback = typeof p === 'string' ? def : p.default;
-  return fallback !== undefined
-    ? Promise.resolve(fallback)
-    : Promise.reject(new Error(`Non-interactive context (use /submit for interactive prompts): "${typeof p === 'string' ? p : p.label}"`));
-}) as PromptFn;
 
 export function createWebServer(deps: WebServerDeps) {
   const origin = deps.cors;
@@ -461,6 +455,10 @@ export function createWebServer(deps: WebServerDeps) {
     } catch { /* no version header; the client simply doesn't check */ }
   })();
 
+  // The turns of `POST /ephemeral`, by session id, each stopped through its controller: they run on a run of
+  // their own, which `deps.run` cannot reach.
+  const ephemerals = new Map<string, AbortController>();
+
   // The prompt for one turn of a session: it parks on `pendingPrompts`, is shown to every browser attached to
   // the session, and is answered via POST /sessions/:id/prompt.
   function makePrompt(targetId: string, traceId: string): PromptFn {
@@ -653,8 +651,8 @@ export function createWebServer(deps: WebServerDeps) {
       vault:      deps.vault,
       loadPlugin:   deps.loadPlugin,
       unloadPlugin: deps.unloadPlugin,
-      prompt:       nonInteractivePrompt,
-      // `undefined`, never `nonInteractivePrompt`: the stand-in answers with a field's own default, so a
+      prompt:       defaultingPrompt,
+      // `undefined`, never `defaultingPrompt`: the stand-in answers with a field's own default, so a
       // gate handed it could not tell "nobody is here" from "a human answered". This route has no human.
       ...bindGate(deps.permissionGate?.(), tool, undefined, { session: stubSession.id }, deps.tools),
       ...(deps.workdir    !== undefined ? { workdir:    deps.workdir    } : {}),
@@ -955,6 +953,50 @@ export function createWebServer(deps: WebServerDeps) {
       return;
     }
 
+    // --- POST /ephemeral --- (one turn on a session nobody else holds, streamed to this request)
+    // For an act that belongs to no conversation, a panel's: the session is made for the turn, held in memory
+    // and gone when it ends, so the turn starts with no context and nothing of it is kept or shown elsewhere.
+    // Its id comes first, so the caller can answer its questions (POST /sessions/:id/prompt) and stop it
+    // (POST /sessions/:id/abort). Its questions come down this stream, registered as the session's only
+    // viewer. Closing the stream stops the turn.
+    if (method === 'POST' && url === '/ephemeral') {
+      const run = deps.ephemeral?.();
+      if (run === undefined) { json(res, 501, { error: 'This installation offers no ephemeral runs.' }); return; }
+      let body: { content?: unknown; provider?: unknown };
+      try { body = JSON.parse(await readBody(req)) as typeof body; }
+      catch { json(res, 400, { error: 'Invalid JSON' }); return; }
+      if (typeof body.content !== 'string' || body.content.trim() === '') { json(res, 400, { error: '"content" must be a non-empty string.' }); return; }
+      if (typeof body.provider !== 'string' || body.provider === '') { json(res, 400, { error: '"provider" must name a provider.' }); return; }
+
+      const ac = abortOnDisconnect(res);
+      const sessionId = crypto.randomUUID();
+      const traceId   = crypto.randomUUID();
+      ephemerals.set(sessionId, ac);
+      sessionConns.set(sessionId, new Set([res]));
+      res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', 'connection': 'keep-alive' });
+      res.write(sseEvent('ephemeral', { type: 'ephemeral', sessionId, traceId }));
+      const stopHeartbeat = heartbeat(res);
+      try {
+        const turn = runEphemeralTurn(run, {
+          content: [{ type: 'text', text: body.content }], provider: body.provider, principal, signal: ac.signal,
+          prompt: makePrompt(sessionId, traceId), sessionId, traceId,
+        });
+        for await (const ev of turn) {
+          if (!res.writable) break;
+          res.write(sseEvent(ev.type, ev));
+        }
+      } catch (e) {
+        if (res.writable) res.write(sseEvent('error', { type: 'error', error: String(e), traceId }));
+      } finally {
+        stopHeartbeat();
+        for (const parked of parkedIn(sessionId)) parked.cancel();
+        ephemerals.delete(sessionId);
+        sessionConns.delete(sessionId);
+        res.end();
+      }
+      return;
+    }
+
     // --- POST /sessions/:id/abort ---
     const abortMatch = /^\/sessions\/([^/]+)\/abort$/.exec(url);
     if (method === 'POST' && abortMatch) {
@@ -970,8 +1012,10 @@ export function createWebServer(deps: WebServerDeps) {
       try { abortBody = JSON.parse(await readBody(req)) as { traceId?: unknown }; } catch { /* no body */ }
       const traceId = typeof abortBody.traceId === 'string' ? abortBody.traceId : undefined;
       for (const parked of parkedIn(sId, traceId)) parked.cancel();
-      if (traceId !== undefined) deps.run.abortParallel(sId, traceId);
-      else                       deps.run.abort(sId);
+      const ephemeral = ephemerals.get(sId);
+      if (ephemeral !== undefined)    ephemeral.abort();
+      else if (traceId !== undefined) deps.run.abortParallel(sId, traceId);
+      else                            deps.run.abort(sId);
       json(res, 200, { ok: true });
       return;
     }
@@ -1108,7 +1152,9 @@ export function createWebServer(deps: WebServerDeps) {
         // A parallel turn's prompt abandons that turn alone: it shares the session, and `cancelTurn`
         // would stop the running turn it was asked beside.
         for (const parked of parkedIn(sId, entry.traceId)) parked.cancel();
-        if (!deps.run.abortParallel(sId, entry.traceId)) deps.run.cancelTurn(sId);
+        const ephemeral = ephemerals.get(sId);
+        if (ephemeral !== undefined) ephemeral.abort();
+        else if (!deps.run.abortParallel(sId, entry.traceId)) deps.run.cancelTurn(sId);
       } else {
         entry.resolve(body.answer ?? '');
       }
@@ -1143,7 +1189,7 @@ export function createWebServer(deps: WebServerDeps) {
     // compared `handle.sessionId` here would be inventing an access rule the store never agreed to.
     const mediaMatch = /^\/media\/(?:~([^/]+)\/)?([^/?]+)$/.exec(url);
     if (method === 'GET' && mediaMatch) {
-      const media = deps.mediaStore?.() ?? deps.files;
+      const media = deps.files;
       if (!media) { json(res, 404, { error: 'Not found' }); return; }
       let partition: string | undefined, fileId: string;
       try {

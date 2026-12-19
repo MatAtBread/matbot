@@ -49,16 +49,15 @@ declare module '@matatbread/matbot-plugin-api' {
 
 /**
  * Resolve `attach` names/ids to inline media for a turn without tools. An attachment of this session answers
- * to the id the model is shown beside it. Otherwise it is looked up by **id first, then name**, across the
- * MediaStore and then the turn's own file store: an id is unambiguous and a name is what a model actually has
- * to hand, and both stores are in play because session media and workspace files are separately owned. Such a
+ * to the id the model is shown beside it. Otherwise it is looked up by **id first, then name**, in the file
+ * store: an id is unambiguous and a name is what a model actually has to hand. Such a
  * turn has no session and so no residency window — whatever is named is sent, once, and the caller's own
  * provider limits are the only ceiling.
  */
 async function resolveAttachments(
   names:    readonly string[],
   messages: readonly Message[],
-  stores:   ReadonlyArray<FileStore | undefined>,
+  store:    FileStore,
   signal: AbortSignal | undefined,
 ): Promise<{ content: UserContent[]; missing: string[]; unsupported: string[] }> {
   const content: UserContent[] = [];
@@ -67,12 +66,8 @@ async function resolveAttachments(
   for (const ref of names) {
     const attached = findAttachment(messages, ref);
     const wanted   = attached?.fileId ?? ref;
-    let handle: FileHandle | null = null;
-    for (const store of stores) {
-      if (store === undefined) continue;
-      handle = await store.get(wanted).catch(() => null) ?? await store.getByName(wanted).catch(() => null);
-      if (handle !== null) break;
-    }
+    const handle: FileHandle | null =
+      await store.get(wanted).catch(() => null) ?? await store.getByName(wanted).catch(() => null);
     if (handle === null) { missing.push(ref); continue; }
     // A type no endpoint decodes is refused, not routed to an arm that will 400 the call. Reported
     // apart from `missing`: "no such file" would send the model hunting for a file it named correctly.
@@ -190,7 +185,7 @@ export function createSingleTurnTool(machine: MatbotMachine): Tool<ToolResultOf<
       // Media the store doesn't have is REPORTED, not silently dropped: a model answering about a file it
       // never saw is the failure that looks like a bad answer rather than a bad call.
       const { content, missing, unsupported } = attach.length > 0
-        ? await resolveAttachments(attach, ctx.session.messages, [machine.MediaStore, ctx.files], ctx.signal)
+        ? await resolveAttachments(attach, ctx.session.messages, ctx.files ?? machine.FileStore, ctx.signal)
         : { content: [], missing: [], unsupported: [] };
       if (missing.length > 0) {
         yield { type: 'error', message: `No such file(s): ${missing.join(', ')}. Attachments are looked up by attachment id, store id or name.` };

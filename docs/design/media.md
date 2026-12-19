@@ -9,7 +9,7 @@ Two paths, no overlap, distinguished by **who owns the bytes**:
 | | Carried as | Resolved by | Lifetime |
 |---|---|---|---|
 | **Tool media** — the model pulled it | nothing; wire-only | the runner, from the tool's `model-content` event | dies with the turn |
-| **Session media** — a person attached it | a `file-ref` in the message | the runner, via `MediaStore` | dies with the session |
+| **Session media** — a person attached it | a `file-ref` in the message | the runner, from the `FileStore` | dies with the session |
 
 The runner therefore never guesses which store an id belongs to: it only ever resolves session media.
 A model referring to a *workspace* file transfers no ownership and needs no new mechanism — it calls a
@@ -49,7 +49,7 @@ vanishes on reload. A tool that also wants the *user* to see something has `file
 ### Session media — the push path
 
 What a *person* attached. Bytes arrive **by value at the submission boundary** and are gone from the
-message before it is enqueued: `open()` writes each inline arm through `MediaStore` and replaces it with
+message before it is enqueued: `open()` writes each inline arm to the `FileStore` and replaces it with
 a `file-ref`. **What persists is always a reference** — the one absolute rule, with no exception to
 police, because the alternative is measurable: `store.set` runs at turn start *and* at every turn end,
 two whole-document writes plus a read, so a 5MB image is ~6.7MB of base64 riding every one of them for
@@ -60,24 +60,26 @@ leg and cannot have one — bytes arrive WITH the message. Doing it in `open()` 
 frontend inherits it; the web composer posts inline base64 in the submit body for the same reason, which
 also dodges the pre-session draft-key problem (the client creates its session lazily on first send).
 
-**`MediaStore` is an alias of `FileStore`**, registered under its own `MatbotServices` key. `FileMetaData`
-already carries `sessionId`/`messageId`/`namespace`/`allowed` and `FileFilter` already filters on
-`sessionId`, so session-scoped lifetime, per-message attribution and a servable flag are in the shape
-already — which means every existing implementation (filesystem, SQLite, OPFS, Drive) is a candidate
-media store *unchanged*, and media on one medium with sessions on another is a **registration, not a
-port**. Two implementations of one interface get an alias, never an invented role name. A bespoke
-`MediaResolver` was considered and rejected: it bought nothing the alias didn't, and left something to
-implement.
+**An attachment is a file in the `FileStore`, under the namespace `session-media`.** There is no media
+service: `FileMetaData` already carries `sessionId`/`messageId`/`namespace`/`allowed` and `FileFilter`
+already filters on `sessionId`, so session-scoped lifetime, per-message attribution and a servable flag are
+in the shape already, and every backend (filesystem, SQLite, OPFS, Drive) holds attachments unchanged.
+The namespace is a name by convention, like a store's: a reader outside core writes `'session-media'`
+rather than importing a constant for it.
+
+There was a `MediaStore` key until 0.6.1: an alias of `FileStore`, a swap-member whose boot default was the
+host's file area, so that media could sit on another medium than sessions by registering one. Nothing ever
+did, and it split what was one store. Half the readers went through `MediaStore` (core, `GET /media/`,
+media-query) and half through `FileStore` (`GET /files/`, `url_for_resource`, the control-ui `file` verb),
+which agreed only while the two were the same object. A separate one would also have walked round a
+partitioning backend's `FilePartition`: `GET /media/` resolved the `~<partition>` token through the backend
+and then read the media store. Media on another medium is now the storage backend's business, as
+partitioning is: a backend may put a namespace wherever it likes.
 
 The display name of an upload is on its `file-ref`, and the store keeps a copy as `originalName`, so the
 store can be asked what it holds without reading every session (`media-query`). It cannot go in `name`,
 which is the upsert key and on some stores the id: two pastes are both "image.png". It is optional, a store
 that predates it drops it, and nothing finds a file by it.
-
-`assembleMachine` makes the host's own file area the boot default, so attachments work out of the box.
-`MediaStore` is a swap-member: `services.MediaStore` is a proxy over the store in force, since that proxy
-is where core supplies `query` to a store that leaves it out (see *Service registry* in services). Registering
-one repoints it; unregistering reverts to that default rather than turning media off.
 
 **A model names an attachment by the id it is shown beside it** (`<message id>#<index>`,
 `withAttachmentsShown`), on the outgoing copy only. A model never sees a `file-ref`: it gets bytes, which carry
@@ -85,7 +87,7 @@ no id or name, or a note. The id is an address within the session, so it can onl
 attachments, and it is how `single_turn`'s `attach` takes one, with tools or without, and how
 `workspace_action` opens one (`read`, `show`, `copy`). It adds a stable line to the wire of a session with
 media, which costs a few tokens and no cache. A tool resolves it with `findAttachment(ctx.session.messages,
-id)` and reads `services.MediaStore`. Until a tool did, an attachment no adapter could send was out of reach
+id)` and reads the file by its id from `ctx.files`. Until a tool did, an attachment no adapter could send was out of reach
 altogether: given seven STEP files as `[Document: x]`, a model took 27 calls to find its way to one, through
 the UI's public URL.
 
@@ -147,7 +149,7 @@ or `marker` straight into persisted history. The web server validates against a 
 arms, so an arm a later plugin-api adds is rejected rather than admitted by omission.
 
 **Referential integrity is the storage backend's job.** Whether bytes physically live inline in the
-session document or in a blob store is the `MediaStore` implementation's business and must not leak above
+session document or in a blob store is the `FileStore` implementation's business and must not leak above
 the door — which is why a text-only `StorageBackend` implements *nothing*, and `cut`/`fork`/`split`/
 `compact` keep working: the first three move whole messages, and `compact` keeps every `file-ref` (a
 ref it stripped would leave the bytes stored but unreachable, the attachment id being an address within

@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -15,7 +16,7 @@ import { ProfilesStorageBackend } from '@matatbread/matbot-storage-profiles';
 // unloading the idle one took `profile_action` and `share` with it while the serving one stayed loaded.
 // They now follow the backend: offered by the plugin whose backend is in force, and by no other.
 
-const appDir = new URL('..', import.meta.url).pathname;
+const appDir = fileURLToPath(new URL('..', import.meta.url));
 const PROFILES = '../../plugins/storage/profiles';
 const SECOND   = './test/fixtures/second-profiles';
 const SQLITE   = '../../plugins/storage/sqlite';

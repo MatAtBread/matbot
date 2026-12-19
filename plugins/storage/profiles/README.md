@@ -26,6 +26,11 @@ edge (immediately when the machine is idle, at the end of the current turn when 
 the `WatchVisibility` watch layer resolve the backend live per call, so they start working the moment the
 swap lands. Existing data is untouched (the profiles base layout is byte-identical to the plain filesystem).
 
+`storageBackend.openAt({ location })` opens a profiles store in another directory (a backup, the far side of
+a copy) and registers nothing. Like every read through this backend, it shows the caller's own partition:
+backing one up copies that profile, not every profile. A multi-tenant installation is backed up beneath
+matbot, by copying the directory.
+
 ## Why this is a backend, not a wrapper
 
 It **composes `FilesystemStorageBackend` directly** — one instance rooted at the base layout, one per

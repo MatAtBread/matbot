@@ -1,4 +1,5 @@
 import type { Store, ImplementationOf, StorageBackend } from '@matatbread/matbot-core';
+import { withFailure }   from '@matatbread/matbot-plugin-api';
 import { IDBStore }      from './idb-store.js';
 import { OPFSFileStore } from './opfs-file-store.js';
 
@@ -23,7 +24,23 @@ export function assertBrowserRealm(): void {
 }
 
 // One IndexedDB database per namespace; the prefix is what makes them enumerable as matbot's.
-const DB_PREFIX = 'matbot-';
+const DEFAULT_NAME = 'matbot';
+
+// A store opened by name (`openAt`) keeps its databases under `matbot.<name>/`. A name cannot hold a `/`, so
+// no two names share a prefix, and none of them starts with the default store's `matbot-`, whose
+// enumeration would otherwise take another store's databases for namespaces of its own.
+function prefixes(name: string): { db: string; files: string } {
+  return name === DEFAULT_NAME
+    ? { db: 'matbot-', files: 'matbot-files' }
+    : { db: `matbot.${name}/`, files: `matbot.${name}-files` };
+}
+
+function checkedName(location: string): string {
+  if (/[/\\\0]/.test(location) || location === '.' || location === '..') {
+    throw withFailure(new Error(`matbot-browser: "${location}" cannot name a browser store (no "/", "\\" or NUL, and not "." or "..")`), 'invalid');
+  }
+  return location;
+}
 
 /**
  * Browser `StorageBackend`: document stores in IndexedDB, files in OPFS — the browser analogue of
@@ -33,16 +50,24 @@ const DB_PREFIX = 'matbot-';
  * calls reuse one connection.
  *
  * `open()` ignores its `dotData` argument — there is no filesystem path in the browser; the IDB
- * database names and the OPFS `matbot-files` directory are the durable locations.
+ * database names and the OPFS `matbot-files` directory are the durable locations. `openAt` names a
+ * store, and a name other than `matbot` keeps its own databases and directory beside them.
  */
 export class BrowserStorageBackend implements StorageBackend {
   private readonly stores = new Map<string, Store<{ id: string; version: string }>>();
-  readonly fileStore: ImplementationOf<'MediaStore'> = new OPFSFileStore();
+  private readonly dbPrefix: string;
+  readonly fileStore: ImplementationOf<'FileStore'>;
+
+  constructor(name: string = DEFAULT_NAME) {
+    const { db, files } = prefixes(name);
+    this.dbPrefix  = db;
+    this.fileStore = new OPFSFileStore(files);
+  }
 
   createStore<T extends { id: string; version: string }>(namespace: string): Store<T> {
     let store = this.stores.get(namespace);
     if (store === undefined) {
-      store = new IDBStore<{ id: string; version: string }>(`${DB_PREFIX}${namespace}`, 'docs');
+      store = new IDBStore<{ id: string; version: string }>(`${this.dbPrefix}${namespace}`, 'docs');
       this.stores.set(namespace, store);
     }
     return store as Store<T>;
@@ -64,8 +89,8 @@ export class BrowserStorageBackend implements StorageBackend {
     }
     return (await list.call(indexedDB))
       .map(d => d.name)
-      .filter((n): n is string => n !== undefined && n.startsWith(DB_PREFIX))
-      .map(n => n.slice(DB_PREFIX.length))
+      .filter((n): n is string => n !== undefined && n.startsWith(this.dbPrefix))
+      .map(n => n.slice(this.dbPrefix.length))
       .sort();
   }
 
@@ -75,5 +100,11 @@ export class BrowserStorageBackend implements StorageBackend {
   static async open(_dotData: string): Promise<BrowserStorageBackend> {
     assertBrowserRealm();
     return new BrowserStorageBackend();
+  }
+
+  /** The store named `location`: `matbot` is the one the bundle boots on, any other a store of its own. */
+  static async openAt(location: string): Promise<BrowserStorageBackend> {
+    assertBrowserRealm();
+    return new BrowserStorageBackend(checkedName(location));
   }
 }

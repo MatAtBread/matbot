@@ -1,16 +1,8 @@
 import type { MatbotPlugin, MatbotPluginSpec, MatbotMachine, PluginSource, Runtime } from './plugin.js';
 import type { PromptFn } from './types.js';
-import { incompatibleRuntimeError, notAPluginError } from '@matatbread/matbot-plugin-api';
+import { CURRENT_RUNTIME, incompatibleRuntimeError, notAPluginError } from '@matatbread/matbot-plugin-api';
 import { registerPlugin, setupPlugin, unloadPlugin, recordFailedPlugin, clearFailedPlugin, announcePluginLoaded } from './registry.js';
 
-/**
- * The runtime this process is executing in — the one place this module decides what platform it is on.
- * Read by the declarative pre-import gate and by the import-rejection branch, which re-derived
- * `typeof window` inline until the two could have disagreed.
- */
-// Through `globalThis`, because core ships as source and is compiled by its embedder, whose `lib` need not
-// include the DOM.
-const CURRENT_RUNTIME: Runtime = typeof (globalThis as { window?: unknown }).window !== 'undefined' ? 'browser' : 'node';
 
 /**
  * Query-param marker appended to a plugin entry URL when `bustCache` is set.

@@ -51,10 +51,12 @@ test('each file is judged by its nearest package, and absent or empty means no r
     await pkg('undeclared');
     await pkg('empty', []);
 
+    const plugins = join(dir, 'plugins').replaceAll('\\', '/');
     const scanned = async (runtime: 'node' | 'browser'): Promise<string[]> =>
       ((await collectToolTypeRoots(dir, undefined, runtime))?.roots ?? [])
-        .filter(f => f.includes('/plugins/'))
-        .map(f => f.slice(join(dir, 'plugins').length + 1, -'/src/index.ts'.length))
+        .map(f => f.replaceAll('\\', '/'))   // a root is a native path: compared with `/` on every platform
+        .filter(f => f.startsWith(`${plugins}/`))
+        .map(f => f.slice(plugins.length + 1, -'/src/index.ts'.length))
         .sort();
     assert.deepEqual(await scanned('node'), ['both', 'browser-only/nested-node', 'empty', 'undeclared']);
     assert.deepEqual(await scanned('browser'), ['both', 'browser-only', 'empty', 'undeclared']);

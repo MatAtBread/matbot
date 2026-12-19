@@ -159,8 +159,10 @@ Within that, three parts, and only the first two enforce anything:
    BLANKS types in place, so every line number in what runs is the one the author wrote
    (`transpileModule` reprints from the AST, inserting a `"use strict"` prologue and normalising
    formatting) — then walks TypeScript's AST for call expressions whose callee is the `import` keyword and
-   splices each keyword's span. The compiler loads with `createRequire` on first use, which keeps
-   `compile` synchronous and the ~250ms paid by the first body that compiles rather than at startup.
+   splices each keyword's span. Since TypeScript 7 the compiler is a native process its JS API talks to
+   synchronously: the client loads with `createRequire` and starts that process on first use, which keeps
+   `compile` synchronous and the start paid by the first body that compiles rather than at startup. Parse
+   errors come from a one-file Program's `getSyntacticDiagnostics`, a source file no longer carrying them.
 
    **This was a hand-written scanner, and that is the thing to not do again.** Telling an `import(` in
    code from one inside a string, a template, a comment or a regex literal needs the previous significant

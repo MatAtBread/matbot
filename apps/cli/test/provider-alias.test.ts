@@ -58,6 +58,9 @@ test('a profile an alias points at cannot be removed, but revert never refuses a
   assert.deepEqual(providerRows(r, p => ({ name: p.name, module: p.module, model: p.model, hasCredentials: false }))
     .find(row => row.name === 'late-role'), { module: '', model: '', hasCredentials: false, name: 'late-role', alias: 'late' },
     'a dangling alias is still listed, which is how it is found');
+  const rows = providerRows(r, p => ({ name: p.name, module: p.module, model: p.model, hasCredentials: false }));
+  assert.deepEqual(rows.find(row => row.name === 'real')?.aliases, ['role'], 'a profile lists the aliases that run on it');
+  assert.equal(rows.find(row => row.name === 'role')?.aliases, undefined, 'an alias lists none');
   assert.equal(r.remove('role'), true);
   assert.equal(r.remove('real'), true);
 });

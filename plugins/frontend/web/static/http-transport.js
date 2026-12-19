@@ -10,6 +10,8 @@
 //   createSession({ status }?)                     -> Promise<{ id }>   status 'archived' creates it hidden
 //   submit(sid, { content, provider, concatQueue, mode }) -> Promise<{ queued, traceId }>  (throws on failure)
 //   sessionEvents(sid, signal)                     -> AsyncIterable<PipelineEvent>   all turn output for the session
+//   ephemeral({ content, provider }, signal)       -> AsyncIterable<event>  one turn on a session made for it,
+//                                                     to its terminal; first { type: 'ephemeral', sessionId, traceId }
 //   answerPrompt(sid, body)                        -> Promise<void>    body = { answer } | { cancel: true }
 //   answerEnv(sid, body)                           -> Promise<void>    body = { callId, ok, value } | { callId, ok:false, error }
 //   abort(sid, traceId?)                           -> Promise<void>  (traceId: that parallel turn only; else everything)
@@ -220,6 +222,33 @@
     }
   }
 
+  // POST /ephemeral streams the turn back on the request that starts it; closing it stops the turn.
+  async function* ephemeral(body, signal) {
+    const res = await apiFetch('/ephemeral', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal,
+    });
+    if (!res.ok || !res.body) {
+      let error = '';
+      try { error = (await res.json()).error ?? ''; } catch { /* no body */ }
+      throw new Error('HTTP ' + res.status + (error ? '\n\n' + error : ''));
+    }
+    const reader = res.body.getReader();
+    const dec = new TextDecoder();
+    let buf = '';
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        const parsed = parseSSEChunk(buf);
+        buf = parsed.remaining;
+        for (const ev of parsed.events) yield ev;
+      }
+    } finally {
+      await reader.cancel().catch(() => {});
+    }
+  }
+
   async function answerPrompt(sid, body) {
     await apiFetch('/sessions/' + sid + '/prompt', {
       method: 'POST',
@@ -314,7 +343,9 @@
 
   function openFile(namespace, path) {
     const profileName = currentProfile();
-    window.open('/files/' + (profileName ? '~' + profileName + '/' : '') + namespace + '/' + path, '_blank');
+    const segments = path.split('/').map(encodeURIComponent).join('/');
+    window.open('/files/' + (profileName ? '~' + encodeURIComponent(profileName) + '/' : '') + encodeURIComponent(namespace) + '/' + segments, '_blank', 'noopener');
+    return Promise.resolve(true);
   }
 
   // The server route gates on the file's own `allowed` flag, so there is nothing to check here — the
@@ -328,6 +359,6 @@
   window.matbotTransport = {
     hostRuntime: 'node',
     callTool, createSession, submit,
-    sessionEvents, answerPrompt, answerEnv, abort, stop, statusEvents, notifications, openFile, mediaUrl,
+    sessionEvents, ephemeral, answerPrompt, answerEnv, abort, stop, statusEvents, notifications, openFile, mediaUrl,
   };
 })();

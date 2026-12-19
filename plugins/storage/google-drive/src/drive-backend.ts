@@ -22,7 +22,7 @@ export class GoogleDriveStorageBackend implements StorageBackend {
   private readonly drive:    DriveClient;
   private readonly rootId:   Promise<string>;
   private readonly stores = new Map<string, Store<{ id: string; version: string }>>();
-  readonly fileStore: ImplementationOf<'MediaStore'>;
+  readonly fileStore: ImplementationOf<'FileStore'>;
 
   private constructor(drive: DriveClient, rootFolder: string) {
     this.drive  = drive;

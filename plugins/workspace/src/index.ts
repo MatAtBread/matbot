@@ -1,17 +1,18 @@
 import type {
-  FileHandle, FileMetaData, FilePutOptions, Filter, MediaStore, SortSpec, StoreQuery, Tool, ToolExecutor, ToolContext, ToolContract,
+  FileHandle, FileMetaData, FilePutOptions, Filter, SortSpec, StoreQuery, Tool, ToolExecutor, ToolContext, ToolContract,
   ToolResultOf, MatbotPluginSpec, MatbotMachine, MimeType,
 } from '@matatbread/matbot-plugin-api';
 import { PLUGIN_API_VERSION, StoreQueryError, tryCurrentPrincipal, ItemChangeKind, collectBytes, decodeBase64, encodeBase64, findAttachment, listAttachments, textOf } from '@matatbread/matbot-plugin-api';
+import { describeFiles } from './panel.js';
+
+export { filesPanel } from './panel.js';
 
 // Set in setup(); announces this tool's own writes and deletes. A file store's `watch` may also see a
 // write (the filesystem one does) — a duplicate notification is harmless, since a consumer re-queries
 // rather than applying a delta — but a DELETE is announced here or nowhere: the filesystem watch cannot
 // express one, and a backend need not implement watch at all. No-op before setup.
 let announceFile: (id: string, operation: 'saved' | 'deleted', name: string) => void = () => {};
-
-// Where what a person attached is kept, which is not this tool's own store. Read per call, as it is swapped.
-let mediaStore: () => MediaStore | undefined = () => undefined;
+let withdrawPanel: (() => void) | undefined;
 
 // The session a write is credited to, kept as the file's `sessionId` so a frontend can ask for a session's
 // files. A file is replaced by name, so it is the LAST session to write it. A background run's own session is
@@ -177,7 +178,7 @@ function mimeFromName(name: string): string {
 async function openFile(input: string, ctx: ToolContext): Promise<{ name: string; handle: FileHandle } | { error: string }> {
   const attached = findAttachment(ctx.session.messages, input);
   if (attached !== undefined) {
-    const handle = await mediaStore()?.get(attached.fileId) ?? null;
+    const handle = await ctx.files!.get(attached.fileId);
     return handle !== null ? { name: attached.name, handle }
       : { error: `The attachment "${attached.name}" is no longer stored.` };
   }
@@ -489,7 +490,6 @@ export const plugin: MatbotPluginSpec = {
   apiVersion: PLUGIN_API_VERSION,
   tools: [workspaceTool],
   async setup(services: MatbotMachine) {
-    mediaStore = () => services.MediaStore;
     writerSession = ctx => {
       const throwaway = services.isSubAgent() || ctx.appender !== undefined;
       const reportsTo = (ctx.appender ?? services.SessionAppender)?.defaultSessionId;
@@ -508,5 +508,9 @@ export const plugin: MatbotPluginSpec = {
         ...(principal !== undefined ? { principal } : {}),
       });
     };
+    withdrawPanel = describeFiles(services);
+  },
+  async teardown() {
+    withdrawPanel?.();
   },
 };

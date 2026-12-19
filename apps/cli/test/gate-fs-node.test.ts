@@ -7,6 +7,7 @@ import { createDefaultGate, DEFAULT_GATE_SETTINGS_NS, installSettingsDefaults, m
 import type { FormField, ImportCaller, PermissionContext, PermissionDecision, PermissionRequest, PromptFn, SettingsDoc, Store } from '@matatbread/matbot-core';
 import { caseInsensitiveAt, decisionsFor, fsRequest, openAccesses, realResolve, wrapFsModule } from '@matatbread/matbot-gate-fs-node';
 import { createModuleWrapperRegistry, createVmFunctionRunner } from '@matatbread/matbot-function-runner-node';
+import { NO_FILE_SYMLINKS } from './fixtures/file-symlinks.ts';
 
 const NOWHERE = {};
 
@@ -22,7 +23,7 @@ before(() => {
   realFs.mkdirSync(path.join(dir, 'src'));
   realFs.writeFileSync(path.join(dir, 'src', 'a.ts'), 'export const a = 1;');
   realFs.writeFileSync(path.join(dir, 'src', 'b.ts'), 'export const b = 2;');
-  realFs.symlinkSync(path.join(dir, '.env'), path.join(dir, 'src', 'escape'));
+  if (!NO_FILE_SYMLINKS) realFs.symlinkSync(path.join(dir, '.env'), path.join(dir, 'src', 'escape'));
 });
 after(() => realFs.rmSync(dir, { recursive: true, force: true }));
 afterEach(() => { installSettingsDefaults(undefined); });
@@ -84,7 +85,7 @@ test('a refused async call rejects with EACCES and the refusal, and is not asked
   assert.equal(asked.length, 1, 'a refusal is remembered for the invocation, not re-prompted in a loop');
 });
 
-test('a symlink is asked about at its real target', async () => {
+test('a symlink is asked about at its real target', { skip: NO_FILE_SYMLINKS }, async () => {
   const { caller, asked } = fakeCaller(() => refused('user'));
   const fs = await guarded(caller);
   await assert.rejects(fs.promises.readFile(path.join(dir, 'src', 'escape'), 'utf8'), /declined/);
@@ -185,7 +186,7 @@ test('a directory grant covers its subtree, a deny carves one out, and a file gr
   assert.equal(prompts.length, 0);
 });
 
-test('a file grant does not cover a sibling whose name it prefixes, and a granted tree cannot be left by a symlink', async () => {
+test('a file grant does not cover a sibling whose name it prefixes, and a granted tree cannot be left by a symlink', { skip: NO_FILE_SYMLINKS }, async () => {
   const sibling = path.join(dir, 'src', 'a.ts.bak');
   realFs.writeFileSync(sibling, 'backup');
   const { caller } = defaultPolicy({ 'tool_function.fs-read': { '*': [`probe@1 ${path.join(real, 'src', 'a.ts')}`, `probe@1 ${path.join(real, 'src')}${path.sep}`] } }, '0|once|deny');
@@ -205,7 +206,7 @@ test('a file grant does not cover a sibling whose name it prefixes, and a grante
 // The case a user meets: a directory granted — to one function and to any, as two prompts answered it —
 // and one file or subdirectory inside it to be excluded. The nearer answer wins whichever way the
 // directory was granted.
-test('a file denied for every function is carved out of a directory granted to one function and to any', async () => {
+test('a file denied for every function is carved out of a directory granted to one function and to any', { skip: NO_FILE_SYMLINKS }, async () => {
   const { caller, prompts } = defaultPolicy({
     'tool_function.fs-read':      { '*': [`probe@1 ${real}${path.sep}`, `* ${real}${path.sep}`] },
     'deny:tool_function.fs-read': { '*': [`* ${path.join(real, '.env')}`] },
@@ -777,10 +778,11 @@ test('a URL-shaped object that answers differently each time it is read is one p
 
 test('a path that is not valid UTF-8 is refused rather than asked about as some other name', async () => {
   const name = Buffer.concat([Buffer.from(`${real}${path.sep}`), Buffer.from([0xff])]);
-  // APFS refuses such a name (EILSEQ). The call can still be made, and must be refused all the same.
+  // APFS refuses such a name (EILSEQ), and Windows, whose names are UTF-16, cannot make one at all. The call
+  // can still be made, and must be refused all the same.
   let made = true;
   try { realFs.symlinkSync(path.join(real, '.env'), name); }
-  catch (e) { if ((e as NodeJS.ErrnoException).code !== 'EILSEQ') throw e; made = false; }
+  catch (e) { if ((e as NodeJS.ErrnoException).code !== 'EILSEQ' && process.platform !== 'win32') throw e; made = false; }
   try {
     const { caller } = onlyA(r => r.subject.includes('�'));   // grants the name a lossy decode would ask about
     const { fs, fsp } = await bothSurfaces(caller);
@@ -789,7 +791,7 @@ test('a path that is not valid UTF-8 is refused rather than asked about as some 
   } finally { if (made) realFs.unlinkSync(name); }
 });
 
-test('a symlink changed while the question is open is asked about again at its new target', async () => {
+test('a symlink changed while the question is open is asked about again at its new target', { skip: NO_FILE_SYMLINKS }, async () => {
   const link = path.join(dir, 'src', 'moves');
   realFs.symlinkSync(path.join(dir, 'src', 'a.ts'), link);
   try {
@@ -803,7 +805,7 @@ test('a symlink changed while the question is open is asked about again at its n
   } finally { realFs.rmSync(link, { force: true }); }
 });
 
-test('a dangling symlink is asked about at the file a write through it would create', async () => {
+test('a dangling symlink is asked about at the file a write through it would create', { skip: NO_FILE_SYMLINKS }, async () => {
   const link = path.join(dir, 'src', 'dangling');
   const target = path.join(dir, 'created-through-link');
   realFs.symlinkSync(target, link);
@@ -817,7 +819,7 @@ test('a dangling symlink is asked about at the file a write through it would cre
   } finally { realFs.rmSync(link, { force: true }); }
 });
 
-test('a chain of dangling links and a parent that is one are followed; a cycle does not hang', async () => {
+test('a chain of dangling links and a parent that is one are followed; a cycle does not hang', { skip: NO_FILE_SYMLINKS }, async () => {
   const first = path.join(dir, 'src', 'l1');
   const second = path.join(dir, 'src', 'l2');
   const cycle = path.join(dir, 'src', 'loop');
@@ -1003,12 +1005,13 @@ test('changing permissions, owner or timestamps is its own gate, fs-access, whic
 
     const granted = { ...caller, gate: async () => permitted('user'), snapshot: async () => () => permitted('configuration') };
     const ok = await bothSurfaces(granted);
-    ok.fs.chmodSync(a, 0o640);
-    assert.equal(realFs.statSync(a).mode & 0o777, 0o640, 'allowed when fs-access is');
+    // Read-only, the one mode Windows can set.
+    ok.fs.chmodSync(a, 0o444);
+    assert.equal(realFs.statSync(a).mode & 0o777, 0o444, 'allowed when fs-access is');
   } finally { realFs.chmodSync(a, mode); }
 });
 
-test('a directory holding a denied path cannot be renamed out from under the denial', async () => {
+test('a directory holding a denied path cannot be renamed out from under the denial', { skip: NO_FILE_SYMLINKS }, async () => {
   const box = path.join(dir, 'box');
   realFs.mkdirSync(path.join(box, 'inner'), { recursive: true });
   realFs.writeFileSync(path.join(box, 'inner', 'secret'), 's');

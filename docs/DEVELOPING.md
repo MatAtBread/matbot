@@ -48,7 +48,7 @@ full rule.
 | `manifest` | `PluginManifest` | Optional metadata: `description?` and the `config?` keys this plugin reads |
 | `tools` | `readonly Tool[]` | Tool implementations to register |
 | `provider` | `ProviderAdapterFactory` | A single LLM adapter factory (`(config) => ProviderAdapter`) |
-| `storageBackend` | `{ open(dotData: string): Promise<StorageBackend> }` | Storage backend; `open()` runs before any `setup()` |
+| `storageBackend` | `{ open?(dotData: string): Promise<StorageBackend>; openAt?(at: StorageLocation): Promise<StorageBackend> }` | Storage backend; `open()` runs before any `setup()`. `openAt({ location })` opens another store of this kind (a backup, the far side of a copy) and registers nothing |
 | `setup` | `(services: MatbotMachine) => Promise<void>` | Called once after all plugins are registered. The argument is the whole machine — registry services *and* the fixed runtime; see *Services available in `setup()`* |
 | `teardown` | `() => Promise<void>` | Called on graceful shutdown |
 | `installationMessage` | `() => Promise<string>` | Optional message shown to the user on install |
@@ -422,9 +422,9 @@ code is correct against the types it was shown. If you write your own generator,
 `setup(services)` receives a `MatbotMachine` — the intersection of two interfaces. **`MatbotRuntime`**
 is the fixed plumbing that is always present and never registerable (`complete`, `createStore`, the
 `hooks`/`tools`/`systemContext`/`providers` registries, plugin lifecycle, the registry API itself).
-**`MatbotServices`** is the swappable, registerable bucket keyed by interface name — the `keyof` domain
-of `register`/`get` and the surface third-party plugins augment (`StorageBackend?`, `KnowledgeIndex`,
-`Vault`, plus what plugins add). Both are read through one member surface:
+**`MatbotServices`** is the bucket of services keyed by interface name — the surface third-party plugins
+augment (`StorageBackend?`, `KnowledgeIndex`, `Vault`, plus what plugins add), and, less its one derived key
+(`FileStore`, which follows `StorageBackend`), what `register` takes. Both are read through one member surface:
 
 ```ts
 type MatbotMachine = MatbotServices & MatbotRuntime;
@@ -437,7 +437,7 @@ interface MatbotRuntime {
   createStore<T extends { id: string; version: string }>(namespace: string): Store<T>;
   loadPlugin(specifier: string, prompt?: PromptFn, refresh?: boolean): Promise<MatbotPlugin>;
   unloadPlugin(specifier: string): Promise<boolean>;
-  register<K extends keyof MatbotServices>(key: K, value: NonNullable<MatbotServices[K]>): Promise<void>;
+  register<K extends RegistrableKey>(key: K, value: ImplementationOf<K>): Promise<void>;   // every key but FileStore
   get<K extends keyof MatbotServices>(key: K): MatbotServices[K] | undefined;
   registerFrontend(info: FrontendInfo): void;
   isSubAgent(): boolean;
@@ -448,7 +448,7 @@ interface MatbotRuntime {
   readonly sessions?:       Store<Session>;
   readonly run?:            SessionRunner;            // per-session turn serialiser
   readonly self?:           PluginSelf;               // the calling plugin's loader-stamped identity
-  readonly files?:          FileStore;
+  readonly files?:          FileStore;                // the same object as services.FileStore
   readonly hooks:           HookRegistrar;       // register / removeByPlugin — not the host's dispatch surface
   readonly tools:           ToolRegistry;
   readonly systemContext:   SystemContextRegistry;
@@ -460,6 +460,7 @@ interface MatbotRuntime {
 // MatbotServices — the registry bucket (registerable / swappable keys):
 interface MatbotServices {
   readonly StorageBackend?:  StorageBackend | undefined;
+  readonly FileStore:        FileStore;                   // derived: the backend's file area; implement as ImplementationOf<'FileStore'>
   readonly KnowledgeIndex:   KnowledgeIndex;
   readonly Vault:            Vault;
   readonly Notifier:         Notifier;                    // the one change-notification bus; always present
@@ -1022,7 +1023,7 @@ slot it doesn't belong in.
 
 ```ts
 import type { MatbotPluginSpec, StorageBackend, Store, FileStore } from '@matatbread/matbot-plugin-api';
-import { PLUGIN_API_VERSION } from '@matatbread/matbot-plugin-api';
+import { PLUGIN_API_VERSION, storageLocation } from '@matatbread/matbot-plugin-api';
 
 class MyBackend implements StorageBackend {
   createStore<T extends { id: string; version: string }>(namespace: string): Store<T> { /* … */ }
@@ -1033,7 +1034,11 @@ class MyBackend implements StorageBackend {
 
 export const plugin: MatbotPluginSpec = {
   apiVersion:     PLUGIN_API_VERSION,
-  storageBackend: { open: (dataDir) => MyBackend.open(dataDir) },
+  storageBackend: {
+    open:   (dataDir) => MyBackend.open(dataDir),
+    // Optional: a store of this kind elsewhere. `storageLocation` refuses keys this backend does not know.
+    openAt: (at) => MyBackend.open(storageLocation(at, 'my-backend')),
+  },
   async setup(services) {
     if (services.StorageBackend instanceof MyBackend) return;
     // The host's data directory — the one the boot pre-scan passes `open()` too. Never derive one.
@@ -1047,10 +1052,9 @@ When listed in `matbot.yaml`, `open()` is called before any `setup()` runs. When
 hot-loaded at runtime, `setup()` calls `register('StorageBackend', backend)`, which
 transparently re-targets all existing `Store` and `FileStore` proxy references.
 
-**Your `FileStore` is already a media store.** `MediaStore` is an alias of `FileStore`, so there is no
-second interface: persist the `opts` you are handed (`sessionId`, `messageId`, `namespace`, `allowed`)
-and honour `FileFilter.sessionId` in `list()`, and a host or plugin can `register('MediaStore', …)`
-against you unchanged. The one thing to get right is that `put(name, …)` and `put(undefined, …)` are
+**Your `FileStore` holds attachments too.** An attachment is a file in the namespace `session-media`, so
+there is no second interface: persist the `opts` you are handed (`sessionId`, `messageId`, `namespace`,
+`allowed`) and honour `FileFilter.sessionId` in `list()`. The one thing to get right is that `put(name, …)` and `put(undefined, …)` are
 different operations — a named put is addressable and upserts, an anonymous one mints a fresh id — and
 media always takes the anonymous path. See [MEDIA.md](MEDIA.md).
 
@@ -1402,8 +1406,9 @@ filter?)` is the same stream as a plain `AsyncIterable<Notification>` when you w
 `instance`/`plugin`/`source` are attribution.
 
 **Which kind do I publish?** `ItemChange` whenever the fact is "the thing addressed by
-`(namespace, id)` is stale — re-read it", *whatever holds it*: a `Store` (wrap it in `notifyingStore`
-and it is automatic), a `FileStore`, a directory you watch. It is deliberately not named
+`(namespace, id)` is stale — re-read it", *whatever holds it*: a `Store` (automatic: core wraps every
+store you open with `createStore` in `notifyingStore`), a file you write (announce it yourself), a
+directory you watch. It is deliberately not named
 `StoreChange` — the medium is an implementation concern. Define a kind of your own only when you
 carry something a consumer **cannot** get by re-reading: progress, a measurement, an external event.
 That is a new shape, not a new source; `detail` is not the place to smuggle one.

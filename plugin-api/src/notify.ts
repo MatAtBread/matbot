@@ -37,8 +37,9 @@ export interface NotificationBase {
  * The thing addressed by `(namespace, id)` is no longer what you last read — re-read it.
  *
  * Deliberately named for that contract and not for a medium: this is published by `Store` writes
- * (via {@link notifyingStore}), by `FileStore` writes, and by a share/unshare that passes through
- * neither. **Use it whenever the change is an invalidation of an addressable item**, wherever the item
+ * (via {@link notifyingStore}, which wraps every store a plugin opens), by the writers of files
+ * (workspace, attachments; a `FileStore` announces nothing itself), and by a share/unshare that passes
+ * through neither. **Use it whenever the change is an invalidation of an addressable item**, wherever the item
  * lives — including a plugin watching something matbot doesn't own. Define a `kind` of your own only
  * when you carry information a consumer *cannot* get by re-reading (progress, a measurement, an
  * external event); squeezing that in here as `detail` is the mistake this note exists to prevent.
@@ -258,11 +259,11 @@ export function scopedNotifier(notifier: Notifier, plugin: string): Notifier {
 }
 
 /**
- * Wrap a store so every successful write announces itself. For a namespace with ONE writer, an explicit
- * `notify` at that writer is clearer; use this where a namespace has many — `sessions` is written by the
- * turn pump (title derivation, persist-at-turn-start, the assistant commit), the `session_action` tool
- * (rename/hide/unhide), `session_edit` (fork/split), and the frontend (a session minted over HTTP). One
- * wrapper covers them all and cannot be forgotten by the next writer to arrive.
+ * Wrap a store so every successful write announces itself. Core wraps every store a plugin opens with
+ * `createStore`, so a plugin never calls this: it is for the host's own stores (`sessions`, settings).
+ * One wrapper per store, not an explicit `notify` per writer, because a writer that forgets leaves a
+ * panel or watcher that never sees its change — `sessions` alone is written by the turn pump, the
+ * `session_action` tool, `session_edit`, and the frontend.
  *
  * It sits ABOVE the backend, so it is storage-independent (no backend implements anything) and profile-
  * independent (the principal is read ambiently at write time, which is also what makes it the correct

@@ -4,11 +4,12 @@ import { mkdtemp, mkdir, rm, writeFile, readFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import http from 'node:http';
 // @ts-expect-error — the module hook is plain .js by necessity: it IS the type stripper, so it cannot
 // rely on it. It has no declarations, and adding them would only restate the JSDoc.
 import { resolveFetched, cacheLocation, loadStored, bareAnchor } from '../remote-loader.js';
+import { hostDirName } from '../src/plugins/cache-layout.js';
 
 // A fetched plugin's module graph used to be predicted by three regexes over the source and fetched ahead
 // of time. Node's resolver does it properly, so the fetching moved into the module hook — which is what
@@ -38,30 +39,33 @@ function serve(files: Record<string, string>, redirects: Record<string, string> 
 async function cacheTree(host: string, scheme = 'http:'): Promise<{ dotPlugins: string; parent: string; cleanup: () => Promise<void> }> {
   const dir = await mkdtemp(join(tmpdir(), 'matbot-hook-'));
   const dotPlugins = join(dir, '.plugins');
-  await mkdir(join(dotPlugins, host, 'p'), { recursive: true });
-  await writeFile(join(dotPlugins, host, '.origin'), scheme);
-  await writeFile(join(dotPlugins, host, 'p', 'index.ts'), 'export const entry = 1;\n');
+  await mkdir(join(dotPlugins, hostDirName(host), 'p'), { recursive: true });
+  await writeFile(join(dotPlugins, hostDirName(host), '.origin'), scheme);
+  await writeFile(join(dotPlugins, hostDirName(host), 'p', 'index.ts'), 'export const entry = 1;\n');
   return {
     dotPlugins,
-    parent: new URL(`file://${join(dotPlugins, host, 'p', 'index.ts')}`).href,
+    parent: pathToFileURL(join(dotPlugins, hostDirName(host), 'p', 'index.ts')).href,
     cleanup: () => rm(dir, { recursive: true, force: true }),
   };
 }
 
+// A project directory as this platform spells an absolute path: a `file:` URL with no drive is no path on Windows.
+const PROJ = pathToFileURL(resolve('/home/me/proj')).href;
+
 test('a cache location is recognised from the tree alone, and nothing else is', () => {
   // Nothing is configured into the hook: it runs on the module-customization thread, registered before
   // matbot.yaml has even been found, so the tree's own layout has to be the whole signal.
-  const at = cacheLocation('file:///home/me/proj/.plugins/raw.githubusercontent.com/o/r/HEAD/p/index.ts');
+  const at = cacheLocation(`${PROJ}/.plugins/raw.githubusercontent.com/o/r/HEAD/p/index.ts`);
   assert.equal(at?.host, 'raw.githubusercontent.com');
   assert.equal(at?.rel, 'o/r/HEAD/p/index.ts');
-  assert.equal(cacheLocation('file:///home/me/proj/.plugins/127.0.0.1:8080/p/x.ts')?.host, '127.0.0.1:8080');
+  assert.equal(cacheLocation(`${PROJ}/.plugins/${hostDirName('127.0.0.1:8080')}/p/x.ts`)?.host, '127.0.0.1:8080');
 
   // A directory called `.plugins` whose child is not host-shaped is somebody else's directory.
-  assert.equal(cacheLocation('file:///home/me/proj/.plugins/notahost/x.ts'), undefined);
+  assert.equal(cacheLocation(`${PROJ}/.plugins/notahost/x.ts`), undefined);
   // …and a dot-directory in the cache is matbot's own bookkeeping, though a dot makes it look like a host.
-  assert.equal(cacheLocation('file:///home/me/proj/.plugins/.urls/0a1b.src'), undefined);
-  assert.equal(cacheLocation('file:///home/me/proj/.plugins/.restore/example.com/p/index.ts'), undefined);
-  assert.equal(cacheLocation('file:///home/me/proj/src/index.ts'), undefined);
+  assert.equal(cacheLocation(`${PROJ}/.plugins/.urls/0a1b.src`), undefined);
+  assert.equal(cacheLocation(`${PROJ}/.plugins/.restore/example.com/p/index.ts`), undefined);
+  assert.equal(cacheLocation(`${PROJ}/src/index.ts`), undefined);
   assert.equal(cacheLocation('node:fs'), undefined);
   // The root entry point resolves with no parent at all — called on every single launch.
   assert.equal(cacheLocation(undefined), undefined);
@@ -96,7 +100,7 @@ test('a root-relative import resolves against the origin, not the filesystem roo
   const { parent, cleanup } = await cacheTree(host);
   try {
     const url = await resolveFetched('/ms@2.1.3/es2022/ms.mjs', parent) as string;
-    assert.match(url, /\.plugins[/\\]127\.0\.0\.1:\d+[/\\]ms@2\.1\.3[/\\]es2022[/\\]ms\.mjs$/);
+    assert.match(url, /\.plugins[/\\]127\.0\.0\.1(?::|\^|%5E)\d+[/\\]ms@2\.1\.3[/\\]es2022[/\\]ms\.mjs$/);
     assert.equal(await readFile(new URL(url), 'utf8'), 'export default () => "1m";\n');
   } finally {
     await srv.stop();
@@ -130,7 +134,7 @@ test('an absolute URL import is fetched, including from another host, and keeps 
     const url = await resolveFetched(`${other.origin}/lib/thing.ts`, parent) as string;
     assert.equal(url, `${other.origin}/lib/thing.ts`);
     assert.equal(loadStored(url), 'export const thing = "other-host";\n');
-    assert.equal(existsSync(join(dotPlugins, new URL(other.origin).host)), false);
+    assert.equal(existsSync(join(dotPlugins, hostDirName(new URL(other.origin).host))), false);
   } finally {
     await srv.stop();
     await other.stop();
@@ -234,8 +238,8 @@ test('a URL import the mirror cached before is still found, with no network', as
   const host = new URL(srv.origin).host;
   const { dotPlugins, parent, cleanup } = await cacheTree('plugins.example.com');
   try {
-    await mkdir(join(dotPlugins, host, 'npm', 'x@1'), { recursive: true });
-    await writeFile(join(dotPlugins, host, 'npm', 'x@1', '+esm'), 'export default 1;\n');
+    await mkdir(join(dotPlugins, hostDirName(host), 'npm', 'x@1'), { recursive: true });
+    await writeFile(join(dotPlugins, hostDirName(host), 'npm', 'x@1', '+esm'), 'export default 1;\n');
     const url = await resolveFetched(`${srv.origin}/npm/x@1/+esm`, parent) as string;
     assert.equal(url, `${srv.origin}/npm/x@1/+esm`);
     assert.equal(loadStored(url), 'export default 1;\n');
@@ -258,7 +262,7 @@ test('a file of a fetched plugin imported by URL is refused, naming the import t
   const host = new URL(srv.origin).host;
   const { dotPlugins, parent, cleanup } = await cacheTree(host);
   try {
-    await writeFile(join(dotPlugins, host, 'p', 'package.json'), JSON.stringify({ name: '@fixture/p' }));
+    await writeFile(join(dotPlugins, hostDirName(host), 'p', 'package.json'), JSON.stringify({ name: '@fixture/p' }));
     for (const url of [`${srv.origin}/p/index.ts`, `${srv.origin}/p/lib/x.ts`]) {
       await assert.rejects(resolveFetched(url, parent) as Promise<string>,
         (e: unknown) => e instanceof Error && /is a file of the fetched plugin "@fixture\/p"/.test(e.message)

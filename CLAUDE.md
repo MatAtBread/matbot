@@ -67,11 +67,12 @@ plugins/            — one directory per package, flat but for the frontend/pro
     caching-tool-types/— tool-types + its build persisted in settings across restarts (node)
     tool-router/   — ToolPresenter: bounded per-turn tool window + tool_search
     tool-store/    — store_action: named persistent stores with generated CRUD tools
+    more-panels/   — control-ui panels for others' things: function-tools' functions, a panel per tool-store store
     edit-session/  — session_edit tool (cut/fork/split/compact)
     sessions/      — session_action: list/get/rename/hide/append/detach; read state (`Session.readAt`, added by
                      augmentation, so core carries none of it) and each session's `state` for a list
     session-data/  — session_data: intermediate results kept in a session as markers, read back by id
-    media-query/   — media_action query: session media (what people attached) from the MediaStore's side,
+    media-query/   — media_action query: session media (what people attached) from the FileStore's side,
                      by session, type and date, across every session; reports no URL (that is a frontend's)
     parallel-map-reduce/— parallel_map_reduce: one single_turn per item, each answer appended to the session,
                      then the combining asked there as a queued robo-submit
@@ -92,6 +93,11 @@ plugins/            — one directory per package, flat but for the frontend/pro
     frontend/
       web/         — HTTP+SSE server (node) + in-process (browser)
       telegram/    — Telegram bot frontend
+      control-ui/  — FrontendControlUI: a registry of JSON panel descriptions (list a tool's results, act on a
+                     row) that every frontend renders its own way; control_ui list/show/hide/check/view/run (its README).
+                     Describes the core panels; a plugin describes its own (triggers, workspace, media-query)
+      control-ui-types/— the grammar, service and tool types alone, not a plugin (no matbotRuntime): what a
+                     plugin describing its panel depends on, by `import type`, so nothing of it loads
     providers/
       anthropic/   — Anthropic Messages API adapter
       openai-compat/— OpenAI-compatible adapter (+ opt-in `gemini` mode)
@@ -217,7 +223,7 @@ The reasoning behind the rules, moved here from this file unchanged. A reference
 | [notifications](docs/design/notifications.md) | Notifications | the `Notifier`, `ItemChange`, a new `kind` |
 | [turns and sessions](docs/design/turns.md) | Sub-turns · Parallel map-reduce · Session appends (robo-submit) · Detach (result detail, `stop`) · Session data · Markers | `single_turn`, the appender, `detach`, `session_data`, markers |
 | [accounting and failures](docs/design/accounting-and-failures.md) | Accounting · Reporting failures | usage entries, `FailureClass`, the pump |
-| [media](docs/design/media.md) | Media | attachments, `MediaStore`, `model-content` |
+| [media](docs/design/media.md) | Media | attachments, the `session-media` namespace, `model-content` |
 
 ---
 

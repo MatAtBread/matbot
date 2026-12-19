@@ -5,6 +5,8 @@ import type {
 import type { StoreDef, StoreRecord } from './types.js';
 import { parseShape, shapeName, shapeType } from './shape.js';
 
+export type { StoreDef, StoreRecord } from './types.js';
+
 declare module '@matatbread/matbot-plugin-api' {
   interface ToolContracts {
     store_action:

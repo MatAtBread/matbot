@@ -1,5 +1,5 @@
 import type { MarkerData, Message, MessageContent, MatbotMachine, Principal, SessionAppender, ToolContext, UserContent } from '@matatbread/matbot-plugin-api';
-import { createMessage, defaultingPrompt, failureOf, rejectingPrompt, SUB_TURN_CREATOR } from '@matatbread/matbot-plugin-api';
+import { createMessage, failureOf, isStandInPrompt, SUB_TURN_CREATOR } from '@matatbread/matbot-plugin-api';
 import { recordUsage } from '@matatbread/matbot-plugin-api/host';
 import { drainEphemeralTurn } from './ephemeral-turn.js';
 import { TRUNCATION_CREATOR, withFailureNote } from './runner.js';
@@ -120,7 +120,7 @@ export async function runSubTurn(
       sessionId: ctx.session.id, signal, principal, provider: turn.provider,
       // Only a real channel. Handed on as one, a stand-in would answer this turn's gates itself, or throw:
       // "nobody is here" has to reach them as no channel at all, so that each site's fallback answers.
-      ...(ctx.prompt !== defaultingPrompt && ctx.prompt !== rejectingPrompt ? { prompt: ctx.prompt } : {}),
+      ...(!isStandInPrompt(ctx.prompt) ? { prompt: ctx.prompt } : {}),
       initialMessages: [...seed],
       content: turn.content,
     });

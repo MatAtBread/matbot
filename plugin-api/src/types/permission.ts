@@ -126,6 +126,14 @@ export interface PermissionContext {
    * lifetime cannot be offered there. A detached turn keeps its traceId, and so its answers.
    */
   readonly turn?: string;
+  /**
+   * The session was made for the run that holds it, under an id nothing else holds, and is gone when the run
+   * ends (`MatbotRuntime.ephemeral` with `transient`). Its id never comes back, so a policy offers no `session`
+   * lifetime here: that answer would be a one-time answer dressed as a session grant, and it would leave an
+   * entry nobody can reach. Not every ephemeral run's: a sub-turn's is a private copy under its caller's id,
+   * and a session answer given there holds for the caller.
+   */
+  readonly transient?: true;
 }
 
 /** The {@link PermissionContext.session} of a tool called directly over HTTP (`POST /tools/:name`): one fixed
@@ -175,6 +183,11 @@ export interface PermissionDecision {
    *  the refusal can say which one would change it. A policy's own value is overwritten. */
   gate?:    string;
   subject?: string;
+  /** What would change the outcome, as the POLICY words it: a refusal names it after its own reason
+   *  ({@link refusalMessage}). The policy's, because what changes a decision is the policy's to know — the
+   *  default one names `gate_action allow` for a door nobody stands behind, which a replacement policy may
+   *  not have. The host passes it through untouched. */
+  resolution?: string;
 }
 
 /** The allow/deny pair, spelled once. */
@@ -195,13 +208,18 @@ export const refused   = (source: PermissionSource): PermissionDecision => ({ al
  * Where the refusal came from the policy rather than from a person — a standing answer, a policy's own
  * layer, or nobody to ask — it names the gate and subject the host stamped on the decision, because that
  * pair is what an answer that would change it is stored under. A person's "no" names neither: nothing in
- * the policy would change it.
+ * the policy would change it. It ends with the policy's {@link PermissionDecision.resolution} where it gave one.
  */
 export function refusalMessage(decision: PermissionDecision, act?: string): string {
   const what = act !== undefined ? `${act}: cancelled` : 'Cancelled';
   const stop = 'This is a decision, not a fault — do not retry it or look for a way around it.';
   const key = decision.gate === undefined ? ''
     : ` (gate "${decision.gate}"${decision.subject === undefined ? '' : `, subject "${decision.subject}"`})`;
+  const reason = refusalReason(decision, what, stop, key);
+  return decision.resolution !== undefined ? `${reason} ${decision.resolution}` : reason;
+}
+
+function refusalReason(decision: PermissionDecision, what: string, stop: string, key: string): string {
   switch (decision.source) {
     case 'user':          return `${what} — the user declined. ${stop}`;
     case 'configuration': return `${what} — the installation's permission policy does not allow it${key}. ${stop}`;

@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -13,7 +14,7 @@ import { asProfileDirectory } from '@matatbread/matbot-storage-profiles';
 // filesystem backend, with the profiles plugin still loaded and every partition invisible. Profiles now
 // partitions the filesystem backend again whenever it comes back into force — and only that backend.
 
-const appDir = new URL('..', import.meta.url).pathname;
+const appDir = fileURLToPath(new URL('..', import.meta.url));
 const SQLITE = '../../plugins/storage/sqlite';
 
 // Each register lands at an edge, and profiles' re-wrap is itself a register made from the remount that

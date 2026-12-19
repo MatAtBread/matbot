@@ -173,7 +173,7 @@ export class CachingStorageBackend implements StorageBackend {
     return out;
   }
 
-  get fileStore(): ImplementationOf<'MediaStore'> { return this.inner.fileStore; }
+  get fileStore(): ImplementationOf<'FileStore'> { return this.inner.fileStore; }
 
   close(): Promise<void> { return this.inner.close?.() ?? Promise.resolve(); }
 }

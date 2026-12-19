@@ -1,4 +1,4 @@
-import type TS from 'typescript';
+import { loadTypeScript, type TS, type Sync, type Ast } from './ts.js';
 import type { Runtime } from '@matatbread/matbot-plugin-api';
 import { contractArms } from '@matatbread/matbot-plugin-api';
 import { compileToolValidator, generateValidator, type ToolValidator, type ValidatorSource } from './validator.js';
@@ -28,8 +28,8 @@ import { anchorPackage } from './anchor.js';
 // For `MatbotServices` only the plugin-contributed members are emitted; the base members (`Vault`,
 // `StorageBackend?`, `KnowledgeIndex`) are already visible through plugin-api.
 //
-// Caveat: `ts.createProgram` over the scanned roots runs in-process, synchronously — about 2 s of blocked
-// event loop on a one-CPU host — paid by whichever caller first needs the index (a tool call's validator,
+// Caveat: the Program over the scanned roots is built by TypeScript's native compiler, which this talks to
+// synchronously — the event loop waits for it — paid by whichever caller first needs the index (a tool call's validator,
 // a turn's wire contracts), and again after any tool registry change. The index shares one build among
 // callers that meet; `@matatbread/matbot-caching-tool-types` carries a build over from one process to the next.
 
@@ -104,7 +104,7 @@ type Classification =
   | { tag: 'ignore' }
   | { tag: 'lib' }
   | { tag: 'api' }
-  | { tag: 'bundle'; sym: TS.Symbol }
+  | { tag: 'bundle'; sym: Sync.Symbol }
   | { tag: 'bail';   label: string };
 
 export interface ToolTypeRoots {
@@ -247,11 +247,24 @@ export async function buildToolTypesData(
   projectRoot: string, pluginEntryUrls?: readonly string[], liveToolNames?: readonly string[],
   syntheticContracts?: Readonly<Record<string, SyntheticContract>>, runtime: Runtime = 'node',
 ): Promise<ToolTypesData | null> {
-  const ts = (await import('typescript')).default as typeof TS;
-  const { join } = await import('node:path');
   const found = await collectToolTypeRoots(projectRoot, pluginEntryUrls, runtime);
   if (!found) return null;
-  const { pluginApiIndex, roots } = found;
+  const ts = await loadTypeScript();
+  // One compiler process per build, closed with it: a build is rare (a registry change, a cold start), and
+  // a process left running between them would hold every Program it ever made.
+  const api = new ts.API({ cwd: projectRoot });
+  try {
+    return await buildFrom(ts, api, projectRoot, found, liveToolNames, syntheticContracts);
+  } finally {
+    api.close();
+  }
+}
+
+async function buildFrom(
+  ts: TS, api: Sync.API, projectRoot: string, { pluginApiIndex, roots }: ToolTypeRoots,
+  liveToolNames: readonly string[] | undefined, syntheticContracts: Readonly<Record<string, SyntheticContract>> | undefined,
+): Promise<ToolTypesData | null> {
+  const { join } = await import('node:path');
 
   // Which package a file is, by the packages this build scanned, never by the shape of its path. Installed
   // from npm, plugin-api is `node_modules/@matatbread/matbot-plugin-api` and EVERY plugin is under
@@ -282,7 +295,7 @@ export async function buildToolTypesData(
   const isScannedFile   = inPackages([...new Set(roots.flatMap(r => prefixesOf(packageDirOf(r))))]);
   const isExternalFile  = (file: string): boolean => file.includes('/node_modules/') && !isScannedFile(file);
 
-  const options: TS.CompilerOptions = {
+  const options: Sync.RawCompilerOptions = {
     target:                   ts.ScriptTarget.ES2022,
     module:                   ts.ModuleKind.NodeNext,
     moduleResolution:         ts.ModuleResolutionKind.NodeNext,
@@ -290,14 +303,21 @@ export async function buildToolTypesData(
     exactOptionalPropertyTypes: true,
     noEmit:                   true,
     skipLibCheck:             true,
-    baseUrl:                  projectRoot,
   };
-  const program = ts.createProgram(roots, options);
-  const checker = program.getTypeChecker();
-  const files = new Set(program.getSourceFiles().map(f => f.fileName));
+  const project = api.createSnapshot({ createPrograms: [{ rootFiles: roots, compilerOptions: options }] }).getProjects()[0];
+  if (!project) return null;
+  const { program, checker } = project;
+  const fileNames = program.getSourceFileNames();
+  const files = new Set<string>(fileNames);
+  // A file's tree is fetched from the compiler on asking, so a walk asks only for the files it needs.
+  const sourceFiles = (keep: (fileName: string) => boolean): Ast.SourceFile[] =>
+    fileNames.filter(keep).flatMap(f => { const sf = program.getSourceFile(f); return sf ? [sf] : []; });
+  // A symbol's declarations arrive as handles, resolved to nodes in the program that produced them.
+  const declsOf = (sym: Sync.Symbol): Ast.Declaration[] =>
+    sym.declarations.flatMap(h => { const d = h.resolve(); return d ? [d] : []; });
 
   const apiSf = program.getSourceFile(pluginApiIndex)
-    ?? program.getSourceFiles().find(f => isPluginApiFile(f.fileName) && /\/index\.d?\.ts$/.test(f.fileName));
+    ?? sourceFiles(f => isPluginApiFile(f) && /\/index\.d?\.ts$/.test(f))[0];
   if (!apiSf) return null;
   const apiModule = checker.getSymbolAtLocation(apiSf);
   if (!apiModule) return null;
@@ -306,7 +326,7 @@ export async function buildToolTypesData(
   const apiTypeNames = new Set(apiExports.filter(s => (s.flags & TYPE_FLAGS) !== 0).map(s => s.name));
 
   // The namespace of contract types (see `contractArms`) that a diagnostic at `at` sits inside, as the tools it serves.
-  const namespaceServing = (sf: TS.SourceFile, at: number, namespaces: ReadonlyMap<string, readonly string[]>): readonly string[] | undefined => {
+  const namespaceServing = (sf: Ast.SourceFile, at: number, namespaces: ReadonlyMap<string, readonly string[]>): readonly string[] | undefined => {
     for (const st of sf.statements) {
       if (ts.isModuleDeclaration(st) && at >= st.getStart() && at < st.getEnd()) return namespaces.get(st.name.getText());
     }
@@ -337,13 +357,24 @@ export async function buildToolTypesData(
     // interface, where a single stray brace would swallow every arm after it and take the whole batch
     // down. A malformed string is a stated refusal rather than a silent absence — nothing else in the
     // system parses these, so until now a broken one was merely bad documentation.
-    for (const [name, c] of Object.entries(syntheticContracts ?? {})) {
-      const probe = ts.createSourceFile('/probe.ts',
-        `type __P = ${c.contract};\n${c.types !== undefined ? `declare namespace __N {\n${c.types}\n}\n` : ''}`, ts.ScriptTarget.ES2022, true);
-      const bad = (probe as unknown as { parseDiagnostics?: readonly TS.Diagnostic[] }).parseDiagnostics ?? [];
-      if (bad.length > 0) {
-        out[name] = { refused: `toolContract does not parse as a type: ${ts.flattenDiagnosticMessageText(bad[0]!.messageText, ' ')}` };
-      } else out[name] = (usable[name] = c, { refused: 'not resolved' });   // replaced below, or kept as the refusal
+    // Each in a file of its own, all parsed by one Program that reads nothing else.
+    const candidates = Object.entries(syntheticContracts ?? {});
+    const probePath = (i: number): string => `/__probe__/${i}.ts`;
+    const probes = candidates.length === 0 ? undefined : api.createSnapshot({
+      fileSystem: ts.createFileSystem(candidates.map(([, c], i) => [probePath(i),
+        `type __P = ${c.contract};\n${c.types !== undefined ? `declare namespace __N {\n${c.types}\n}\n` : ''}`] as const)),
+      createPrograms: [{ rootFiles: candidates.map((_, i) => probePath(i)), compilerOptions: { noLib: true, noResolve: true, types: [] } }],
+    });
+    try {
+      const probeProgram = probes?.getProjects()[0]?.program;
+      candidates.forEach(([name, c], i) => {
+        const bad = probeProgram?.getSyntacticDiagnostics(probePath(i))[0];
+        if (bad !== undefined) {
+          out[name] = { refused: `toolContract does not parse as a type: ${ts.flattenDiagnosticMessage(bad, ' ')}` };
+        } else out[name] = (usable[name] = c, { refused: 'not resolved' });   // replaced below, or kept as the refusal
+      });
+    } finally {
+      probes?.dispose();
     }
     const names = Object.keys(usable);
     if (names.length === 0) return out;
@@ -358,25 +389,32 @@ export async function buildToolTypesData(
     const src = `import type { ${[...new Set(referenced)].join(', ')} } from '@matatbread/matbot-plugin-api';\n${preamble}`
       + `declare module '@matatbread/matbot-plugin-api' {\n  interface ToolContracts {\n${body}\n  }\n}\n`;
 
-    const virtualPath = join(projectRoot, '__matbot_synthetic_contracts__.ts');
-    const host = ts.createCompilerHost(options);
-    const innerGet = host.getSourceFile.bind(host);
-    const innerExists = host.fileExists.bind(host);
-    const innerRead = host.readFile.bind(host);
-    host.getSourceFile = (f, v, onError, create) =>
-      f === virtualPath ? ts.createSourceFile(f, src, v, true) : innerGet(f, v, onError, create);
-    host.fileExists = f => f === virtualPath || innerExists(f);
-    host.readFile   = f => (f === virtualPath ? src : innerRead(f));
+    // With `/`, as TypeScript spells the file names it reports: see checker.ts's virtualPath.
+    const virtualPath = join(projectRoot, '__matbot_synthetic_contracts__.ts').replace(/\\/g, '/');
 
     // Anchor the import by PATH, exactly as the checker worker does. Resolving it by name would depend on
     // where `projectRoot` happens to sit relative to a `node_modules` holding plugin-api, and in a pnpm
     // workspace the repo root does not hold one — whereupon the import silently yields `any`, the emitter
     // reports "accepts anything" as a caveat, and the tool looks validated while its params are wide open.
-    const prog = ts.createProgram([virtualPath, pluginApiIndex], {
-      ...options, paths: { '@matatbread/matbot-plugin-api': [pluginApiIndex] },
-    }, host);
-    const chk = prog.getTypeChecker();
-    for (const f of prog.getSourceFiles()) if (f.fileName !== virtualPath) files.add(f.fileName);
+    const snapshot = api.createSnapshot({
+      fileSystem: ts.createFileSystemLayer([[virtualPath, src]]),
+      createPrograms: [{
+        rootFiles: [virtualPath, pluginApiIndex],
+        compilerOptions: { ...options, paths: { '@matatbread/matbot-plugin-api': [pluginApiIndex] } },
+      }],
+    });
+    try { return typeSynthetic(snapshot, virtualPath, names, usable, namespaces, out); }
+    finally { snapshot.dispose(); }
+  };
+
+  const typeSynthetic = (
+    snapshot: Sync.Snapshot, virtualPath: string, names: readonly string[], usable: Readonly<Record<string, SyntheticContract>>,
+    namespaces: ReadonlyMap<string, readonly string[]>, out: Record<string, ValidatorSource>,
+  ): Record<string, ValidatorSource> => {
+    const synthetic = snapshot.getProjects()[0];
+    if (!synthetic) return out;
+    const { program: prog, checker: chk } = synthetic;
+    for (const f of prog.getSourceFileNames()) if (f !== virtualPath) files.add(f);
     const sf = prog.getSourceFile(virtualPath);
     if (!sf) return out;
 
@@ -386,36 +424,36 @@ export async function buildToolTypesData(
     // tool keeps that visible and confines it, since `ts-validation` then defers to the `inputSchema`
     // instead of claiming the type was enforced.
     const broken = new Map<string, string>();
-    for (const d of [...prog.getSemanticDiagnostics(sf), ...prog.getSyntacticDiagnostics(sf)]) {
-      if (d.start === undefined) continue;
+    for (const d of [...prog.getSemanticDiagnostics(virtualPath), ...prog.getSyntacticDiagnostics(virtualPath)]) {
       // Walk up from the diagnostic to the arm it sits inside; the property's name is the tool's.
-      let n: TS.Node | undefined = (function find(node: TS.Node): TS.Node | undefined {
-        if (d.start! < node.getStart() || d.start! >= node.getEnd()) return undefined;
+      const n: Ast.Node | undefined = (function find(node: Ast.Node): Ast.Node | undefined {
+        if (d.pos < node.getStart() || d.pos >= node.getEnd()) return undefined;
         for (const c of node.getChildren()) { const hit = find(c); if (hit) return hit; }
-        return ts.isPropertySignature(node) ? node : undefined;
+        return ts.isPropertySignatureDeclaration(node) ? node : undefined;
       })(sf);
-      const name = n !== undefined && ts.isPropertySignature(n)
+      const name = n !== undefined && ts.isPropertySignatureDeclaration(n)
         ? (ts.isStringLiteral(n.name) || ts.isIdentifier(n.name) ? n.name.text : undefined)
         : undefined;
-      const msg = ts.flattenDiagnosticMessageText(d.messageText, ' ');
+      const msg = ts.flattenDiagnosticMessage(d, ' ');
       // Inside a namespace of contract types, it is the fault of the tools that namespace serves, and theirs
       // only. Asked first: a property signature found in there belongs to a declared interface, not to an arm.
-      const served = namespaceServing(sf, d.start, namespaces);
+      const served = namespaceServing(sf, d.pos, namespaces);
       if (served !== undefined) for (const k of served) broken.set(k, msg);
       else if (name !== undefined) broken.set(name, msg);
       // A file-level diagnostic (a failed import) cannot be attributed to one arm, so it condemns them all.
       else for (const k of names) broken.set(k, msg);
     }
 
-    const aliasedContract = (node: TS.TypeNode): TS.TypeNode | undefined => {
+    const aliasedContract = (node: Ast.TypeNode): Ast.TypeNode | undefined => {
       if (!ts.isTypeReferenceNode(node) || !ts.isQualifiedName(node.typeName) || !namespaces.has(node.typeName.left.getText())) return undefined;
-      return chk.getSymbolAtLocation(node.typeName.right)?.declarations?.find(ts.isTypeAliasDeclaration)?.type;
+      const sym = chk.getSymbolAtLocation(node.typeName.right);
+      return sym === undefined ? undefined : declsOf(sym).find(ts.isTypeAliasDeclaration)?.type;
     };
 
     // Read the arms off the virtual file's own declarations rather than the merged ToolContracts symbol:
     // this Program has no scanned arms to merge, and going via the file keeps each tool's node in hand.
-    const walk = (n: TS.Node): void => {
-      if (ts.isPropertySignature(n) && n.type !== undefined
+    const walk = (n: Ast.Node): void => {
+      if (ts.isPropertySignatureDeclaration(n) && n.type !== undefined
           && (ts.isStringLiteral(n.name) || ts.isIdentifier(n.name))) {
         const name = ts.isStringLiteral(n.name) ? n.name.text : n.name.text;
         if (Object.hasOwn(usable, name)) {
@@ -427,7 +465,7 @@ export async function buildToolTypesData(
           // An arm that names a contract-types alias is read through to the contract written there.
           const ann = aliasedContract(n.type) ?? n.type;
           const arms = ts.isUnionTypeNode(ann) ? [...ann.types] : [ann];
-          const paramNodes: TS.TypeNode[] = [];
+          const paramNodes: Ast.TypeNode[] = [];
           let ok = true;
           for (const a of arms) {
             // A `toolContract` is by contract `ToolContract<R, A>` or a `|`-union of those, written
@@ -440,7 +478,7 @@ export async function buildToolTypesData(
             : { refused: 'toolContract is not `ToolContract<Result, Args>` (or a union of those)' };
         }
       }
-      ts.forEachChild(n, walk);
+      n.forEachChild(walk);
     };
     walk(sf);
     return out;
@@ -449,33 +487,32 @@ export async function buildToolTypesData(
   // Resolve an augmentable interface from its CANONICAL top-level declaration in plugin-api, not the
   // index.ts re-export: `export * from './plugin.js'` (MatbotServices) exposes a stunted re-export view
   // that drops cross-file augmentations; the canonical declaration's symbol carries the merged set.
-  const findCanonicalSymbol = (name: string): TS.Symbol | undefined => {
-    for (const sf of program.getSourceFiles()) {
-      if (!isPluginApiFile(sf.fileName)) continue;
-      let found: TS.Symbol | undefined;
-      const visit = (n: TS.Node): void => {
+  const findCanonicalSymbol = (name: string): Sync.Symbol | undefined => {
+    for (const sf of sourceFiles(isPluginApiFile)) {
+      let found: Sync.Symbol | undefined;
+      const visit = (n: Ast.Node): void => {
         if (found) return;
         if (ts.isInterfaceDeclaration(n) && n.name.text === name && !ts.isModuleBlock(n.parent)) {
           found = checker.getSymbolAtLocation(n.name);
           return;
         }
-        ts.forEachChild(n, visit);
+        n.forEachChild(visit);
       };
-      ts.forEachChild(sf, visit);
+      sf.forEachChild(visit);
       if (found) return found;
     }
     return undefined;
   };
 
-  const inPluginApi = (sym: TS.Symbol): boolean =>
-    (sym.declarations ?? []).every(d => isPluginApiFile(d.getSourceFile().fileName));
+  const inPluginApi = (sym: Sync.Symbol): boolean =>
+    declsOf(sym).every(d => isPluginApiFile(d.getSourceFile().fileName));
 
   // Classify a referenced type symbol (resolving import aliases to the real declaration first).
-  const classify = (raw: TS.Symbol): Classification => {
+  const classify = (raw: Sync.Symbol): Classification => {
     const wasAlias = (raw.flags & ts.SymbolFlags.Alias) !== 0;
     const sym = wasAlias ? checker.getAliasedSymbol(raw) : raw;
     if ((sym.flags & ts.SymbolFlags.TypeParameter) !== 0) return { tag: 'ignore' };
-    const decls = sym.declarations ?? [];
+    const decls = declsOf(sym);
     // An alias resolving to nothing is an unresolved external import (e.g. `IncomingMessage` from
     // `node:http` when @types/node isn't in this program). A non-alias with no declarations is an
     // intrinsic/synthesised type.
@@ -489,14 +526,14 @@ export async function buildToolTypesData(
     const kind = ts.isClassDeclaration(d0) ? 'class' : ts.isEnumDeclaration(d0) ? 'enum' : ts.isFunctionDeclaration(d0) ? 'function' : 'value';
     return { tag: 'bail', label: `${kind} ${sym.name}` };
   };
-  const classifyEntity = (entity: TS.EntityName): Classification => {
+  const classifyEntity = (entity: Ast.EntityName): Classification => {
     const sym = checker.getSymbolAtLocation(entity);
     if (!sym) return { tag: 'bail', label: `${entity.getText()} (unresolved)` };
     return classify(sym);
   };
 
   const stripModifiers = (text: string): string => text.replace(/^export\s+/, '').replace(/^declare\s+/, '');
-  const declKey = (d: TS.Node): string => `${d.getSourceFile().fileName}:${d.getStart()}`;
+  const declKey = (d: Ast.Node): string => `${d.getSourceFile().fileName}:${d.getStart()}`;
 
   // Emit comment-per-offender once, so a recurring external type doesn't litter every site.
   const commented = new Set<string>();
@@ -520,16 +557,16 @@ export async function buildToolTypesData(
   // renaming those apart would break the merge the source relies on. Names already spoken for by a
   // plugin-api import are reserved up front — which one of those gets imported isn't known until the
   // walk ends, and a needless `$1` is cosmetic where a collision is fatal.
-  const bundleNames = new Map<TS.Symbol, string>();
+  const bundleNames = new Map<number, string>();
   const usedNames   = new Set<string>(apiTypeNames);
-  const bundleName  = (sym: TS.Symbol): string => {
-    const already = bundleNames.get(sym);
+  const bundleName  = (sym: Sync.Symbol): string => {
+    const already = bundleNames.get(sym.id);
     if (already !== undefined) return already;
     const base = sym.name;
     let name = base;
     for (let i = 1; usedNames.has(name); i++) name = `${base}$${i}`;
     usedNames.add(name);
-    bundleNames.set(sym, name);
+    bundleNames.set(sym.id, name);
     return name;
   };
 
@@ -539,7 +576,7 @@ export async function buildToolTypesData(
   // substitution). Accumulates imports (plugin-api refs) and bundled declarations (workspace refs,
   // recursively emitted through here too). Sets `ctx.heritageBail` if a bail sits in an `extends` base,
   // where `unknown` can't go — the caller then collapses that whole member.
-  const emitNode = (node: TS.Node, ctx: Ctx, declName?: string): string => {
+  const emitNode = (node: Ast.Node, ctx: Ctx, declName?: string): string => {
     const base = node.getStart();
     const repls: Array<{ s: number; e: number; t: string }> = [];
     // Rewrite the declaration's OWN name when it was renamed out of a collision. Claim the name before
@@ -548,9 +585,9 @@ export async function buildToolTypesData(
         && node.name.getText() !== declName) {
       repls.push({ s: node.name.getStart() - base, e: node.name.getEnd() - base, t: declName });
     }
-    const bundle = (sym: TS.Symbol): void => {
+    const bundle = (sym: Sync.Symbol): void => {
       const name = bundleName(sym);
-      for (const d of sym.declarations ?? []) {
+      for (const d of declsOf(sym)) {
         if (!ts.isInterfaceDeclaration(d) && !ts.isTypeAliasDeclaration(d)) continue;
         const key = declKey(d);
         if (ctx.seen.has(key)) continue;
@@ -560,11 +597,11 @@ export async function buildToolTypesData(
     };
     // A reference names a symbol, not a file, so it also carries the local spelling of an `import { X as Y }`.
     // Rewriting to the allocated name settles both that and the collision rename in one substitution.
-    const rename = (ref: TS.Node, to: string): void => {
+    const rename = (ref: Ast.Node, to: string): void => {
       if (ref.getText() === to) return;
       repls.push({ s: ref.getStart() - base, e: ref.getEnd() - base, t: to });
     };
-    const visit = (n: TS.Node): void => {
+    const visit = (n: Ast.Node): void => {
       if (ctx.heritageBail) return;
       if (ts.isTypeReferenceNode(n)) {
         const c = classifyEntity(n.typeName);
@@ -582,7 +619,7 @@ export async function buildToolTypesData(
         n.typeArguments?.forEach(visit);
         return;
       }
-      ts.forEachChild(n, visit);
+      n.forEachChild(visit);
     };
     visit(node);
     let text = node.getText();
@@ -606,8 +643,8 @@ export async function buildToolTypesData(
       if (onlyAugmented && inPluginApi(prop)) continue;
       if (only !== undefined && !only.has(prop.name)) continue;
       const optional = (prop.flags & ts.SymbolFlags.Optional) !== 0 ? '?' : '';
-      const decl = (prop.declarations ?? []).find(d => ts.isPropertySignature(d));
-      const ann  = decl && ts.isPropertySignature(decl) ? decl.type : undefined;
+      const decl = declsOf(prop).find(ts.isPropertySignatureDeclaration);
+      const ann  = decl?.type;
       if (!ann) {
         lines.push(named[prop.name] = `    ${prop.name}${optional}: ${unknownOf('no type annotation')};`);
         unknownNames.push(prop.name);
@@ -649,9 +686,8 @@ export async function buildToolTypesData(
   const COMPUTED_INTERFACES = new Set(['ToolContracts', 'MatbotServices']);
   const augmentations: string[] = [];
   const seenAugments = new Set<string>();
-  for (const sf of program.getSourceFiles()) {
-    if (isPluginApiFile(sf.fileName) || isExternalFile(sf.fileName)) continue;
-    ts.forEachChild(sf, n => {
+  for (const sf of sourceFiles(f => !isPluginApiFile(f) && !isExternalFile(f))) {
+    sf.forEachChild(n => {
       if (!ts.isModuleDeclaration(n) || !ts.isStringLiteral(n.name)
           || n.name.text !== '@matatbread/matbot-plugin-api'
           || n.body === undefined || !ts.isModuleBlock(n.body)) return;
@@ -676,7 +712,7 @@ export async function buildToolTypesData(
   // identical re-declaration TypeScript never complains about (`bash` and `mcp_action` are each declared
   // twice here, identically, and are not conflicts; so is `url_for_resource` in a browser build).
   const relPath = (f: string): string => f.startsWith(projectRoot) ? f.slice(projectRoot.length + 1) : f;
-  const siteOf  = (d: TS.Node): string =>
+  const siteOf  = (d: Ast.Node): string =>
     `${relPath(d.getSourceFile().fileName)}:${d.getSourceFile().getLineAndCharacterOfPosition(d.getStart()).line + 1}`;
 
   const collectConflicts = (interfaceName: 'ToolContracts' | 'MatbotServices'): ContractConflict[] => {
@@ -689,8 +725,8 @@ export async function buildToolTypesData(
       if (interfaceName === 'ToolContracts' && live !== undefined && !live.has(prop.name)) continue;
       // Declaration order is merge order: `emitInterface` reads the first property signature, so that
       // one is the winner by the same rule that produced the emitted text.
-      const sites = (prop.declarations ?? []).flatMap(d =>
-        ts.isPropertySignature(d) && d.type !== undefined ? [{ node: d, type: d.type }] : []);
+      const sites = declsOf(prop).flatMap(d =>
+        ts.isPropertySignatureDeclaration(d) && d.type !== undefined ? [{ node: d, type: d.type }] : []);
       if (sites.length < 2) continue;
       const distinct = new Set(sites.map(s =>
         checker.typeToString(checker.getTypeFromTypeNode(s.type), undefined, ts.TypeFormatFlags.NoTruncation)));
@@ -719,12 +755,12 @@ export async function buildToolTypesData(
   // its arm union (`plugin: PluginToolContract`) flattens exactly like one spelled out inline. Naming
   // the union is what lets two implementations of one tool name share ONE declaration rather than two
   // that merge only while they stay textually identical.
-  const resolveAlias = (node: TS.TypeNode): TS.TypeNode => {
+  const resolveAlias = (node: Ast.TypeNode): Ast.TypeNode => {
     if (!ts.isTypeReferenceNode(node) || node.typeArguments !== undefined) return node;
     const sym = checker.getSymbolAtLocation(node.typeName);
     if (!sym) return node;
     const target = (sym.flags & ts.SymbolFlags.Alias) !== 0 ? checker.getAliasedSymbol(sym) : sym;
-    const decl = (target.declarations ?? []).find(ts.isTypeAliasDeclaration);
+    const decl = declsOf(target).find(ts.isTypeAliasDeclaration);
     return decl?.type ?? node;
   };
 
@@ -744,16 +780,16 @@ export async function buildToolTypesData(
   // expansion doubled the total wire text across the 38 source tools, mostly by inlining `Session` and
   // `StoreQuery` into `session_action`.
   const WIRE_DEPTH = 2;
-  const expandNamed = (node: TS.TypeNode, path: ReadonlySet<string>, depth: number): string => {
+  const expandNamed = (node: Ast.TypeNode, path: ReadonlySet<string>, depth: number): string => {
     const base = node.getStart();
     const repls: Array<{ s: number; e: number; t: string }> = [];
 
-    const expansionOf = (ref: TS.TypeReferenceNode): string | undefined => {
+    const expansionOf = (ref: Ast.TypeReferenceNode): string | undefined => {
       if (ref.typeArguments !== undefined || depth >= WIRE_DEPTH) return undefined;
       const raw = checker.getSymbolAtLocation(ref.typeName);
       if (!raw) return undefined;
       const sym   = (raw.flags & ts.SymbolFlags.Alias) !== 0 ? checker.getAliasedSymbol(raw) : raw;
-      const decls = sym.declarations ?? [];
+      const decls = declsOf(sym);
       if (decls.length === 0) return undefined;
       const files = decls.map(d => d.getSourceFile());
       if (files.some(f => program.isSourceFileDefaultLibrary(f) || isExternalFile(f.fileName))) return undefined;
@@ -789,10 +825,10 @@ export async function buildToolTypesData(
       // would read as a closed set of four generation knobs when the whole point of its
       // `[key: string]: unknown` is that a provider takes arbitrary ones.
       for (const info of checker.getIndexInfosOfType(declared)) {
-        members.push(`[key: ${checker.typeToString(info.keyType)}]: ${checker.typeToString(info.type)}`);
+        members.push(`[key: ${checker.typeToString(info.keyType)}]: ${checker.typeToString(info.valueType)}`);
       }
       for (const prop of checker.getPropertiesOfType(declared)) {
-        const sig = (prop.declarations ?? []).find(ts.isPropertySignature);
+        const sig = declsOf(prop).find(ts.isPropertySignatureDeclaration);
         if (!sig?.type) return undefined;                       // a member we can't render ⇒ keep the name
         const opt = (prop.flags & ts.SymbolFlags.Optional) !== 0 ? '?' : '';
         members.push(`${prop.name}${opt}: ${expandNamed(sig.type, nextPath, depth + 1)}`);
@@ -800,14 +836,14 @@ export async function buildToolTypesData(
       return members.length ? `{ ${members.join('; ')} }` : undefined;
     };
 
-    const visit = (n: TS.Node): void => {
+    const visit = (n: Ast.Node): void => {
       if (ts.isTypeReferenceNode(n)) {
         const text = expansionOf(n);
         if (text !== undefined) { repls.push({ s: n.getStart() - base, e: n.getEnd() - base, t: text }); return; }
         n.typeArguments?.forEach(visit);
         return;
       }
-      ts.forEachChild(n, visit);
+      n.forEachChild(visit);
     };
     visit(node);
 
@@ -816,10 +852,10 @@ export async function buildToolTypesData(
     return text;
   };
 
-  const extractArms = (ann: TS.TypeNode): { params: string; result: string; paramNodes: TS.TypeNode[] } | undefined => {
+  const extractArms = (ann: Ast.TypeNode): { params: string; result: string; paramNodes: Ast.TypeNode[] } | undefined => {
     const resolved = resolveAlias(ann);
     const arms = ts.isUnionTypeNode(resolved) ? [...resolved.types] : [resolved];
-    const params: string[] = [], results: string[] = [], paramNodes: TS.TypeNode[] = [];
+    const params: string[] = [], results: string[] = [], paramNodes: Ast.TypeNode[] = [];
     for (const raw of arms) {
       const a = resolveAlias(raw);
       // Two arguments, or three with a `Call` signature, which is the proxy's alone: the wire is `Result`/`Args`.
@@ -838,8 +874,7 @@ export async function buildToolTypesData(
   if (toolContractsSym) {
     for (const prop of checker.getPropertiesOfType(checker.getDeclaredTypeOfSymbol(toolContractsSym))) {
       if (live !== undefined && !live.has(prop.name)) continue;      // same live-registry filter as the dts
-      const decl = (prop.declarations ?? []).find(d => ts.isPropertySignature(d));
-      const ann  = decl && ts.isPropertySignature(decl) ? decl.type : undefined;
+      const ann = declsOf(prop).find(ts.isPropertySignatureDeclaration)?.type;
       if (!ann) continue;
       const c = extractArms(ann);
       if (!c) continue;

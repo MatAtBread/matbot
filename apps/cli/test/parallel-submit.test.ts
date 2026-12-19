@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import { createSessionRunner, createSession, installPrincipalCarrier, installUsageCarrier, HookRegistry, onContextQuiesce, quiesced } from '@matatbread/matbot-core';
 import type {
   Session, Store, Tool, ToolRegistry, ProviderAdapter, ProviderConfig, CompletionEvent,
-  Message, PipelineEvent, Principal, MessageContent, MediaStore,
+  Message, PipelineEvent, Principal, MessageContent, FileStore, FileFilter, FileHandle, MimeType,
 } from '@matatbread/matbot-core';
+import { MemoryFileStore, queryByListing } from '@matatbread/matbot-core/storage-base';
 import { createAlsPrincipalCarrier } from '@matatbread/matbot-host-node';
 import { createAlsUsageCarrier } from '@matatbread/matbot-host-node';
 
@@ -112,7 +113,7 @@ function fakeProvider(seen: { main: Message[][]; parallel: Message[][] }, parall
   };
 }
 
-function setup(parallelGate: ParallelGate, hooks?: HookRegistry, resolving?: Promise<void>, mediaStore?: () => MediaStore | undefined, hold?: StoreHold) {
+function setup(parallelGate: ParallelGate, hooks?: HookRegistry, resolving?: Promise<void>, files?: FileStore, hold?: StoreHold) {
   const session = createSession();
   const store   = memStore(session, hold);
   const seen    = { main: [] as Message[][], parallel: [] as Message[][] };
@@ -124,7 +125,7 @@ function setup(parallelGate: ParallelGate, hooks?: HookRegistry, resolving?: Pro
     resolveProvider: async () => { await resolving; return { adapter: fakeProvider(seen, parallelGate), config }; },
     tools: toolRegistry(slowTool(started.open, release.wait)),
     ...(hooks !== undefined ? { hooks } : {}),
-    ...(mediaStore !== undefined ? { mediaStore } : {}),
+    ...(files !== undefined ? { files } : {}),
     loadPlugin: async () => { throw new Error('loadPlugin unused'); },
     unloadPlugin: async () => false,
   });
@@ -485,13 +486,16 @@ test('a stop that lands while a parallel turn is being submitted stops it', { ti
   let fired = false;
   let runner!: ReturnType<typeof setup>['runner'];
   let sid!: string;
-  const mediaStore = (): MediaStore | undefined => {
-    // Read synchronously at each submission's media boundary. The first read with a parallel turn
-    // already registered is its nested submission's.
-    if (!fired && runner.status(sid).parallel > 0) { fired = true; runner.abort(sid); }
-    return undefined;
-  };
-  const t = setup(Promise.resolve(), undefined, undefined, mediaStore);
+  // Listed at each submission's media boundary, to count the session's stored bytes. The first listing with
+  // a parallel turn already registered is its nested submission's.
+  class StoppingAtSubmission extends MemoryFileStore implements FileStore {
+    query: FileStore['query'] = q => queryByListing(this, q);
+    override list(filter?: FileFilter): AsyncIterable<FileHandle> {
+      if (!fired && runner.status(sid).parallel > 0) { fired = true; runner.abort(sid); }
+      return super.list(filter);
+    }
+  }
+  const t = setup(Promise.resolve(), undefined, undefined, new StoppingAtSubmission());
   ({ runner, sid } = t);
   const { store, seen, started, release } = t;
 
@@ -499,7 +503,7 @@ test('a stop that lands while a parallel turn is being submitted stops it', { ti
   const events: PipelineEvent[] = [];
   const collector = watch(main, events);
   await started.wait;
-  await runner.open({ sessionId: sid, signal: new AbortController().signal, content: submit('Q'), provider: 'fake', principal, mode: 'parallel' });
+  await runner.open({ sessionId: sid, signal: new AbortController().signal, content: [...submit('Q'), { type: 'image', data: 'iVBORw0KGgo=', mimeType: 'image/png' as MimeType }], provider: 'fake', principal, mode: 'parallel' });
   while (runner.status(sid).parallel > 0) await new Promise(r => setImmediate(r));
   release.open();
   await collector;

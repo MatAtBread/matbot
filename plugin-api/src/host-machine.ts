@@ -1,5 +1,5 @@
 import type {
-  CompletionRequest, CoreMatbotImpls, ImplementationOf, MatbotMachine, MatbotServices, Mounted, SingleTurnRequest,
+  CompletionRequest, CoreMatbotImpls, DerivedKeys, ImplementationOf, MatbotMachine, MatbotServices, Mounted, SingleTurnRequest,
 } from './plugin.js';
 import { RegistryChangeKind } from './notify.js';
 import { createMessage } from './session.js';
@@ -43,6 +43,17 @@ export function unifyServices(services: MatbotMachine): MatbotMachine {
     },
   });
 }
+
+/** {@link DerivedKeys} at run time: typed by it, so a key added there must be added here. */
+export const DERIVED_KEYS: DerivedKeys = { FileStore: 'StorageBackend' };
+
+export const isDerivedKey = (key: string): key is keyof DerivedKeys => Object.hasOwn(DERIVED_KEYS, key);
+
+/** `key` with every key derived from it, which a change of `key` changes too. */
+function withDerived(key: string): string[] {
+  return [key, ...Object.entries(DERIVED_KEYS).filter(([, from]) => from === key).map(([derived]) => derived)];
+}
+
 // ── Capture-safe swap proxies ───────────────────────────────────────────────────
 
 export type SwapFn<T extends object> = (next: T) => void;
@@ -217,13 +228,13 @@ export function createMountTable(
     },
     // Marked as a register marks it; the flush reads present→present, which is a remount.
     ...(scheduleFlush !== undefined ? {
-      invalidate(key: keyof MatbotServices) { dirty.add(key as string); scheduleFlush(); },
+      invalidate(key: keyof MatbotServices) { for (const k of withDerived(key as string)) dirty.add(k); scheduleFlush(); },
     } : {}),
   };
 
   return {
     mounted,
-    markDirty(key) { dirty.add(key as string); },
+    markDirty(key) { for (const k of withDerived(key as string)) dirty.add(k); },
     flush() {
       if (dirty.size === 0) return;
       const keys = [...dirty];

@@ -19,7 +19,7 @@
 //
 // So the tsconfig is self-contained and the link target is resolved, not assumed.
 
-import { mkdir, writeFile, readFile, symlink, lstat, rm, access } from 'node:fs/promises';
+import { mkdir, writeFile, readFile, symlink, lstat, rm, stat } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import process from 'node:process';
@@ -153,7 +153,8 @@ export async function writePluginScaffold(opts: {
   return { version };
 }
 
-/** `access` follows symlinks, so this is false for a link whose target is gone. */
+/** False for a link whose target is gone. `stat`, not `access`: on Windows `access` answers for a junction
+ *  itself, so a dangling one passed as present. */
 async function exists(p: string): Promise<boolean> {
-  try { await access(p); return true; } catch { return false; }
+  try { await stat(p); return true; } catch { return false; }
 }

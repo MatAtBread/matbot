@@ -1,0 +1,347 @@
+import { CURRENT_RUNTIME, invokeTool, toolResult } from '@matatbread/matbot-plugin-api';
+import type { MatbotMachine, ToolContext } from '@matatbread/matbot-plugin-api';
+import { bindParams, bindPrompt, holds, resolve, scan, type Bindings } from './syntax.js';
+import type {
+  Call, FieldKind, FieldStyle, FieldView, Group, GroupBy, GroupView, InputView, Item, LinkView, Panel, PanelView,
+  RowView, RunOutcome, SectionVerb, VerbView, ViewContext, Verb,
+} from './types.js';
+
+// A panel resolved where its tools are: every list call made once, conditions and placeholders settled, and
+// each row reduced to what is shown. A frontend draws a view; it parses no part of a description.
+
+const STYLES: ReadonlySet<string> = new Set<FieldStyle>(['error', 'strike']);
+const isStyle  = (h: string): h is FieldStyle => STYLES.has(h) || h.startsWith('color:');
+const kindOf   = (as: Panel['groups'][number]['item']['fields'][number]['as']): FieldKind =>
+  (Array.isArray(as) ? as.find(h => !isStyle(h)) : as) as FieldKind;
+const stylesOf = (as: Panel['groups'][number]['item']['fields'][number]['as']): FieldStyle[] =>
+  Array.isArray(as) ? as.filter(isStyle) : [];
+
+const text = (v: unknown): string =>
+  Array.isArray(v) && v.every(e => typeof e !== 'object') ? v.join(', ') : typeof v === 'object' ? JSON.stringify(v) : String(v);
+const present = (v: unknown): boolean => v !== undefined && v !== null && v !== '';
+const idOf = (row: unknown, item: Item): string => { const v = resolve(row, item.id); return v == null ? '' : String(v); };
+const matches = (row: unknown, where: Record<string, string>): boolean =>
+  Object.entries(where).every(([p, v]) => String(resolve(row, p) ?? '') === String(v ?? ''));
+const byPath = (b: string | GroupBy): string => typeof b === 'string' ? b : b.path;
+// The section a row falls in when grouped by `path`: null for none.
+const keyOf = (row: unknown, path: string): string | null => { const v = resolve(row, path); return present(v) ? text(v) : null; };
+const eachOf = (item: Item | undefined, name: string): Verb | undefined => item?.verbs?.find(v => v.name === name);
+
+// A date, size or number offered as a grouping orders the rows instead, largest or newest first: a section
+// per value of one would be a section per row.
+const ORDERED: ReadonlySet<FieldKind> = new Set(['date', 'size', 'number']);
+function magnitude(v: unknown, kind: FieldKind): number {
+  const n = kind === 'date' ? new Date(typeof v === 'number' ? v : String(v)).getTime() : Number(v);
+  return Number.isNaN(n) ? -Infinity : n;
+}
+
+export class Resolver {
+  // One call per distinct tool and params for the life of a request: Loaded and Failed both read `plugin list`.
+  private readonly calls = new Map<string, Promise<unknown>>();
+  private readonly machine: MatbotMachine;
+  private readonly ctx: ToolContext;
+  private readonly panels: (name: string) => Panel | undefined;
+  private readonly base: Bindings;
+
+  constructor(machine: MatbotMachine, ctx: ToolContext, panels: (name: string) => Panel | undefined, context: ViewContext = {}) {
+    this.machine = machine;
+    this.ctx = ctx;
+    this.panels = panels;
+    this.base = {
+      runtime: CURRENT_RUNTIME,                           // the machine's, where plugins load: this process
+      ...(context.session !== undefined ? { session: context.session } : {}),
+      ...(context.profile !== undefined ? { profile: context.profile } : {}),
+    };
+  }
+
+  registered(tool: string): boolean { return this.machine.tools.resolve(tool) !== null; }
+  private groupShown(g: Group): boolean { return this.registered(g.list.tool); }
+  // `item`: a section's, whose verb `do: { each }` runs.
+  private verbShown(v: Verb | SectionVerb, item?: Item): boolean {
+    const d = v.do;
+    if (typeof d === 'string' || 'session' in d || 'file' in d) return true;
+    if ('each' in d) { const t = eachOf(item, d.each); return t !== undefined && this.verbShown(t); }
+    return this.registered(d.tool);
+  }
+  shown(p: Panel): boolean { return p.groups.some(g => this.groupShown(g)) || p.absent !== undefined; }
+
+  call(c: Call, b: Bindings): Promise<unknown> {
+    const params = bindParams(c.params ?? {}, b);
+    const key = c.tool + ' ' + JSON.stringify(params);
+    let p = this.calls.get(key);
+    if (!p) {
+      p = toolResult(invokeTool(this.machine, c.tool, params, this.ctx));
+      this.calls.set(key, p);
+    }
+    return p;
+  }
+
+  async rows(g: Group): Promise<unknown[]> {
+    const listed = resolve(await this.call(g.list, this.base), g.rows);
+    if (listed === undefined || listed === null) return [];
+    if (!Array.isArray(listed)) throw new Error(`${JSON.stringify(g.rows)} is not a list in this result`);
+    return g.when === undefined ? listed : listed.filter(r => holds(r, g.when, this.base));
+  }
+
+  /** A panel's top-level rows, for what a link counts and a choice offers. */
+  private async panelRows(name: string): Promise<{ row: unknown; item: Item }[]> {
+    const p = this.panels(name);
+    if (!p) return [];
+    const each = await Promise.all(p.groups.filter(g => this.groupShown(g)).map(g =>
+      this.rows(g).then(rs => rs.map(row => ({ row, item: g.item })), () => [])));
+    return each.flat();
+  }
+
+  // `group`: the path to section rows by, `''` for none. Absent, or one no shown group offers (the panel
+  // changed since it was chosen), the first offered: the view always comes back, saying which it used.
+  async view(panel: Panel, where?: Record<string, string>, group?: string): Promise<PanelView> {
+    const groups = panel.groups.map((g, i) => ({ g, i })).filter(({ g }) => this.groupShown(g));
+    const options: { path: string; label: string }[] = [];
+    for (const { g } of groups) for (const path of (g.by ?? []).map(byPath)) {
+      if (options.some(o => o.path === path)) continue;
+      const f = g.item.fields.find(x => x.path === path);
+      options.push({ path, label: f?.title ?? path, ...(f ? { kind: kindOf(f.as) } : {}) });
+    }
+    const current = group === '' ? null : options.some(o => o.path === group) ? group! : options[0]?.path ?? null;
+    const view: PanelView = {
+      name:   panel.name,
+      title:  panel.title ?? panel.name,
+      ...(panel.icon !== undefined ? { icon: panel.icon } : {}),
+      verbs:  await this.verbs((panel.verbs ?? []).map((v, i) => ({ v, ref: `verbs.${i}` }))),
+      groups: [],
+      ...(where !== undefined ? { where } : {}),
+      ...(options.length > 0 ? { grouping: { options, current } } : {}),
+    };
+    if (groups.length === 0 && panel.absent !== undefined) view.absent = panel.absent;
+    view.groups = await Promise.all(groups.map(async ({ g, i }): Promise<GroupView> => {
+      const label = g.label !== undefined ? { label: g.label } : {};
+      let rows: unknown[];
+      try { rows = await this.rows(g); }
+      catch (e) { return { ...label, rows: [], error: e instanceof Error ? e.message : String(e) }; }
+      const shown = where ? rows.filter(r => matches(r, where)) : rows;
+      const at = `groups.${i}.item`;
+      const j = current !== null ? (g.by ?? []).findIndex(b => byPath(b) === current) : -1;
+      const by = j >= 0 ? current! : undefined;
+      const entry = j >= 0 ? g.by![j] : undefined;
+      if (by === undefined) return { ...label, rows: await Promise.all(shown.map(r => this.row(g.item, r, at))) };
+      const field = g.item.fields.find(f => f.path === by);
+      const fieldKind = field ? kindOf(field.as) : undefined;
+      if (fieldKind !== undefined && ORDERED.has(fieldKind)) {
+        const ordered = shown.map(r => ({ r, n: present(resolve(r, by)) ? magnitude(resolve(r, by), fieldKind) : -Infinity }))
+          .sort((a, b) => b.n - a.n).map(x => x.r);
+        return { ...label, rows: await Promise.all(ordered.map(r => this.row(g.item, r, at))) };
+      }
+      // Each value its own section, in the order its first row comes; rows without one come last.
+      const parts = new Map<string | null, unknown[]>();
+      for (const r of shown) {
+        const key = keyOf(r, by);
+        let part = parts.get(key);
+        if (!part) { part = []; parts.set(key, part); }
+        part.push(r);
+      }
+      const none = parts.get(null);
+      parts.delete(null);
+      if (none) parts.set(null, none);
+      const kind = fieldKind !== undefined ? { kind: fieldKind } : {};
+      const sverbs = typeof entry === 'object' ? (entry.verbs ?? []).map((v, k) => ({ v, ref: `groups.${i}.by.${j}.verbs.${k}` })) : [];
+      const sections = await Promise.all([...parts].map(async ([key, part]) => ({
+        key, ...kind,
+        rows:  await Promise.all(part.map(r => this.row(g.item, r, at, by))),
+        verbs: await this.verbs(sverbs.filter(({ v }) => holds({ key, count: part.length }, v.when, this.base)), g.item),
+      })));
+      return { ...label, rows: [], sections };
+    }));
+    return view;
+  }
+
+  // `at`: where this item is in the panel, so a verb's ref leads back to it. `by`: the path a section heading
+  // shows, left out of the row.
+  private async row(item: Item, row: unknown, at: string, by?: string): Promise<RowView> {
+    const id = idOf(row, item);
+    const b: Bindings = { ...this.base, selected: id, row };
+    const fields: FieldView[] = [];
+    for (const f of item.fields) {
+      if (f.path === by) continue;
+      const v = resolve(row, f.path);
+      if (!present(v) || !holds(row, f.when, this.base)) continue;
+      const kind = kindOf(f.as);
+      const styles = stylesOf(f.as);
+      const title = f.title !== undefined ? { title: f.title } : {};
+      switch (kind) {
+        case 'badge':
+          for (const e of Array.isArray(v) ? v : [v]) fields.push({ kind, styles, value: typeof e === 'boolean' ? (f.title ?? f.path) : text(e), ...title });
+          break;
+        case 'code':
+          fields.push({ kind, styles, value: typeof v === 'object' ? JSON.stringify(v, null, 2) : String(v), ...title });
+          break;
+        case 'date': case 'size': case 'number':
+          fields.push({ kind, styles, value: typeof v === 'number' ? v : text(v), ...title });
+          break;
+        default:
+          fields.push({ kind, styles, value: text(v), ...title });
+      }
+    }
+    const verbs = await this.verbs((item.verbs ?? []).map((v, i) => ({ v, ref: `${at}.verbs.${i}` })).filter(({ v }) => holds(row, v.when, this.base)));
+    const links: LinkView[] = [];
+    for (const l of item.links ?? []) {
+      const target = this.panels(l.panel);
+      if (!target || !target.groups.some(g => this.groupShown(g))) continue;
+      const shownText = l.text ?? target.title ?? l.panel;
+      if (l.where) {
+        const where = Object.fromEntries(Object.entries(l.where).map(([p, v]) => [p, String(bindParams(v, b) ?? '')]));
+        const count = (await this.panelRows(l.panel)).filter(r => matches(r.row, where)).length;
+        links.push({ panel: l.panel, text: shownText, where, count });
+      } else {
+        const to = l.id !== undefined ? bindParams(l.id, b) : undefined;
+        links.push({ panel: l.panel, text: shownText, ...(to !== undefined && to !== null ? { id: String(to) } : {}) });
+      }
+    }
+    const kids = item.children ? resolve(row, item.children.rows) : undefined;
+    const children = item.children && Array.isArray(kids)
+      ? await Promise.all(kids.map(k => this.row(item.children!.item, k, `${at}.children.item`)))
+      : [];
+    return { id, fields, verbs, links, children };
+  }
+
+  // `ref`: the verb's place in the description, which `run` is given back. A verb run on each row asks the
+  // inputs of the item's verb it names, once for them all.
+  private async verbs(vs: { v: Verb | SectionVerb; ref: string }[], item?: Item): Promise<VerbView[]> {
+    const out: VerbView[] = [];
+    for (const { v, ref } of vs) {
+      if (!this.verbShown(v, item)) continue;
+      const asks = typeof v.do === 'object' && 'each' in v.do ? eachOf(item, v.do.each)?.input : v.input;
+      const input = asks ? await this.inputs(asks) : undefined;
+      const opens = typeof v.do === 'object' && 'session' in v.do ? 'session' as const
+        : typeof v.do === 'object' && 'file' in v.do ? 'file' as const
+        : v.url !== undefined ? 'url' as const : undefined;
+      out.push({
+        ref,
+        name: v.name,
+        ...(v.icon !== undefined ? { icon: v.icon } : {}),
+        ...(opens ? { opens } : {}),
+        ...(input ? { input } : {}),
+      });
+    }
+    return out;
+  }
+
+  private async inputs(input: NonNullable<Verb['input']>): Promise<Record<string, InputView>> {
+    const out: Record<string, InputView> = {};
+    for (const [name, inp] of Object.entries(input)) {
+      let choices: InputView['choices'];
+      if (Array.isArray(inp.choices)) choices = inp.choices.map(c => ({ value: c, text: c }));
+      else if (inp.choices) {
+        choices = (await this.panelRows(inp.choices.panel)).map(({ row, item }) => {
+          const value = idOf(row, item);
+          const lf = item.fields.find(f => kindOf(f.as) === 'label' && holds(row, f.when, this.base));
+          const l = lf ? resolve(row, lf.path) : undefined;
+          return { value, text: l == null ? value : String(l) };
+        });
+      }
+      out[name] = { prompt: inp.prompt, ...(choices ? { choices } : {}), ...(inp.default !== undefined ? { default: inp.default } : {}) };
+    }
+    return out;
+  }
+
+  /** Run the verb at `ref` in `panel`. A row's `$row` is read afresh, by listing the verb's group; so are a
+   *  section's rows, those with `key` among the rows the view's `where` showed. */
+  async run(panel: Panel, ref: string, req: {
+    selected?: string; input?: Record<string, string>; visible?: string[]; key?: string | null; where?: Record<string, string>;
+  }): Promise<RunOutcome> {
+    const section = /^groups\.(\d+)\.by\.(\d+)\.verbs\.\d+$/.exec(ref);
+    const g = section ? panel.groups[Number(section[1])] : undefined;
+    const entry = section ? g?.by?.[Number(section[2])] : undefined;
+    const verb = resolve(panel, ref) as Verb | SectionVerb | undefined;
+    if (!verb || typeof verb !== 'object' || typeof verb.name !== 'string' || verb.do === undefined || (section && typeof entry !== 'object'))
+      throw new Error(`No verb at ${JSON.stringify(ref)} in panel ${JSON.stringify(panel.name)}`);
+    if (!this.verbShown(verb, g?.item)) throw new Error(`${verb.name}: its tool is not registered`);
+    // Unbound, `$visible` would pass a tool no list at all, which a tool may read as "every one".
+    if (req.visible === undefined && uses(verb, 'visible')) throw new Error(`${verb.name}: no "visible" list of the rows shown`);
+    const b: Bindings = {
+      ...this.base,
+      ...(req.selected !== undefined ? { selected: req.selected } : {}),
+      ...(req.input !== undefined ? { input: req.input } : {}),
+      ...(req.visible !== undefined ? { visible: req.visible } : {}),
+    };
+    if (g && typeof entry === 'object') {
+      if (req.key === undefined) throw new Error(`${verb.name}: no "key" to say which section`);
+      b.key = req.key;
+      const each = typeof verb.do === 'object' && 'each' in verb.do ? eachOf(g.item, verb.do.each) : undefined;
+      if (each || uses(verb, 'rows')) {
+        const rows = (await this.rows(g)).filter(r => (!req.where || matches(r, req.where)) && keyOf(r, entry.path) === req.key);
+        if (each) return this.each(verb.name, each, g.item, rows, req.input);
+        b.rows = rows.map(r => idOf(r, g.item));
+      }
+    } else if (req.selected !== undefined && uses(verb, 'row')) {
+      const row = await this.findRow(panel, ref, req.selected);
+      if (row === undefined) throw new Error(`${verb.name}: no row ${JSON.stringify(req.selected)} any longer`);
+      b.row = row;
+    }
+    return this.perform(verb, b);
+  }
+
+  private async perform(verb: Verb | SectionVerb, b: Bindings): Promise<RunOutcome> {
+    const d = verb.do;
+    if (typeof d === 'string') return { kind: 'prompt', text: bindPrompt(d, b), ...('ephemeral' in verb && verb.ephemeral === true ? { ephemeral: true as const } : {}) };
+    if ('session' in d) {
+      const id = bindParams(d.session, b);
+      if (typeof id === 'string' && id) return { kind: 'session', id };
+      throw new Error('Nothing to open.');
+    }
+    if ('file' in d) {
+      const namespace = bindParams(d.file.namespace, b), name = bindParams(d.file.name, b);
+      if (typeof namespace === 'string' && namespace && typeof name === 'string' && name) return { kind: 'file', namespace, name };
+      throw new Error('Nothing to open.');
+    }
+    if ('each' in d) throw new Error(`${verb.name}: only a section's verb runs on each row`);
+    const result = await toolResult(invokeTool(this.machine, d.tool, bindParams(d.params ?? {}, b), this.ctx));
+    if (verb.url !== undefined) {
+      const url = resolve(result, verb.url);
+      if (typeof url === 'string' && url) return { kind: 'open', url };
+      throw new Error('Nothing to open.');
+    }
+    const shown = verb.result !== undefined ? resolve(result, verb.result) : undefined;
+    return { kind: 'done', ...(shown !== undefined ? { message: text(shown) } : {}) };
+  }
+
+  // One row at a time, so a gate asks of each in turn; a row that fails is reported and the rest still run.
+  // A row the verb's `when` would not offer it on is passed over.
+  private async each(name: string, target: Verb, item: Item, rows: unknown[], input?: Record<string, string>): Promise<RunOutcome> {
+    let done = 0, skipped = 0;
+    const failed: string[] = [];
+    for (const row of rows) {
+      if (!holds(row, target.when, this.base)) { skipped++; continue; }
+      const id = idOf(row, item);
+      try { await this.perform(target, { ...this.base, ...(input ? { input } : {}), selected: id, row }); done++; }
+      catch (e) { failed.push(`${id}: ${e instanceof Error ? e.message : String(e)}`); }
+    }
+    const counts = [`${done} done`, ...(skipped ? [`${skipped} passed over`] : []), ...(failed.length ? [`${failed.length} failed`] : [])];
+    return { kind: 'done', message: `${name}: ${counts.join(', ')}` + (failed.length ? '\n' + failed.join('\n') : '') };
+  }
+
+  private async findRow(panel: Panel, ref: string, id: string): Promise<unknown> {
+    const m = /^groups\.(\d+)\.item((?:\.children\.item)*)\./.exec(ref);
+    const g = m ? panel.groups[Number(m[1])] : undefined;
+    if (!m || !g) return undefined;
+    let level: { row: unknown; item: Item }[] = (await this.rows(g)).map(row => ({ row, item: g.item }));
+    for (let depth = m[2]!.length / '.children.item'.length; depth > 0; depth--) {
+      level = level.flatMap(({ row, item }) => {
+        const kids = item.children ? resolve(row, item.children.rows) : undefined;
+        return Array.isArray(kids) ? kids.map(k => ({ row: k, item: item.children!.item })) : [];
+      });
+    }
+    return level.find(({ row, item }) => idOf(row, item) === id)?.row;
+  }
+}
+
+function uses(v: Verb | SectionVerb, name: 'row' | 'rows' | 'visible'): boolean {
+  const strings: string[] = [];
+  const walk = (x: unknown): void => {
+    if (typeof x === 'string') strings.push(x);
+    else if (Array.isArray(x)) x.forEach(walk);
+    else if (x !== null && typeof x === 'object') Object.values(x).forEach(walk);
+  };
+  const d = v.do;
+  walk(typeof d === 'string' ? d : 'session' in d ? d.session : 'file' in d ? d.file : 'each' in d ? [] : d.params);
+  return strings.some(s => scan(s).tokens.some(t => t.name === name));
+}

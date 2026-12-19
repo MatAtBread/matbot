@@ -1,12 +1,17 @@
-import { PLUGIN_API_VERSION, StoreQueryError } from '@matatbread/matbot-plugin-api';
+import { ItemChangeKind, PLUGIN_API_VERSION, StoreQueryError, tryCurrentPrincipal } from '@matatbread/matbot-plugin-api';
 import type {
   FileMetaData, Filter, MatbotMachine, MatbotPluginSpec, SortSpec, StoreQuery, Tool, ToolContext, ToolContract, ToolExecutor,
   ToolResultOf,
 } from '@matatbread/matbot-plugin-api';
-import { MEDIA_NAMESPACE } from '@matatbread/matbot-core';
+import { describeMedia } from './panel.js';
+
+export { mediaPanel } from './panel.js';
 
 export interface MediaFile {
   id:         string;
+  // What the file store finds it by, as for any file: so a reader opens it without knowing how media is kept.
+  namespace?: string;
+  name:       string;
   mimeType:   string;
   size:       number;
   createdAt:  string;
@@ -34,13 +39,15 @@ declare module '@matatbread/matbot-plugin-api' {
 export const DEFAULT_LIMIT = 50;
 export const MAX_LIMIT     = 500;
 
+// Where core writes what a person attached: a name by convention, like a store's.
+const MEDIA_NAMESPACE = 'session-media';
 const NEWEST_FIRST: SortSpec[] = [{ field: 'createdAt', dir: 'desc' }];
 
-// The store's own name for a media file is its id on every backend, and its namespace is the one this tool
-// queries, so neither is reported; what the person called it is `originalName`.
+// What the person called it is `originalName`; `name` is the store's key, which is the id on every backend.
 function describe(m: FileMetaData): MediaFile {
   return {
-    id: m.id, mimeType: m.mimeType, size: m.size, createdAt: m.createdAt,
+    id: m.id, name: m.name, mimeType: m.mimeType, size: m.size, createdAt: m.createdAt,
+    ...(m.namespace !== undefined ? { namespace: m.namespace } : {}),
     ...(m.sessionId !== undefined ? { sessionId: m.sessionId } : {}),
     ...(m.messageId !== undefined ? { messageId: m.messageId } : {}),
     ...(m.allowed   !== undefined ? { allowed:   m.allowed   } : {}),
@@ -61,11 +68,7 @@ export function createMediaActionTool(services: MatbotMachine): Tool<ToolResultO
         yield { type: 'error', message: `Unknown action "${String(action)}". Expected: query, delete.`, failure: 'invalid' };
         return;
       }
-      const store = services.MediaStore;
-      if (store === undefined) {
-        yield { type: 'error', message: 'No media store is registered, so there is no session media.', failure: 'unavailable' };
-        return;
-      }
+      const store = services.FileStore;
       if (action === 'delete') {
         const { id } = rest as { id?: unknown };
         if (typeof id !== 'string' || id === '') {
@@ -80,6 +83,12 @@ export function createMediaActionTool(services: MatbotMachine): Tool<ToolResultO
           return;
         }
         await store.delete(id);
+        const principal = tryCurrentPrincipal();
+        services.Notifier.notify({
+          kind: ItemChangeKind, source: 'media', operation: 'deleted', namespace: 'files', id,
+          detail: { namespace: MEDIA_NAMESPACE, name: handle.name },
+          ...(principal !== undefined ? { principal } : {}),
+        });
         yield { type: 'result', value: { id } };
         return;
       }
@@ -167,9 +176,15 @@ carrying it may since have moved to another session, or been removed.
   };
 }
 
+let withdrawPanel: (() => void) | undefined;
+
 export const plugin: MatbotPluginSpec = {
   apiVersion: PLUGIN_API_VERSION,
   async setup(services) {
     services.tools.register(createMediaActionTool(services));
+    withdrawPanel = describeMedia(services);
+  },
+  async teardown() {
+    withdrawPanel?.();
   },
 };

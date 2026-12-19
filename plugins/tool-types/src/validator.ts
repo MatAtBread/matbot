@@ -1,4 +1,4 @@
-import type TS from 'typescript';
+import type { TS, Sync, Ast } from './ts.js';
 
 // Emits a pure-JS validator for a tool's params type, from the CHECKER'S RESOLVED TYPE rather than
 // from syntax. That distinction is the whole reason this is ~200 lines: conditionals, mapped types,
@@ -48,7 +48,7 @@ export function compileToolValidator(source: ValidatorSource): ToolValidator {
 
 /** Generate and compile in one step — {@link generateValidator} followed by {@link compileToolValidator}. */
 export function buildToolValidator(
-  ts: typeof TS, checker: TS.TypeChecker, root: TS.Type | readonly TS.Type[], location: TS.Node,
+  ts: TS, checker: Sync.Checker, root: Sync.Type | readonly Sync.Type[], location: Ast.Node,
   opts: { excessProperties?: 'allow' | 'reject' } = {},
 ): ToolValidator {
   return compileToolValidator(generateValidator(ts, checker, root, location, opts));
@@ -78,12 +78,13 @@ interface Check { expr: string; msg: string; reports: boolean }
  * tool gets ONE validator that dispatches on its discriminant.
  */
 export function generateValidator(
-  ts: typeof TS, checker: TS.TypeChecker, root: TS.Type | readonly TS.Type[], location: TS.Node,
+  ts: TS, checker: Sync.Checker, root: Sync.Type | readonly Sync.Type[], location: Ast.Node,
   opts: { excessProperties?: 'allow' | 'reject' } = {},
 ): ValidatorSource {
   const F = ts.TypeFlags;
   const reject = opts.excessProperties === 'reject';
-  const fns = new Map<TS.Type, string>();
+  // By id: the API hands back one object per type, but an id is what it promises to keep.
+  const fns = new Map<number, string>();
   const bodies: (string | null)[] = [];
   const warnings: string[] = [];
   let n = 0;
@@ -94,10 +95,10 @@ export function generateValidator(
   // because the reader is a model repairing its own call, or a developer looking at a 422. Same rule as
   // `access` above, so a key needing brackets in code gets them in the diagnostic too.
   const propPath = (k: string): string => /^[A-Za-z_$][\w$]*$/.test(k) ? `.${k}` : `[${lit(k)}]`;
-  const typeOfProp = (s: TS.Symbol): TS.Type =>
-    checker.getTypeOfSymbolAtLocation(s, s.valueDeclaration ?? location);
+  const typeOfProp = (s: Sync.Symbol): Sync.Type =>
+    checker.getTypeOfSymbolAtLocation(s, s.valueDeclaration?.resolve() ?? location);
 
-  function guard(t: TS.Type, where: string): void {
+  function guard(t: Sync.Type, where: string): void {
     if (t.getCallSignatures().length) throw new Unsupported(where, 'function type (not JSON-serializable)');
     // `JSON.stringify({ n: 1n })` throws `TypeError: Do not know how to serialize a BigInt`, so the
     // generator refusing here mirrors what the runtime would do anyway.
@@ -106,7 +107,7 @@ export function generateValidator(
     // `string & { __brand }`. Without this it reaches the object walker, which refuses it only by
     // accident (a `string` carries a numeric index signature) and reports a misleading reason.
     const PRIM = F.String | F.Number | F.Boolean | F.StringLiteral | F.NumberLiteral | F.BooleanLiteral | F.BigInt | F.ESSymbol;
-    if (t.isIntersection() && t.types.some(m => m.flags & PRIM)) {
+    if (t.isIntersectionType() && t.getTypes().some(m => m.flags & PRIM)) {
       throw new Unsupported(where, 'intersection with a primitive (a brand is not checkable at runtime)');
     }
     if (t.flags & F.TypeParameter) throw new Unsupported(where, 'unresolved type parameter');
@@ -114,7 +115,7 @@ export function generateValidator(
 
   // `toJSON()` wins outright: a Date is a string on the wire, not an object with no fields. Applies to
   // any type declaring one, so a hand-written `toJSON(): { v, ccy }` is handled without a special case.
-  function viaToJSON(t: TS.Type): TS.Type | undefined {
+  function viaToJSON(t: Sync.Type): Sync.Type | undefined {
     if (!(t.flags & F.Object)) return undefined;
     const tj = checker.getPropertyOfType(t, 'toJSON');
     if (!tj) return undefined;
@@ -122,39 +123,42 @@ export function generateValidator(
     const first = sigs[0];
     if (!first) return undefined;
     const ret = checker.getReturnTypeOfSignature(first);
-    return ret === t ? undefined : ret;
+    return ret.id === t.id ? undefined : ret;
   }
 
   // Properties `JSON.stringify` never emits, so a payload cannot carry them and a validator must not
   // require them: methods, accessors (non-enumerable on a prototype), and any property whose value is
   // a function, undefined or a symbol.
-  function isDropped(s: TS.Symbol, pt: TS.Type): boolean {
-    const d = s.valueDeclaration ?? s.declarations?.[0];
-    if (d && (ts.isMethodDeclaration(d) || ts.isMethodSignature(d) || ts.isGetAccessor(d) || ts.isSetAccessor(d))) return true;
+  const DROPPED_KINDS = new Set([ts.SyntaxKind.MethodDeclaration, ts.SyntaxKind.MethodSignature, ts.SyntaxKind.GetAccessor, ts.SyntaxKind.SetAccessor]);
+  function isDropped(s: Sync.Symbol, pt: Sync.Type): boolean {
+    // A declaration's kind is on its handle, so this needs no round trip for the node.
+    const d = s.valueDeclaration ?? s.declarations[0];
+    if (d !== undefined && DROPPED_KINDS.has(d.kind)) return true;
     if (pt.getCallSignatures().length) return true;
     return (pt.flags & (F.Undefined | F.Void | F.ESSymbol | F.UniqueESSymbol)) !== 0;
   }
 
-  function templateRegex(t: TS.TemplateLiteralType, where: string): string {
+  function templateRegex(t: Sync.TemplateLiteralType, where: string): string {
     const esc = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     let src = '^';
+    const types = t.getTypes();
     for (let i = 0; i < t.texts.length; i++) {
       src += esc(t.texts[i] ?? '');
-      const inner = t.types[i];
+      const inner = types[i];
       if (!inner) continue;
       if (inner.flags & F.String) src += '[\\s\\S]*';
       else if (inner.flags & F.Number) src += '-?\\d+(?:\\.\\d+)?';
-      else if (inner.isStringLiteral()) src += esc(inner.value);
+      else if (inner.isStringLiteralType()) src += esc(inner.value);
       else throw new Unsupported(where, 'template literal with an unsupported placeholder');
     }
     return `${src}$`;
   }
 
-  function check(t: TS.Type, v: string, p: string, where: string): Check {
+  function check(t: Sync.Type, v: string, p: string, where: string): Check {
     const projected = viaToJSON(t);
     if (projected) return check(projected, v, p, `${where} (via toJSON)`);
 
-    const sname = t.symbol?.name;
+    const sname = t.getSymbol()?.name;
     if (sname !== undefined && EMPTY_JSON.has(sname) && !checker.isArrayType(t)) {
       warnings.push(`${where || '<root>'}: ${sname} stringifies to {} — no state reaches the wire`);
       return { expr: `(typeof ${v} === 'object' && ${v} !== null && !Array.isArray(${v}))`, msg: `expected object (${sname} carries no JSON state)`, reports: false };
@@ -175,8 +179,8 @@ export function generateValidator(
     }
     if (t.flags & F.Null)                  return { expr: `${v} === null`, msg: 'expected null', reports: false };
     if (t.flags & (F.Undefined | F.Void))  return { expr: `${v} === undefined`, msg: 'expected undefined', reports: false };
-    if (t.isStringLiteral())               return { expr: `${v} === ${lit(t.value)}`, msg: `expected ${lit(t.value)}`, reports: false };
-    if (t.isNumberLiteral())               return { expr: `${v} === ${t.value}`, msg: `expected ${t.value}`, reports: false };
+    if (t.isStringLiteralType())           return { expr: `${v} === ${lit(t.value)}`, msg: `expected ${lit(t.value)}`, reports: false };
+    if (t.isNumberLiteralType())           return { expr: `${v} === ${t.value}`, msg: `expected ${t.value}`, reports: false };
     if (t.flags & F.BooleanLiteral) {
       const b = checker.typeToString(t) === 'true';
       return { expr: `${v} === ${b}`, msg: `expected ${b}`, reports: false };
@@ -185,14 +189,14 @@ export function generateValidator(
     // JSON carries neither NaN nor Infinity, so `Number.isFinite` is the honest check.
     if (t.flags & F.Number)                return { expr: `Number.isFinite(${v})`, msg: 'expected number', reports: false };
     if (t.flags & F.Boolean)               return { expr: `typeof ${v} === 'boolean'`, msg: 'expected boolean', reports: false };
-    if (t.flags & F.TemplateLiteral) {
-      const re = templateRegex(t as TS.TemplateLiteralType, where);
+    if (t.isTemplateLiteralType()) {
+      const re = templateRegex(t, where);
       return { expr: `(typeof ${v} === 'string' && /${re}/.test(${v}))`, msg: `expected string matching /${re}/`, reports: false };
     }
     return { expr: `${fnFor(t, where)}(${v}, ${p}, e)`, msg: '', reports: true };
   }
 
-  function member(t: TS.Type, v: string, p: string, where: string, ind: string): string {
+  function member(t: Sync.Type, v: string, p: string, where: string, ind: string): string {
     const c = check(t, v, p, where);
     if (c.expr === 'true') return `${ind}/* ${where}: unconstrained */`;
     return c.reports
@@ -202,7 +206,7 @@ export function generateValidator(
 
   // A property present in every arm with a distinct literal type: lets the union dispatch instead of
   // guess, so a failure is reported against the arm the caller MEANT rather than as "nothing matched".
-  function discriminantOf(arms: readonly TS.Type[]): { name: string; vals: (string | number)[] } | undefined {
+  function discriminantOf(arms: readonly Sync.Type[]): { name: string; vals: (string | number)[] } | undefined {
     // "object-like" must include Intersection, or a single `{ action: 'x' } & Omit<…>` arm defeats
     // discriminant dispatch for the WHOLE tool and every failure degrades to "no union member
     // matched" — which is exactly the error quality this dispatch exists to avoid.
@@ -216,7 +220,7 @@ export function generateValidator(
         const s = checker.getPropertyOfType(arm, s0.name);
         if (!s || (s.flags & ts.SymbolFlags.Optional)) { good = false; break; }
         const pt = typeOfProp(s);
-        if (pt.isStringLiteral() || pt.isNumberLiteral()) vals.push(pt.value);
+        if (pt.isStringLiteralType() || pt.isNumberLiteralType()) vals.push(pt.value);
         else { good = false; break; }
       }
       if (good && new Set(vals).size === arms.length) return { name: s0.name, vals };
@@ -224,11 +228,11 @@ export function generateValidator(
     return undefined;
   }
 
-  function fnFor(t: TS.Type, where: string): string {
-    const seen = fns.get(t);
+  function fnFor(t: Sync.Type, where: string): string {
+    const seen = fns.get(t.id);
     if (seen !== undefined) return seen;
     const name = `T${n++}`;
-    fns.set(t, name);                    // BEFORE the body: this is what makes recursion terminate
+    fns.set(t.id, name);                    // BEFORE the body: this is what makes recursion terminate
     bodies.push(null);
     const slot = bodies.length - 1;
     bodies[slot] = `function ${name}(v, p, e) {\n${bodyOf(t, where)}\n}`;
@@ -239,7 +243,7 @@ export function generateValidator(
 
   // Shared by a real union type and by a multi-action tool's arm LIST (which is a union in the
   // contract but reaches us as separate `ToolContract` type arguments, with no API to union them).
-  function unionBody(arms: readonly TS.Type[], where: string): string {
+  function unionBody(arms: readonly Sync.Type[], where: string): string {
     const disc = discriminantOf(arms);
     if (disc) {
       const cases = arms.map((a, i) => `    case ${lit(disc.vals[i])}: return ${fnFor(a, `${where}(${lit(disc.vals[i])})`)}(v, p, e);`).join('\n');
@@ -264,7 +268,7 @@ export function generateValidator(
   // exact, not a guess at which arm was meant. Without it, a call that invents a key (an `action` on a
   // tool that has none) is reported as whatever else that arm lacks, which sends the caller to fix the
   // arguments it did pass instead of the key it should not have.
-  function excessAcrossArms(arms: readonly TS.Type[]): string {
+  function excessAcrossArms(arms: readonly Sync.Type[]): string {
     const objectLike = F.Object | F.Intersection;
     if (!reject || !arms.every(a => (a.flags & objectLike) && !checker.getIndexInfoOfType(a, ts.IndexKind.String))) return '';
     const known = [...new Set(arms.flatMap(a => checker.getPropertiesOfType(a).map(s => s.name)))];
@@ -274,14 +278,14 @@ export function generateValidator(
          + `    if (excess) return false;\n  }\n`;
   }
 
-  function bodyOf(t: TS.Type, where: string): string {
-    if (t.isUnion()) return unionBody(t.types, where);
+  function bodyOf(t: Sync.Type, where: string): string {
+    if (t.isUnionType()) return unionBody(t.getTypes(), where);
     // An intersection carries `Intersection`, NOT `Object`, so it needs its own arm or it falls
     // through to the throw below — and `{ action: 'query' } & Omit<StoreQuery, 'immutable'>` is the
     // commonest real shape in this repo. `getPropertiesOfType` already merges the members.
-    if (t.isIntersection()) return objectBody(t, where);
-    if (checker.isArrayType(t)) {
-      const el = checker.getTypeArguments(t as TS.TypeReference)[0];
+    if (t.isIntersectionType()) return objectBody(t, where);
+    if (checker.isArrayType(t) && t.isTypeReference()) {
+      const el = checker.getTypeArguments(t)[0];
       if (!el) throw new Unsupported(where, 'array with no element type');
       const c = check(el, 'x', `p + '[' + i + ']'`, `${where}[]`);
       const inner = c.expr === 'true' ? ''
@@ -291,9 +295,9 @@ export function generateValidator(
            + `  for (let i = 0; i < v.length; i++) { const x = v[i];\n${inner}  }\n  return ok;`;
     }
 
-    if (checker.isTupleType(t)) {
-      const els = checker.getTypeArguments(t as TS.TypeReference);
-      const flags = (t as TS.TupleTypeReference).target.elementFlags;
+    if (t.isTupleType()) {
+      const els = checker.getTypeArguments(t);
+      const flags = t.getTarget().elementFlags;
       if (flags.some(f => f & ts.ElementFlags.Rest)) throw new Unsupported(where, 'rest element in a tuple');
       const min = els.filter((_, i) => (flags[i] ?? ts.ElementFlags.Required) & ts.ElementFlags.Required).length;
       const lines = els.map((el, i) => {
@@ -311,7 +315,7 @@ export function generateValidator(
     throw new Unsupported(where, `unhandled type ${checker.typeToString(t)}`);
   }
 
-  function objectBody(t: TS.Type, where: string): string {
+  function objectBody(t: Sync.Type, where: string): string {
     const props = checker.getPropertiesOfType(t);
     const strIdx = checker.getIndexInfoOfType(t, ts.IndexKind.String);
     const numIdx = checker.getIndexInfoOfType(t, ts.IndexKind.Number);
@@ -334,7 +338,7 @@ export function generateValidator(
       // produce an `undefined` VALUE, so for every other key `!== undefined` is an exact own-presence
       // test on a JSON payload.
       const needsHasOwn = PROTO_KEYS.has(s.name) || (pt.flags & F.Undefined) !== 0
-        || (pt.isUnion() && pt.types.some(m => m.flags & F.Undefined));
+        || (pt.isUnionType() && pt.getTypes().some(m => m.flags & F.Undefined));
       const present = needsHasOwn ? `Object.hasOwn(v, ${lit(s.name)})` : `${acc} !== undefined`;
       out += (s.flags & ts.SymbolFlags.Optional)
         ? `  if (${present}${needsHasOwn ? ` && ${acc} !== undefined` : ''}) {\n${body}\n  }\n`
@@ -342,7 +346,7 @@ export function generateValidator(
     }
 
     if (strIdx) {
-      const c = check(strIdx.type, 'x', `K(p, k)`, `${where}[string]`);
+      const c = check(strIdx.valueType, 'x', `K(p, k)`, `${where}[string]`);
       const skip = known.length ? `if (${lit(known)}.includes(k)) continue;\n    ` : '';
       const inner = c.expr === 'true' ? ''
         : c.reports ? `    if (!(${c.expr})) ok = false;\n`
@@ -355,8 +359,8 @@ export function generateValidator(
   }
 
   try {
-    const arms = Array.isArray(root) ? root as readonly TS.Type[] : undefined;
-    const single = arms === undefined ? root as TS.Type : arms.length === 1 ? arms[0] : undefined;
+    const arms = Array.isArray(root) ? root as readonly Sync.Type[] : undefined;
+    const single = arms === undefined ? root as Sync.Type : arms.length === 1 ? arms[0] : undefined;
     if (arms !== undefined && arms.length === 0) return { refused: 'contract declares no arms' };
 
     let rootCheck: Check;

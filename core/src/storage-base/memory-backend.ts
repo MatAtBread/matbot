@@ -8,7 +8,7 @@ interface MemoryFile { meta: FileMetaData; chunks: Uint8Array[] }
 
 /** A `FileStore` held in a `Map`. Ids follow the filesystem store: a named file's id IS its name, so a
  *  second put of that name replaces it; an anonymous one gets a fresh UUID. */
-export class MemoryFileStore implements ImplementationOf<'MediaStore'> {
+export class MemoryFileStore implements ImplementationOf<'FileStore'> {
   private readonly files = new Map<string, MemoryFile>();
 
   async put(

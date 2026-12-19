@@ -1,6 +1,6 @@
 import type {
   Session, Message, MessageContent, Principal, PromptFn, PipelineEvent,
-  Store, ToolRegistry, SystemContextRegistry, Vault, FileStore, MediaStore, UserContent, Tool,
+  Store, ToolRegistry, SystemContextRegistry, Vault, FileStore, UserContent, Tool,
   ProviderAdapter, ProviderConfig, SessionRunner, SessionView, SubmittedView, OpenOpts, SubmitOpenOpts,
   SteeringPolicy, SteeringDecision, PermissionGate, FormField, SessionStatusReport, TurnEntry,
   ResultDetail, DetachOpts, DetachRequest, Notifier,
@@ -37,10 +37,6 @@ export interface SessionRunnerDeps {
   // disposed (queue vs interrupt) and supplies an interrupt's continuation nudge. Absent ⇒ the runner's
   // own defaults (DEFAULT_STEERING_POLICY / DEFAULT_STEER_NUDGE).
   steeringPolicy?: () => SteeringPolicy | undefined;
-  // Resolved live (a host registers its boot default, a plugin may replace it): where a submission's
-  // by-value media is written at the boundary, and where the runner reads it back from. Absent ⇒ an
-  // attachment is refused with a reason and a stored `file-ref` degrades to the converters' text note.
-  mediaStore?:     () => MediaStore | undefined;
   // Resolved live (the host boots a default, a plugin may replace it): the installation's permission
   // policy, consulted by `ctx.gate` at every privileged tool call. Absent ⇒ the asking default, which
   // is what the host boots with anyway.
@@ -51,9 +47,14 @@ export interface SessionRunnerDeps {
   notifier?:       () => Notifier | undefined;
   systemContext?:  SystemContextRegistry;
   vault?:          Vault;
+  // Handed to tools, and where a submission's by-value media is written at the boundary (namespace
+  // `session-media`) and read back from. Absent ⇒ an attachment is refused with a reason and a stored
+  // `file-ref` degrades to the converters' text note.
   files?:          FileStore;
   // Only for a runner over a store the machine's appender cannot reach — see `MatbotRuntime.ephemeral`.
   appender?:       SessionAppender;
+  // Only for a transient ephemeral run's runner: its sessions are made for it (`PermissionContext.transient`).
+  transient?:      true;
   // Set only for a parallel turn's runner, whose whole life falls inside the hold of the pump that
   // admitted it (that pump waits for its parallel turns before it releases). So this runner's pump takes
   // no hold of its own. Taking one would gain nothing, since nothing deferred can land while the outer
@@ -432,7 +433,6 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
             // inputSchema (no contract) are left as-is; absent ToolTypeIndex (browser) ⇒ plain descriptions.
             const wire = await deps.toolTypeIndex?.()?.wireContracts();
             const toolPresenter = deps.toolPresenter?.();
-            const mediaStore    = deps.mediaStore?.();
             const permissionGate = deps.permissionGate?.();
             const toolMap = deps.tools !== undefined
               ? new Map<string, Tool>(deps.tools.list().map(t => {
@@ -475,7 +475,7 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
                   ...(deps.workdir       !== undefined ? { workdir:       deps.workdir       } : {}),
                   ...(deps.files         !== undefined ? { files:         deps.files         } : {}),
                   ...(deps.appender      !== undefined ? { appender:      deps.appender      } : {}),
-                  ...(mediaStore         !== undefined ? { mediaStore                        } : {}),
+                  ...(deps.transient     !== undefined ? { transient:     deps.transient     } : {}),
                   ...(permissionGate     !== undefined ? { permissionGate                    } : {}),
                   ...(deps.vault         !== undefined ? { vault:         deps.vault         } : {}),
                   ...(head.prompt        !== undefined ? { prompt:        head.prompt        } : {}),
@@ -980,13 +980,13 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
     const steerTarget = s.runningTraceId;
 
     // The media boundary, before anything else this submission touches: by-value attachments are
-    // written through the MediaStore and become `file-ref`s here, so nothing downstream — the
+    // written to the FileStore and become `file-ref`s here, so nothing downstream — the
     // steering classifier, the `queued`/`steer` events, the persisted user message — ever sees
     // bytes. One place, and every frontend inherits it, which is what lets Telegram (where bytes
     // arrive WITH the message and there is no upload-in-advance leg) work with no code of its own.
     // Throws MediaRejectedError on a refusal; nothing is enqueued, so the caller has nothing to
     // undo — it just tells the user which file and why.
-    const content = await ingestMedia(opts.content, opts.sessionId, deps.mediaStore?.());
+    const content = await ingestMedia(opts.content, opts.sessionId, deps.files, deps.notifier?.());
 
     // Decide interrupt vs queue for a submission arriving mid-turn. Steering is only meaningful
     // while a turn is running; with nothing running it enqueues and runs next regardless of mode.

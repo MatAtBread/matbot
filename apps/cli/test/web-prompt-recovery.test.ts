@@ -77,7 +77,8 @@ function boot(tool: Tool | Tool[], pick?: (text: string) => string) {
     name: 'fake',
     async health() { return { ok: true } as never; },
     complete(messages): AsyncIterable<CompletionEvent> {
-      const answered = messages[messages.length - 1]?.content.some(c => c.type === 'tool-result') ?? false;
+      // Markers are the adapter's to elide, and a fake adapter sees them.
+      const answered = messages.filter(m => m.role !== 'marker').at(-1)?.content.some(c => c.type === 'tool-result') ?? false;
       const asked = messages.findLast(m => m.role === 'user')?.content
         .map(c => c.type === 'text' ? c.text : '').join(' ') ?? '';
       const name = pick?.(asked) ?? tools[0]!.name;

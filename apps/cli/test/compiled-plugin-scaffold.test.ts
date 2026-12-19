@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { checkProjectDir } from '@matatbread/matbot-tool-types';
 import { writePluginScaffold, hostPluginApiDir } from '@matatbread/matbot-tool-skill-compiler';
+import { pathToFileURL } from 'node:url';
+import { DIR_LINK } from './fixtures/dir-link.ts';
 
 // The compiler builds into `<configDir>/.compiled-plugins/<tool>`, and used to assume `<configDir>` was
 // the root of a matbot SOURCE CHECKOUT: the tsconfig extended `<configDir>/tsconfig.base.json` and the
@@ -37,7 +39,7 @@ test('a plugin built outside a source checkout typechecks and can resolve plugin
 
     // The typecheck resolving is not enough on its own: the same link is what Node resolves through at
     // load time, so the plugin has to actually import.
-    const mod = await import(join(buildDir, 'src', 'index.ts')) as { plugin?: { apiVersion?: string } };
+    const mod = await import(pathToFileURL(join(buildDir, 'src', 'index.ts')).href) as { plugin?: { apiVersion?: string } };
     assert.equal(typeof mod.plugin?.apiVersion, 'string', 'the built plugin must import at runtime too');
   } finally {
     await cleanup();
@@ -74,7 +76,7 @@ test('a dangling link left by an earlier build is replaced, not kept', async () 
   try {
     const linkDir = join(buildDir, 'node_modules', '@matatbread');
     await mkdir(linkDir, { recursive: true });
-    await symlink(join(configDir, 'plugin-api'), join(linkDir, 'matbot-plugin-api'));   // what the old code wrote
+    await symlink(join(configDir, 'plugin-api'), join(linkDir, 'matbot-plugin-api'), DIR_LINK);   // what the old code wrote
 
     await writePluginScaffold({ buildDir, configDir, pkgName: '@local/compiled-demo', toolContractsDts: '' });
     await writeFile(join(buildDir, 'src', 'index.ts'), VALID);
