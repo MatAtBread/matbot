@@ -44,14 +44,22 @@ export interface Group<C extends Call = Call> {
   list:   C;
   rows:   Path;
   when?:  Cond;                   // a row is in the group only when this holds of it
-  by?:    (Path | GroupBy<C>)[];  // what the rows can be grouped by, a section per value (a date, size or
-                                  // number: ordered by, largest first); the first is the default
+  by?:    (Path | GroupBy<C> | GroupByKeys<C>)[];  // what the rows can be grouped by, a section per value (a
+                                  // date, size or number: ordered by, largest first); the first is the default
   item:   Item<C>;
 }
 
 /** A grouping with verbs for each of its sections. A date, size or number makes no sections, so has none. */
 export interface GroupBy<C extends Call = Call> {
   path:   Path;
+  verbs?: SectionVerb<C>[];
+}
+
+/** A grouping by each key of the object at `keys` that any row listed has, labelled with the key: for rows
+ *  whose objects differ in shape, as a permission's subject, whose parts are the gate's own. A row without
+ *  the key is in the section without one. */
+export interface GroupByKeys<C extends Call = Call> {
+  keys:   Path;
   verbs?: SectionVerb<C>[];
 }
 

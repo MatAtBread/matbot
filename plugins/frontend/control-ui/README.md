@@ -121,14 +121,19 @@ interface Group {
   list:   Call;                  // always a tool call: its result is parsed
   rows:   Path;                  // the array in the result ("" = the result itself)
   when?:  Cond;                  // a row is in the group only when this holds of it
-  by?:    (Path | GroupBy)[];    // what the rows can be grouped by, a section per value (a date, size or number
-                                 // field orders them instead, largest first); the first is the default
+  by?:    (Path | GroupBy | GroupByKeys)[];  // what the rows can be grouped by, a section per value (a date,
+                                 // size or number field orders them instead, largest first); the first is the default
   item:   Item;
 }
 
 interface GroupBy {              // a grouping, with verbs for each of its sections; "path" is { path: "path" }
   path:   Path;
   verbs?: SectionVerb[];         // section verbs: none for a date, size or number, which makes no sections
+}
+
+interface GroupByKeys {          // a grouping per key of the object at "keys" that any row listed has, labelled
+  keys:   Path;                  // with the key (or the title of a field at keys.<key>): for objects that differ
+  verbs?: SectionVerb[];         // in shape from row to row, as a permission's subject parts
 }
 
 interface Item {
@@ -335,6 +340,7 @@ the class names are what to restyle.
 ```
  ┌──┬─────────────────────────────────────┐
  │💬│ PLUGINS                    [+] [⚙]  │  heading: title, panel verbs
+ │📖│ [Filter                           ] │  the filter box: frontend-web's, not a slot
  │📖│ ( invoke.tool = bash  × )           │  filter chip, when opened through a where-link
  │🔌│ Reloaded.                           │  status: the last verb's result or error
  │🛡│ LOADED                              │  group label
@@ -359,6 +365,7 @@ the class names are what to restyle.
 | a group's failure | Its message in red, in place of its rows. | `.cp-status.error` |
 | `verbs[].result`, a failure | A status line under the heading, until the next verb or until another view is chosen. | `.cp-status` |
 | `refresh` | Redraws the open panel only. A panel not open is listed afresh when opened. | |
+| *the filter box* | Not a slot: frontend-web filters the rows it drew, as it does Conversations and Skills, calling nothing. Every word typed must appear in a row's fields (its tooltip text and code included), or in a row, section or group label it is inside; a row closed over a match is opened. Kept per panel while the page is open; a link into the panel clears it. `$visible` is the rows it leaves. "None match." when it leaves none. | `.sidebar-search` |
 
 ### A row
 

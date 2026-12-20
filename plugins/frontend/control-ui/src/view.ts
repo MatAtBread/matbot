@@ -2,7 +2,7 @@ import { CURRENT_RUNTIME, invokeTool, toolResult } from '@matatbread/matbot-plug
 import type { MatbotMachine, ToolContext } from '@matatbread/matbot-plugin-api';
 import { bindParams, bindPrompt, holds, resolve, scan, type Bindings } from './syntax.js';
 import type {
-  Call, FieldKind, FieldStyle, FieldView, Group, GroupBy, GroupView, InputView, Item, LinkView, Panel, PanelView,
+  Call, FieldKind, FieldStyle, FieldView, Group, GroupBy, GroupByKeys, GroupView, InputView, Item, LinkView, Panel, PanelView,
   RowView, RunOutcome, SectionVerb, VerbView, ViewContext, Verb,
 } from './types.js';
 
@@ -22,7 +22,24 @@ const present = (v: unknown): boolean => v !== undefined && v !== null && v !== 
 const idOf = (row: unknown, item: Item): string => { const v = resolve(row, item.id); return v == null ? '' : String(v); };
 const matches = (row: unknown, where: Record<string, string>): boolean =>
   Object.entries(where).every(([p, v]) => String(resolve(row, p) ?? '') === String(v ?? ''));
-const byPath = (b: string | GroupBy): string => typeof b === 'string' ? b : b.path;
+const isKeys = (b: string | GroupBy | GroupByKeys): b is GroupByKeys => typeof b === 'object' && 'keys' in b;
+// A key a path can name: one segment.
+const isKey = (k: string): boolean => k !== '' && !/[.[\]\s$]/.test(k);
+
+/** A grouping a group offers: its `by` entry `j`, and for a `keys` entry the key. */
+interface Offer { path: string; j: number; key?: string }
+// Each `by` entry's path, or for a `keys` entry one per key any row has there, in order of name.
+function offers(g: Group, rows: unknown[]): Offer[] {
+  return (g.by ?? []).flatMap((b, j): Offer[] => {
+    if (!isKeys(b)) return [{ path: typeof b === 'string' ? b : b.path, j }];
+    const keys = new Set<string>();
+    for (const r of rows) {
+      const o = resolve(r, b.keys);
+      if (o !== null && typeof o === 'object' && !Array.isArray(o)) for (const k of Object.keys(o)) if (isKey(k)) keys.add(k);
+    }
+    return [...keys].sort().map(key => ({ path: `${b.keys}.${key}`, j, key }));
+  });
+}
 // The section a row falls in when grouped by `path`: null for none.
 const keyOf = (row: unknown, path: string): string | null => { const v = resolve(row, path); return present(v) ? text(v) : null; };
 const eachOf = (item: Item | undefined, name: string): Verb | undefined => item?.verbs?.find(v => v.name === name);
@@ -96,11 +113,14 @@ export class Resolver {
   // changed since it was chosen), the first offered: the view always comes back, saying which it used.
   async view(panel: Panel, where?: Record<string, string>, group?: string): Promise<PanelView> {
     const groups = panel.groups.map((g, i) => ({ g, i })).filter(({ g }) => this.groupShown(g));
+    // A `keys` grouping is offered per key the rows have, so those groups are listed first (once: calls are kept).
+    const offered = new Map<Group, Offer[]>(await Promise.all(groups.map(async ({ g }) =>
+      [g, offers(g, g.by?.some(isKeys) ? await this.rows(g).catch(() => []) : [])] as const)));
     const options: { path: string; label: string }[] = [];
-    for (const { g } of groups) for (const path of (g.by ?? []).map(byPath)) {
+    for (const { g } of groups) for (const { path, key } of offered.get(g) ?? []) {
       if (options.some(o => o.path === path)) continue;
       const f = g.item.fields.find(x => x.path === path);
-      options.push({ path, label: f?.title ?? path, ...(f ? { kind: kindOf(f.as) } : {}) });
+      options.push({ path, label: f?.title ?? key ?? path, ...(f ? { kind: kindOf(f.as) } : {}) });
     }
     const current = group === '' ? null : options.some(o => o.path === group) ? group! : options[0]?.path ?? null;
     const view: PanelView = {
@@ -120,10 +140,10 @@ export class Resolver {
       catch (e) { return { ...label, rows: [], error: e instanceof Error ? e.message : String(e) }; }
       const shown = where ? rows.filter(r => matches(r, where)) : rows;
       const at = `groups.${i}.item`;
-      const j = current !== null ? (g.by ?? []).findIndex(b => byPath(b) === current) : -1;
-      const by = j >= 0 ? current! : undefined;
-      const entry = j >= 0 ? g.by![j] : undefined;
-      if (by === undefined) return { ...label, rows: await Promise.all(shown.map(r => this.row(g.item, r, at))) };
+      const offer = current !== null ? offered.get(g)?.find(o => o.path === current) : undefined;
+      if (!offer) return { ...label, rows: await Promise.all(shown.map(r => this.row(g.item, r, at))) };
+      const by = offer.path;
+      const entry = g.by![offer.j];
       const field = g.item.fields.find(f => f.path === by);
       const fieldKind = field ? kindOf(field.as) : undefined;
       if (fieldKind !== undefined && ORDERED.has(fieldKind)) {
@@ -143,7 +163,9 @@ export class Resolver {
       parts.delete(null);
       if (none) parts.set(null, none);
       const kind = fieldKind !== undefined ? { kind: fieldKind } : {};
-      const sverbs = typeof entry === 'object' ? (entry.verbs ?? []).map((v, k) => ({ v, ref: `groups.${i}.by.${j}.verbs.${k}` })) : [];
+      // A `keys` grouping's verb carries its key in the ref, so `run` finds the same sections.
+      const sat = `groups.${i}.by.${offer.j}` + (offer.key !== undefined ? `.key.${offer.key}` : '');
+      const sverbs = typeof entry === 'object' ? (entry.verbs ?? []).map((v, k) => ({ v, ref: `${sat}.verbs.${k}` })) : [];
       const sections = await Promise.all([...parts].map(async ([key, part]) => ({
         key, ...kind,
         rows:  await Promise.all(part.map(r => this.row(g.item, r, at, by))),
@@ -248,11 +270,16 @@ export class Resolver {
   async run(panel: Panel, ref: string, req: {
     selected?: string; input?: Record<string, string>; visible?: string[]; key?: string | null; where?: Record<string, string>;
   }): Promise<RunOutcome> {
-    const section = /^groups\.(\d+)\.by\.(\d+)\.verbs\.\d+$/.exec(ref);
+    const section = /^groups\.(\d+)\.by\.(\d+)(?:\.key\.([^.]+))?\.verbs\.(\d+)$/.exec(ref);
     const g = section ? panel.groups[Number(section[1])] : undefined;
     const entry = section ? g?.by?.[Number(section[2])] : undefined;
-    const verb = resolve(panel, ref) as Verb | SectionVerb | undefined;
-    if (!verb || typeof verb !== 'object' || typeof verb.name !== 'string' || verb.do === undefined || (section && typeof entry !== 'object'))
+    const key = section?.[3];
+    // The path the sections were made by: a `keys` entry's names the key, which only its ref says.
+    const sectionPath = typeof entry !== 'object' ? undefined
+      : isKeys(entry) ? (key !== undefined && isKey(key) ? `${entry.keys}.${key}` : undefined)
+      : key === undefined ? entry.path : undefined;
+    const verb = (section ? typeof entry === 'object' ? entry.verbs?.[Number(section[4])] : undefined : resolve(panel, ref)) as Verb | SectionVerb | undefined;
+    if (!verb || typeof verb !== 'object' || typeof verb.name !== 'string' || verb.do === undefined || (section && sectionPath === undefined))
       throw new Error(`No verb at ${JSON.stringify(ref)} in panel ${JSON.stringify(panel.name)}`);
     if (!this.verbShown(verb, g?.item)) throw new Error(`${verb.name}: its tool is not registered`);
     // Unbound, `$visible` would pass a tool no list at all, which a tool may read as "every one".
@@ -263,12 +290,12 @@ export class Resolver {
       ...(req.input !== undefined ? { input: req.input } : {}),
       ...(req.visible !== undefined ? { visible: req.visible } : {}),
     };
-    if (g && typeof entry === 'object') {
+    if (g && sectionPath !== undefined) {
       if (req.key === undefined) throw new Error(`${verb.name}: no "key" to say which section`);
       b.key = req.key;
       const each = typeof verb.do === 'object' && 'each' in verb.do ? eachOf(g.item, verb.do.each) : undefined;
       if (each || uses(verb, 'rows')) {
-        const rows = (await this.rows(g)).filter(r => (!req.where || matches(r, req.where)) && keyOf(r, entry.path) === req.key);
+        const rows = (await this.rows(g)).filter(r => (!req.where || matches(r, req.where)) && keyOf(r, sectionPath) === req.key);
         if (each) return this.each(verb.name, each, g.item, rows, req.input);
         b.rows = rows.map(r => idOf(r, g.item));
       }

@@ -303,6 +303,57 @@ test('control-ui: a grouping\'s verbs act on each section: by its key, its rows,
   assert.match(String(err.message ?? err), /no "key"/);
 });
 
+test('control-ui: a keys grouping offers one per key the rows have, and its section verbs find the same sections', async () => {
+  const { m, reg } = machine({ Vault: {} });
+  await plugin.setup!(m);
+  const ui = (m as unknown as { FrontendControlUI: FrontendControlUI }).FrontendControlUI;
+  const tool = (name: string, run: (p: Record<string, unknown>) => unknown): void => reg.set(name, {
+    name, description: '', inputSchema: { type: 'object' },
+    executor: { async *execute(p) { yield { type: 'result', value: run(p as Record<string, unknown>) }; } },
+  });
+  const entries = [
+    { id: 'a', gate: 'connect', subject: { function: 'f', origin: 'https://x' } },
+    { id: 'b', gate: 'connect', subject: { function: 'g', origin: 'https://x' } },
+    { id: 'c', gate: 'read',    subject: { path: '/tmp/', 'a.b': 1 } },
+    { id: 'd', gate: 'read',    subject: {} },
+  ];
+  tool('things', () => ({ entries }));
+  tool('bulk', p => ({ said: `${(p.ids as string[]).join(',')} in ${String(p.key)}` }));
+  const verbs = [{ name: 'Bulk', do: { tool: 'bulk', params: { ids: '$rows', key: '$key' } }, result: 'said' }];
+  ui.register({
+    name: 'things',
+    groups: [{ list: { tool: 'things' }, rows: 'entries', by: ['gate', { keys: 'subject', verbs }],
+      item: { id: 'id', fields: [{ path: 'gate', as: 'label' }, { path: 'subject.path', as: 'id', title: 'Path' }] } }],
+  } as Panel);
+  const exec = async (req: Record<string, unknown>): Promise<unknown> => {
+    let last: unknown;
+    for await (const e of reg.get('control_ui')!.executor.execute(req, { session: { id: 's1' }, signal: new AbortController().signal } as never)) last = e;
+    return (last as { value?: unknown; message?: string }).value ?? last;
+  };
+  const view = await exec({ action: 'view', panel: 'things' }) as PanelView;
+  assert.deepEqual(view.grouping, { current: 'gate', options: [
+    { path: 'gate', label: 'gate', kind: 'label' },
+    { path: 'subject.function', label: 'function' },
+    { path: 'subject.origin', label: 'origin' },
+    { path: 'subject.path', label: 'Path', kind: 'id' },
+  ] }, 'one per key any row has, by name, labelled with the key or its field\'s title; a key no path can name is passed over');
+  const byOrigin = await exec({ action: 'view', panel: 'things', group: 'subject.origin' }) as PanelView;
+  const sections = byOrigin.groups[0]!.sections!;
+  assert.deepEqual(sections.map(s => [s.key, s.rows.map(r => r.id)]), [['https://x', ['a', 'b']], [null, ['c', 'd']]],
+    'a row without the key is in the section without one');
+  assert.deepEqual(sections[0]!.verbs, [{ ref: 'groups.0.by.1.key.origin.verbs.0', name: 'Bulk' }], 'the ref carries the key');
+  assert.deepEqual(await exec({ action: 'run', panel: 'things', verb: 'groups.0.by.1.key.origin.verbs.0', key: 'https://x' }),
+    { kind: 'done', message: 'a,b in https://x' });
+  assert.deepEqual(await exec({ action: 'run', panel: 'things', verb: 'groups.0.by.1.key.function.verbs.0', key: 'g' }),
+    { kind: 'done', message: 'b in g' });
+  for (const verb of ['groups.0.by.1.verbs.0', 'groups.0.by.0.key.origin.verbs.0']) {
+    const err = await exec({ action: 'run', panel: 'things', verb, key: 'x' }) as { message?: string };
+    assert.match(String(err.message ?? err), /No verb at/, `${verb}: a keys grouping's ref names a key, and only its ref does`);
+  }
+  assert.deepEqual(at(panel({ groups: [{ list: { tool: 't' }, rows: '', item, by: [{ keys: '' }, { keys: 's', path: 'p' }, { keys: 's', verbs: [{ name: 'x' }] }] }] })),
+    ['groups.0.by.0.keys', 'groups.0.by.1', 'groups.0.by.2.verbs.0']);
+});
+
 test('control-ui: the structure check names each problem where it is', () => {
   assert.deepEqual(at(panel()), []);
   assert.deepEqual(at({ name: 'p', groups: [] }), ['groups']);

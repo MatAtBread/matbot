@@ -85,6 +85,19 @@ churn and less likely to affect a consumer who doesn't use them.
   migrated.
 - **`function-runner-node`**, **`telegram`**, **`browser`**, the CLI's `plugin` and `provider` tools, and
   **`control-ui`**'s gate panel move to full gate ids and parts subjects.
+- **`frontend-web`: a filter box over every sidebar list**: Conversations, Skills and each described panel.
+  It filters what the page drew, calling nothing. Every word typed must appear; a word found in a row counts
+  for the rows inside it, so `bash exec` finds the `exec` tool under the `bash` plugin. A panel row is
+  searched by all its fields, including the tooltip's text and the code drawn only when it is open, and a row
+  closed over a match is opened to show it. A section or group label that matches shows all its rows. Each
+  view keeps its filter while the page is open, a link into a panel clears that panel's filter, and a verb
+  given `$visible` gets only the rows the filter leaves.
+- **`control-ui`: a grouping by each key of an object, `{ keys: '<path>', verbs? }` in a group's `by`**, for rows
+  whose objects differ in shape. The view offers one grouping per key any listed row has there, by name,
+  labelled with the key (or the title of a field at `<path>.<key>`); a row without the key is in the section
+  without one. A section verb's ref names the key (`groups.0.by.2.key.origin.verbs.0`), so `run` finds the same
+  sections and no frontend changes. The Permissions panel groups by each part its answers' subjects name
+  (`function`, `origin`, `path`, `caller`…) after gate and effect, each section with Clear all.
 
 ## 0.6.1
 

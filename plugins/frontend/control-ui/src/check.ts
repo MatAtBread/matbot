@@ -196,13 +196,19 @@ class Checker {
       this.path(g, 'rows', ga, true, true);
       this.cond(g, ga);
       if (g.by !== undefined) {
-        if (!Array.isArray(g.by) || g.by.length === 0) this.fail(`${ga}.by`, 'must be a list of paths, or { path, verbs }, to group by, the first the default');
+        if (!Array.isArray(g.by) || g.by.length === 0) this.fail(`${ga}.by`, 'must be a list of paths, { path, verbs } or { keys, verbs }, to group by, the first the default');
         else g.by.forEach((b: unknown, j) => {
           const ba = `${ga}.by.${j}`;
-          const path = typeof b === 'string' ? b : isRec(b) ? b.path : undefined;
-          if (typeof path !== 'string' || path === '' || !validPath(path)) { this.fail(ba, 'must be a path, or { path, verbs }'); return; }
-          if (!isRec(b) || b.verbs === undefined) return;
           const item = isRec(g.item) ? g.item : {};
+          if (isRec(b) && b.keys !== undefined) {
+            if (b.path !== undefined) this.fail(ba, 'groups by a path or by the keys at one, not both');
+            else if (typeof b.keys !== 'string' || b.keys === '' || !validPath(b.keys)) this.fail(`${ba}.keys`, 'must be the path of an object');
+            else if (b.verbs !== undefined) this.list(b.verbs, `${ba}.verbs`, (x, a) => this.verb(x, a, SECTION, item));
+            return;
+          }
+          const path = typeof b === 'string' ? b : isRec(b) ? b.path : undefined;
+          if (typeof path !== 'string' || path === '' || !validPath(path)) { this.fail(ba, 'must be a path, { path, verbs } or { keys, verbs }'); return; }
+          if (!isRec(b) || b.verbs === undefined) return;
           const field = Array.isArray(item.fields) ? item.fields.find(f => isRec(f) && f.path === path) : undefined;
           if (isRec(field) && ORDERED.has(kindOf(field.as) as string)) this.fail(`${ba}.verbs`, 'a date, size or number orders the rows into no sections, so has no verbs');
           else this.list(b.verbs, `${ba}.verbs`, (x, a) => this.verb(x, a, SECTION, item));
