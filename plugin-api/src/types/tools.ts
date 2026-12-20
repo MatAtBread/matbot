@@ -261,6 +261,13 @@ export interface ToolContext {
    * ({@link PermissionContext.callers}). Absent ⇒ a door that states none.
    */
   callStack?:  readonly CallFrame[];
+  /**
+   * The turn this call is made in (its `traceId`), stated by the runner and forwarded, like
+   * {@link callStack}, by a tool handing its context to {@link invokeTool}: a callee's gate holds and reads
+   * "for this turn" answers against it ({@link PermissionContext.turn}). Without it a tool a function body
+   * calls was never offered that lifetime. Absent ⇒ no turn makes the call.
+   */
+  turn?:       string;
   /** Prompt the user for input. The host provides a readline or form implementation. */
   prompt:      PromptFn;
   /**

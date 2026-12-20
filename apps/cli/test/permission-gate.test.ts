@@ -1488,3 +1488,35 @@ test('invokeTool hands a callee the stack, and its gate the callers, a turn tool
   for await (const _ of invokeTool(machine, 'mine', {}, { session, signal: new AbortController().signal, turnTools })) { /* drain */ }
   assert.deepEqual(contexts[1]?.callers, [{ tool: 'mine', session: session.id }]);
 });
+
+// A tool a function body calls is reached through invokeTool, which bound its gate with no turn: "for this turn"
+// was never offered there, and the same act was asked on every call.
+test('invokeTool carries the turn down, so a callee\'s "for this turn" answer holds for the rest of that turn', async () => {
+  const { gate } = policy();
+  const tool = (name: string, body: (ctx: Parameters<Tool['executor']['execute']>[1]) => AsyncIterable<never>): Tool =>
+    ({ name, description: name, inputSchema: { type: 'object' }, pluginName: 'p',
+       executor: { execute: (_i: unknown, ctx: Parameters<Tool['executor']['execute']>[1]) => body(ctx) } }) as Tool;
+  const registry = new Map<string, Tool>();
+  const machine = { tools: { resolve: (n: string) => registry.get(n) ?? null }, PermissionGate: gate, Vault: {} } as never;
+  const turns: (string | undefined)[] = [];
+  const decisions: boolean[] = [];
+  registry.set('outer', tool('outer', async function* (ctx) { yield* invokeTool(machine, 'inner', {}, ctx) as AsyncIterable<never>; }));
+  registry.set('inner', tool('inner', async function* (ctx) {
+    turns.push(ctx.turn);
+    decisions.push((await ctx.gate({ gate: 'inner.act', subject: { what: 'x' }, label: 'l', fallback: false } as never)).allowed);
+  }));
+  const session = createSession();
+  const { asked, ask: prompt } = recorder('0|turn|allow');
+  const call = async (turn: string): Promise<void> => {
+    for await (const _ of invokeTool(machine, 'outer', {}, { session, signal: new AbortController().signal, prompt, turn })) { /* drain */ }
+  };
+  await call('turn-1');
+  assert.ok(asked[0]?.axes?.find(x => x.name === 'lifetime')?.options.some(o => (typeof o === 'string' ? o : o.value) === 'turn'),
+            'the callee is offered this turn');
+  await call('turn-1');
+  assert.equal(asked.length, 1, 'answered for the turn, not asked again in it');
+  await call('turn-2');
+  assert.equal(asked.length, 2, 'asked again in the next turn');
+  assert.deepEqual(turns, ['turn-1', 'turn-1', 'turn-2']);
+  assert.deepEqual(decisions, [true, true, true]);
+});

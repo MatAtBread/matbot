@@ -32,7 +32,10 @@ export const LEGACY_SUBJECTS: Readonly<Record<string, (legacy: string) => GatePa
  * policy files and reports both.
  *
  * Standing answers offered, narrowest first: this path, this path for ANY function (`function` left out),
- * everything in its directory, and that directory for any function. The file for any function is what
+ * everything in its directory, and that directory for any function. A DIRECTORY is named with its trailing
+ * separator, as the directory and everything in it: an answer for "anything in /x/" is the one a user gives
+ * expecting `readdir('/x')` to be covered, and a denial of a subtree must refuse listing it too. So a
+ * directory is offered only as itself, for this function and for any. The file for any function is what
  * excludes one file from a directory granted (`deny:tool_function.fs-read`: `{ path: '/home/me/project/.env' }`
  * inside `{ path: '/home/me/project/' }`). Paths are a hierarchy at `path.sep` (`hierarchy`), so a directory
  * answer covers everything below it, whatever directory a later request is in. A body reaching ABOVE a
@@ -55,22 +58,33 @@ export function fsRequest(caller: Pick<ImportCaller, 'fn' | 'who'>, access: Acce
   const dir  = directoryOf(real);
   const verb = VERB[access];
   const { fn, who } = caller;
-  // A subject ending at the separator covers everything below it, so an answer for the root — even for
-  // "this path", `/` itself — would be an answer for every path: path gating switched off, from a prompt
-  // about one file. That is removing this plugin, and is said so rather than offered.
+  const label = `Allow ${who} to ${verb} **${real}** (\`fs.${op}\`)?` +
+                (access === 'write' ? ' Writing includes creating, changing and deleting.' : '');
+  if (dir === real + path.sep) {
+    return {
+      gate:     `tool_function.fs-${access}`,
+      subject:  { function: fn, path: dir },
+      label,
+      fallback: false,
+      standing: [
+        { subject: { function: fn, path: dir }, label: `${who} to ${verb} ${dir} and anything in it` },
+        { subject: { path: dir },               label: `ANY function to ${verb} ${dir} and anything in it` },
+      ],
+      hierarchy: { part: 'path', separators: [path.sep] },
+    };
+  }
+  // A subject ending at the separator covers everything below it, so an answer for the root would be an
+  // answer for every path: path gating switched off, from a prompt about one file. That is removing this
+  // plugin, and is said so rather than offered.
   const atRoot = dir === path.parse(real).root;
-  // A directory's own subject reaches nothing in it, so it says so: "read /home/me" reads as the files in it,
-  // and an answer given for the walk of a tree would otherwise allow only the listing of its top.
-  const itself = dir === real + path.sep ? `the directory ${real} itself, not anything in it` : real;
   return {
     gate:     `tool_function.fs-${access}`,
     subject:  { function: fn, path: real },
-    label:    `Allow ${who} to ${verb} **${real}** (\`fs.${op}\`)?` +
-              (access === 'write' ? ' Writing includes creating, changing and deleting.' : ''),
+    label,
     fallback: false,
     standing: [
-      { subject: { function: fn, path: real }, label: `${who} to ${verb} ${itself}` },
-      { subject: { path: real },               label: `ANY function to ${verb} ${itself}` },
+      { subject: { function: fn, path: real }, label: `${who} to ${verb} ${real}` },
+      { subject: { path: real },               label: `ANY function to ${verb} ${real}` },
       ...(atRoot ? [] : [
         { subject: { function: fn, path: dir }, label: `${who} to ${verb} anything in ${dir}` },
         { subject: { path: dir },               label: `ANY function to ${verb} anything in ${dir}` },

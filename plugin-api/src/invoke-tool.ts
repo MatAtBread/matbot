@@ -121,7 +121,7 @@ function reportUnattended(tool: string, gate: string, subject: GateParts): void 
  */
 export type InvokeToolOptions =
   Pick<ToolContext, 'session' | 'signal'>
-  & Partial<Pick<ToolContext, 'prompt' | 'provider' | 'callId' | 'turnTools' | 'appender' | 'callStack'>>;
+  & Partial<Pick<ToolContext, 'prompt' | 'provider' | 'callId' | 'turnTools' | 'appender' | 'callStack' | 'turn'>>;
 
 /**
  * Programmatically invoke a tool by name, the same way the harness does — resolve it off the
@@ -167,8 +167,10 @@ export function invokeTool<K extends string, const P>(
     // non-interactive case the request's `fallback` exists to answer. A caller's own stand-in, forwarded
     // in its `ctx`, bindGate reads as no channel.
     ...bindGate(machine.PermissionGate, tool, opts.prompt,
-                { session: opts.session.id, ...(callers.length > 0 ? { callers } : {}) }, machine.tools),
+                { session: opts.session.id, ...(opts.turn !== undefined ? { turn: opts.turn } : {}), ...(callers.length > 0 ? { callers } : {}) },
+                machine.tools),
     callStack:    [...callers, self],
+    ...(opts.turn          !== undefined ? { turn:       opts.turn          } : {}),
     ...(opts.provider      !== undefined ? { provider:   opts.provider      } : {}),
     ...(opts.turnTools     !== undefined ? { turnTools:  opts.turnTools     } : {}),
     ...(opts.appender      !== undefined ? { appender:   opts.appender      } : {}),

@@ -266,27 +266,47 @@ test('an "always, in this directory" answer to an async call is seen by later sy
   assert.equal(fs.readFileSync(path.join(dir, 'src', 'b.ts'), 'utf8'), 'export const b = 2;', 'the refreshed snapshot allows it');
 });
 
-test('a directory\'s own subject says it reaches nothing in it; a file\'s does not need to', async () => {
+test('a directory is asked about as itself and everything in it; a file, as itself or its directory', async () => {
   const { caller, asked } = fakeCaller(() => permitted('user'));
   const fs = await guarded(caller);
   await fs.promises.readdir(path.join(dir, 'src'));
   await fs.promises.readFile(path.join(dir, 'src', 'a.ts'));
-  const srcDir = path.join(real, 'src');
+  const srcDir = `${path.join(real, 'src')}${path.sep}`;
+  assert.deepEqual(asked[0]!.subject, { function: 'probe', path: srcDir });
   assert.deepEqual(asked[0]!.standing!.map(s => s.label), [
-    `function "probe" to read the directory ${srcDir} itself, not anything in it`,
-    `ANY function to read the directory ${srcDir} itself, not anything in it`,
-    `function "probe" to read anything in ${srcDir}${path.sep}`,
-    `ANY function to read anything in ${srcDir}${path.sep}`,
+    `function "probe" to read ${srcDir} and anything in it`,
+    `ANY function to read ${srcDir} and anything in it`,
   ]);
   assert.equal(asked[1]!.standing![0]!.label, `function "probe" to read ${path.join(srcDir, 'a.ts')}`);
+});
+
+// What session dfb257ac met: "Always allow … anything in <dir>/", given at a readdir of <dir>, asked again at the
+// next readdir of <dir>, because the act named the directory without its separator and the answer covered
+// only what lies below it.
+test('an answer for anything in a directory covers listing that directory, and a subtree denial refuses listing it', async () => {
+  const src = path.join(real, 'src');
+  const granted = defaultPolicy({ 'tool_function.fs-read': { '*': [{ function: 'probe', path: `${real}${path.sep}` }] } }, '0|once|deny');
+  const fs = await guarded(granted.caller);
+  assert.ok(fs.readdirSync(dir).includes('src'));
+  assert.deepEqual((await fs.promises.readdir(dir)).sort(), fs.readdirSync(dir).sort());
+  assert.equal(granted.prompts.length, 0);
+
+  const denied = defaultPolicy({
+    'tool_function.fs-read':      { '*': [{ path: `${real}${path.sep}` }] },
+    'deny:tool_function.fs-read': { '*': [{ path: `${src}${path.sep}` }] },
+  }, '0|once|allow');
+  const fs2 = await guarded(denied.caller);
+  assert.throws(() => fs2.readdirSync(src), /permission policy does not allow it/);
+  await assert.rejects(fs2.promises.readdir(src), /permission policy does not allow it/);
+  assert.equal(denied.prompts.length, 0);
 });
 
 test('a body walking a tree is asked once when the answer is "anything in it, for this turn", and its sync calls see it', async () => {
   const tree = path.join(dir, 'walk');
   for (const d of ['x', 'x/y', 'z']) realFs.mkdirSync(path.join(tree, d), { recursive: true });
   for (const f of ['1', 'x/2', 'x/y/3', 'z/4']) realFs.writeFileSync(path.join(tree, f), f);
-  // always-2 is the third standing option: this function, anything in the directory.
-  const { caller, prompts } = defaultPolicy(undefined, '2|turn|allow', { session: 'walk-s', turn: 'walk-turn-1' });
+  // The walk starts with a directory, whose first standing option is this function, the directory and anything in it.
+  const { caller, prompts } = defaultPolicy(undefined, '0|turn|allow', { session: 'walk-s', turn: 'walk-turn-1' });
   const found = await asBody(caller, `
     let n = 0;
     const walk = async d => {
@@ -726,7 +746,7 @@ test('a mutable path changed while a human is deciding is still the path they we
 
 test('fs/promises iterators use the path and patterns they were asked about', async () => {
   const src = path.join(real, 'src');
-  const { caller } = onlyA(r => said(r) === `probe ${src}`);
+  const { caller } = onlyA(r => said(r) === `probe ${src}${path.sep}`);
   const { fsp } = await bothSurfaces(caller);
 
   const patterns = ['a.*'];
@@ -757,7 +777,7 @@ test('fs/promises iterators use the path and patterns they were asked about', as
 
 test('a glob\'s options cannot answer differently when read again', async () => {
   const src = path.join(real, 'src');
-  const { caller } = onlyA(r => said(r) === `probe ${src}`);
+  const { caller } = onlyA(r => said(r) === `probe ${src}${path.sep}`);
   const { fs } = await bothSurfaces(caller);
   let reads = 0;
   const lying = { get cwd() { return reads++ === 0 ? src : real; } };

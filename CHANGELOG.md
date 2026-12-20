@@ -55,6 +55,13 @@ churn and less likely to affect a consumer who doesn't use them.
   converters)`**: an owner rewrites its gates' stored string subjects as parts, once, recording each gate under
   its own `GATE_SUBJECTS_MIGRATED` setting. The default policy migrates core's gates (`tools.*`, `plugin.*`,
   `provider.*`, `gate_action.*`) itself.
+- **`ToolContext.turn`**: the turn a call is made in. The runner sets it, `InvokeToolOptions` forwards it, and
+  `invokeTool` binds the callee's gate with it.
+
+### Bug fixes
+
+- **A tool called through `invokeTool` (a function body's `tool.x()`) was never offered "for this turn"**, and
+  read no turn answers: its gate was bound with no turn. It now runs in its caller's turn.
 
 ### Optional
 
@@ -70,6 +77,9 @@ churn and less likely to affect a consumer who doesn't use them.
   `replace-secret` `{ function, key }`.
 - **`gate-fs-node`**: `fs-read` / `fs-write` / `fs-access` subjects are `{ function, path }`, `path` the
   hierarchy part; stored ones are migrated.
+  A directory is named with its trailing separator, as itself and everything in it, so an answer for "anything
+  in /x/" covers listing `/x` (it was asked again at every `readdir` of `/x`), and a denial of a subtree refuses
+  listing it. The prompt no longer offers "the directory itself, not anything in it".
 - **`http`**: `http.request` `{ origin }`, `http.secret` `{ origin, key }`; migrated.
 - **`mcp-http` / `mcp`**: `mcp_action.add` / `remove` `{ server }`, `mcp_action.secret` `{ origin, key }`;
   migrated.

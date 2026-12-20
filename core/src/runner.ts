@@ -561,6 +561,7 @@ export async function* runSession(opts: RunSessionOpts): AsyncIterable<TurnEvent
         ...(turnTools.size   > 0         ? { turnTools                      } : {}),
         // The stack's first frame: what the model called. A turn tool's is qualified by the session it was offered in.
         callStack: [{ ...callFrame(tc.name, tool, tc.id), ...(registered == null ? { session: session.id } : {}) }],
+        turn:      traceId,
       };
 
       // Iterated by hand rather than with `for await`, so the read can be bounded once the turn is

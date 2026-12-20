@@ -414,6 +414,8 @@ export async function* runFunction(
     // So what the body calls knows this function is the one asking (PermissionContext.callers): its gates may
     // then be answered for this function alone.
     ...(ctx.callStack !== undefined ? { callStack: ctx.callStack } : {}),
+    // So a "for this turn" answer given to what the body calls holds for the rest of the turn.
+    ...(ctx.turn      !== undefined ? { turn:      ctx.turn      } : {}),
   }, {
     onEvent: emit,
     // The runner's, read once for this call: its tool calls are host code acting for the body, which a
