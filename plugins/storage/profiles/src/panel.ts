@@ -35,7 +35,7 @@ const unshareAll: SectionVerb<TypedCall>[] = [{ name: 'Unshare all', icon: '×',
 // A panel has one grouping in force, so both groups are by kind first: by owner, the second, the other group's
 // rows are not sectioned, having none.
 export const sharedPanel: Panel<TypedCall> = {
-  name: 'shared', title: 'Shared', icon: '🔗',
+  name: 'shared', title: 'Shared', icon: '⇌',
   // A share or unshare announces the item's namespace to the profile it changed; these are the usual ones.
   refresh: ['sessions', 'files'],
   groups: [
