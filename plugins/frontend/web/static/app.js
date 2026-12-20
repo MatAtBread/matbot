@@ -721,6 +721,89 @@ function formatSize(bytes) {
   return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
 }
 
+// ── Sidebar search ──
+// A box over each sidebar list filters what the page has drawn, asking nothing of the server. Every word typed
+// must appear; one found in a row counts for every row inside it, so "bash exec" finds the exec tool under
+// the bash plugin. A row closed over a match (in a row inside it, or in its code) is opened to show it, and
+// closed again when the filter no longer needs it open.
+
+/** @typedef {{ el: HTMLElement, text: string, body?: string, kids?: SearchNode[] }} SearchNode */
+/** The rows a list is searched by, as last drawn. `text` and `body` are lower case. */
+const searchTrees = new WeakMap();
+/** Per view, what is typed in its box: kept while the page is open, as the view is redrawn and revisited. */
+const searchQueries = new Map();
+/** Each row of a described panel, for the row it is drawn inside. */
+const searchNodeOf = new WeakMap();
+
+/** @param {string} key @param {() => HTMLElement | null} listOf */
+function makeSearchBox(key, listOf) {
+  const input = document.createElement('input');
+  input.type = 'search';
+  input.className = 'sidebar-search';
+  input.placeholder = 'Filter';
+  input.setAttribute('aria-label', 'Filter this list');
+  input.value = searchQueries.get(key) ?? '';
+  const apply = () => {
+    if (input.value === '') searchQueries.delete(key); else searchQueries.set(key, input.value);
+    const list = listOf();
+    if (list) applySearch(list, input.value);
+  };
+  input.addEventListener('input', apply);
+  input.addEventListener('keydown', e => { if (e.key === 'Escape' && input.value !== '') { e.stopPropagation(); input.value = ''; apply(); } });
+  return input;
+}
+
+/** @param {SearchNode} n @param {string[]} terms */
+function searchNode(n, terms) {
+  const left = terms.filter(t => !n.text.includes(t) && !n.body?.includes(t));
+  let inside = false;
+  for (const k of n.kids ?? []) if (searchNode(k, left)) inside = true;
+  const shown = left.length === 0 || inside;
+  n.el.hidden = !shown;
+  if (shown && n.el instanceof HTMLDetailsElement && !n.el.open
+      && ((inside && left.length > 0) || terms.some(t => !n.text.includes(t) && n.body?.includes(t)))) {
+    n.el.open = true;
+    n.el.dataset.searchOpened = '';
+  }
+  return shown;
+}
+
+/** @param {HTMLElement} list @param {string} query */
+function applySearch(list, query) {
+  /** @type {SearchNode[]} */
+  const nodes = searchTrees.get(list) ?? [];
+  for (const d of /** @type {NodeListOf<HTMLDetailsElement>} */ (list.querySelectorAll('details[data-search-opened]'))) {
+    d.open = false;
+    delete d.dataset.searchOpened;
+  }
+  const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
+  let any = false;
+  for (const n of nodes) if (searchNode(n, terms)) any = true;
+  let none = list.querySelector(':scope > .search-none');
+  if (nodes.length > 0 && !any) {
+    if (!none) {
+      none = document.createElement('div');
+      none.className = 'cp-empty search-none';
+      none.textContent = 'None match.';
+      list.appendChild(none);
+    }
+  } else none?.remove();
+}
+
+/** @param {HTMLElement} list @param {string} key @param {SearchNode[]} nodes */
+function searchable(list, key, nodes) {
+  searchTrees.set(list, nodes);
+  applySearch(list, searchQueries.get(key) ?? '');
+}
+
+const searchText = (...parts) => parts.filter(p => p !== undefined && p !== null && p !== '').join('\n').toLowerCase();
+
+{
+  const skillList = document.getElementById('skill-list');
+  skillList?.before(makeSearchBox('skills', () => skillList));
+  sessionListEl.parentElement?.before(makeSearchBox('conversations', () => sessionListEl));
+}
+
 // ── Skills ──────────────────────────────────────────────────────────────────
 
 async function loadSkills() {
@@ -749,6 +832,8 @@ function renderSkills(skills) {
     return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
   });
 
+  /** @type {SearchNode[]} */
+  const nodes = [];
   for (const s of skills) {
     const row = document.createElement('div');
     row.className = 'skill-entry' + (s.hidden ? ' skill-entry-hidden' : '') + (s.candidate ? ' skill-entry-candidate' : '');
@@ -827,7 +912,9 @@ function renderSkills(skills) {
 
     row.appendChild(actions);
     el.appendChild(row);
+    nodes.push({ el: row, text: searchText(s.name, s.toolBinding, s.hidden ? 'hidden' : '', s.candidate ? 'candidate' : '') });
   }
+  searchable(el, 'skills', nodes);
 
   if (!skills.length) {
     const empty = document.createElement('div');
@@ -1667,6 +1754,8 @@ function renderSessions(sessions) {
   sessionListEl.innerHTML = '';
   // The list leaves archived sessions out, so the open one being listed means it was restored, here or elsewhere.
   if (sessions.some(s => s.id === currentSessionId)) showArchived(false);
+  /** @type {SearchNode[]} */
+  const nodes = [];
   for (const s of sessions) {
     const label = (s.title || s.preview || s.id.slice(0, 8)).slice(0, 44);
     const el = document.createElement('div');
@@ -1710,7 +1799,9 @@ function renderSessions(sessions) {
     el.appendChild(labelEl);
     el.appendChild(actions);
     sessionListEl.appendChild(el);
+    nodes.push({ el, text: searchText(s.title, s.preview, s.id) });
   }
+  searchable(sessionListEl, 'conversations', nodes);
 }
 
 function makeBubble(className, text, media) {
@@ -4621,11 +4712,16 @@ async function renderPanel(panel) {
   if (view && group !== undefined && (view.grouping?.current ?? '') !== group) setPanelGroup(panel.name, undefined);
   if (gen !== panelRender || activeView !== 'panel:' + panel.name) return;
 
+  // A redraw (a notification, say) while the filter is being typed in hands the new box the focus and caret.
+  const typing = document.activeElement instanceof HTMLInputElement && document.activeElement.classList.contains('sidebar-search')
+    && panelViewEl.contains(document.activeElement) ? document.activeElement : null;
+  const caret = typing ? [typing.selectionStart, typing.selectionEnd] : null;
   panelViewEl.innerHTML = '';
   const list = document.createElement('div');
   list.className = 'sidebar-list cp-list';
-  // `$visible`: the rows shown now, so not those in a closed section. Read when the verb runs.
-  const visible = () => [...list.querySelectorAll(':scope > .cp-row, :scope > details.cp-section[open] > .cp-row')].map(el => el.dataset.cpId);
+  // `$visible`: the rows shown now, so not those in a closed section, nor those the filter leaves out. Read
+  // when the verb runs.
+  const visible = () => [...list.querySelectorAll(':scope > .cp-row:not([hidden]), :scope > details.cp-section[open]:not([hidden]) > .cp-row:not([hidden])')].map(el => el.dataset.cpId);
 
   const head = document.createElement('div');
   head.className = 'view-heading';
@@ -4653,6 +4749,11 @@ async function renderPanel(panel) {
   }
   head.appendChild(verbs);
   panelViewEl.appendChild(head);
+  if (view) {
+    const box = makeSearchBox('panel:' + panel.name, () => list);
+    panelViewEl.appendChild(box);
+    if (typing && caret) { box.focus(); box.setSelectionRange(caret[0], caret[1]); }
+  }
 
   if (filter) {
     const chip = document.createElement('div');
@@ -4684,13 +4785,19 @@ async function renderPanel(panel) {
       list.appendChild(verbButton({ name: absent, icon: '+' }, async () => { closeSidebar(); await submit(absent); }, true));
     }
   }
+  /** @type {SearchNode[]} */
+  const nodes = [];
   for (const g of view.groups) {
     const count = g.sections ? g.sections.reduce((n, s) => n + s.rows.length, 0) : g.rows.length;
+    // A group's label is shown while any row of it is, and a match in it shows them all.
+    /** @type {SearchNode[]} */
+    let inGroup = nodes;
     if (g.label && (count > 0 || g.error)) {
       const label = document.createElement('div');
       label.className = 'cp-group-label';
       label.textContent = g.label;
       list.appendChild(label);
+      if (!g.error) { inGroup = []; nodes.push({ el: label, text: searchText(g.label), kids: inGroup }); }
     }
     if (g.error) {
       const err = document.createElement('div');
@@ -4722,10 +4829,21 @@ async function renderPanel(panel) {
       }
       sh.appendChild(n);
       section.appendChild(sh);
-      for (const r of s.rows) section.appendChild(renderItem(panel, r));
+      /** @type {SearchNode[]} */
+      const rows = [];
+      for (const r of s.rows) {
+        const row = renderItem(panel, r);
+        section.appendChild(row);
+        rows.push(searchNodeOf.get(row));
+      }
       list.appendChild(section);
+      inGroup.push({ el: section, text: searchText(name.textContent, s.key), kids: rows });
     }
-    for (const r of g.rows) list.appendChild(renderItem(panel, r));
+    for (const r of g.rows) {
+      const row = renderItem(panel, r);
+      list.appendChild(row);
+      inGroup.push(searchNodeOf.get(row));
+    }
     if (count === 0 && (view.groups.length === 1 || filter)) {
       const empty = document.createElement('div');
       empty.className = 'cp-empty';
@@ -4734,6 +4852,7 @@ async function renderPanel(panel) {
     }
   }
   panelViewEl.appendChild(list);
+  searchable(list, 'panel:' + panel.name, nodes);
 
   if (panelSelect?.panel === panel.name) {
     const el = list.querySelector('[data-cp-id="' + CSS.escape(panelSelect.id) + '"]');
@@ -4868,12 +4987,25 @@ function renderItem(panel, r) {
     for (const l of r.links) box.appendChild(renderLink(l));
     el.appendChild(box);
   }
+  /** @type {SearchNode[]} */
+  const kids = [];
   if (r.children.length > 0) {
     const box = document.createElement('div');
     box.className = 'cp-children';
-    for (const k of r.children) box.appendChild(renderItem(panel, k));
+    for (const k of r.children) {
+      const child = renderItem(panel, k);
+      box.appendChild(child);
+      kids.push(searchNodeOf.get(child));
+    }
     el.appendChild(box);
   }
+  // Searched by every field, drawn or in the tooltip; code is the body, drawn only when the row is open.
+  searchNodeOf.set(el, {
+    el,
+    text: searchText(...r.fields.filter(f => f.kind !== 'code').map(f => f.kind === 'session' ? cpSessionTitle(String(f.value)) : String(f.value))),
+    body: searchText(...codes.map(f => String(f.value))),
+    kids,
+  });
   return el;
 }
 
@@ -4892,6 +5024,7 @@ function renderLink(l) {
     e.stopPropagation();
     panelFilter = l.where ? { panel: l.panel, where: l.where } : null;
     panelSelect = !l.where && l.id !== undefined ? { panel: l.panel, id: l.id } : null;
+    searchQueries.delete('panel:' + l.panel);             // what the link points at must not be filtered out
     showView('panel:' + l.panel);
   };
   return btn;

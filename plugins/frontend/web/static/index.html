@@ -521,6 +521,21 @@
       overflow-y: auto;
       min-height: 0;
     }
+    /* A row the filter leaves out. Rows set their own display, which the attribute alone would not beat. */
+    .sidebar-list [hidden] { display: none !important; }
+    .sidebar-search {
+      flex-shrink: 0;
+      min-width: 0;
+      margin: 2px 12px 4px;
+      padding: 4px 8px;
+      font: inherit;
+      font-size: 0.86em;
+      color: var(--ink);
+      background: var(--white);
+      border: 1px solid var(--gray-200);
+      border-radius: 6px;
+    }
+    .sidebar-search:focus { outline: none; border-color: var(--gray-400); }
     #session-list {
       padding: 4px 8px 8px;
     }
