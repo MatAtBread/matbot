@@ -1,5 +1,6 @@
 import type { MatbotMachine, MatbotPlugin } from './plugin.js';
-import type { Tool, ToolContext, ToolEvent, ToolResultFor, ToolProxy, PromptFn, FormField, PermissionContext, PermissionGate, PermissionRequest } from './types.js';
+import type { Tool, ToolContext, ToolEvent, ToolResultFor, ToolProxy, PromptFn, FormField, GateParts, PermissionAct, PermissionContext, PermissionGate, PermissionRequest } from './types.js';
+import { describeSubject } from './types/permission.js';
 import { askPermissionGate } from './permission-gate.js';
 import { callFrame, callFramesOf, withCallFrames } from './call-frames.js';
 import { failureOf } from './errors.js';
@@ -28,18 +29,15 @@ export function bindPluginOps(host: PluginOps, prompt: PromptFn): Pick<ToolConte
 }
 
 /**
- * Bind {@link ToolContext.gate} for a tool call, qualifying the suffix the tool supplies with the name
- * it is registered under: `ctx.gate({ gate: 'add', … })` from the `plugin` tool asks `plugin.add`.
- * Qualifying by TOOL name rather than package is what makes one policy cover both runtimes' versions
- * of a tool (the CLI's and the browser's `plugin-tool` both register `plugin`), and what
- * stops a plugin addressing a gate it does not own — tool-name collision on `register` is already
- * resolved, so the name is not something a second plugin can quietly claim.
- *
- * A request may name a `namespace` in place of the tool's name — for a tool whose name is chosen at RUN
- * TIME, which is a function-tools function — and it is honoured only if `tools` resolves it to a tool
- * stamped with the same plugin as this one. Both stamps are the host's (`register`, and the `screen` hook
- * that offered a turn tool), so a plugin can name only a gate it already owns. Without `tools`, or for a
- * tool known only by a bare name, there is nothing to check against, so a namespace is refused.
+ * Bind {@link ToolContext.gate} for a tool call, checking that the gate it names is the tool's own: the
+ * `<tool>` of `<tool>.<gate>` must be the name it is registered under — `plugin.add` from the `plugin` tool —
+ * or a tool stamped with the same plugin as this one, for a tool whose name is chosen at RUN TIME (a
+ * function-tools function asks under `tool_function`). Both stamps are the host's (`register`, and the
+ * `screen` hook that offered a turn tool), so a plugin can name only a gate it already owns, and tool-name
+ * collision on `register` is already resolved, so the name is not something a second plugin can quietly
+ * claim. Owning by TOOL name rather than package is what makes one policy cover both runtimes' versions of
+ * a tool (the CLI's and the browser's `plugin-tool` both register `plugin`). Without `tools`, or for a tool
+ * known only by a bare name, there is nothing to check another tool against, so only its own name passes.
  *
  * `ask` is the RAW per-turn prompt, never a stand-in that answers with a field's default: `undefined`
  * is how "no human is reachable" reaches the policy, and a substitute would make that undecidable. A
@@ -65,27 +63,31 @@ export function bindGate(
   if (ask !== undefined && isStandInPrompt(ask)) ask = undefined;
   const name  = typeof tool === 'string' ? tool : tool.name;
   const owner = typeof tool === 'string' ? undefined : tool.pluginName;
-  const qualify = ({ namespace, ...req }: PermissionRequest & { namespace?: string }): PermissionRequest => {
-    if (namespace !== undefined && namespace !== name
-        && (owner === undefined || tools?.resolve(namespace)?.pluginName !== owner)) {
-      throw new Error(`Tool "${name}" cannot ask permission under "${namespace}": a gate namespace must be a tool registered by the same plugin.`);
+  const owned = (req: PermissionRequest): PermissionAct => {
+    const dot = req.gate.indexOf('.');
+    const namespace = dot > 0 ? req.gate.slice(0, dot) : '';
+    if (namespace === '' || dot === req.gate.length - 1) {
+      throw new Error(`Tool "${name}" asked permission under "${req.gate}", which is not a gate id: a gate is "<tool>.<gate>".`);
     }
-    return { ...req, gate: `${namespace ?? name}.${req.gate}` };
+    if (namespace !== name && (owner === undefined || tools?.resolve(namespace)?.pluginName !== owner)) {
+      throw new Error(`Tool "${name}" cannot ask permission under "${req.gate}": a gate belongs to the tool it is named by, or to another tool registered by the same plugin.`);
+    }
+    return req;
   };
   return {
     gate: async req => {
-      const qualified = qualify(req);
-      const decision = await (gate ?? askPermissionGate).decide(qualified, ask, context);
-      if (!decision.allowed && decision.source === 'fallback') reportUnattended(name, qualified.gate, qualified.subject);
-      return { ...decision, gate: qualified.gate, subject: qualified.subject };
+      const act = owned(req);
+      const decision = await (gate ?? askPermissionGate).decide(act, ask, context);
+      if (!decision.allowed && decision.source === 'fallback') reportUnattended(name, act.gate, act.subject);
+      return { ...decision, gate: act.gate, subject: act.subject };
     },
     // Not reported when unattended: a synchronous caller cannot ask even with a human present, so a
     // fallback here says nothing about whether anybody was there.
     gateSnapshot: async () => {
       const snapshot = await (gate ?? askPermissionGate).snapshot(context);
       return req => {
-        const qualified = qualify(req);
-        return { ...snapshot(qualified), gate: qualified.gate, subject: qualified.subject };
+        const act = owned(req);
+        return { ...snapshot(act), gate: act.gate, subject: act.subject };
       };
     },
   };
@@ -98,12 +100,13 @@ export function bindGate(
 // and subject, because a dashboard polling a gated tool would otherwise log every poll.
 const UNATTENDED_REPORT_MS = 60 * 60 * 1000;
 const unattendedReported = new Map<string, number>();
-function reportUnattended(tool: string, gate: string, subject: string): void {
-  const key = `${gate}\0${subject}`;
+function reportUnattended(tool: string, gate: string, subject: GateParts): void {
+  const what = describeSubject(subject);
+  const key = `${gate}\0${what}`;
   const now = Date.now();
   if (now - (unattendedReported.get(key) ?? -Infinity) < UNATTENDED_REPORT_MS) return;
   unattendedReported.set(key, now);
-  console.error(`[gate] Refused ${gate} for "${subject}" (tool ${tool}): nobody was there to ask. ` +
+  console.error(`[gate] Refused ${gate} for ${what} (tool ${tool}): nobody was there to ask. ` +
                 `To allow it unattended, give a standing answer for that gate and subject (e.g. answer "Always" ` +
                 `when it is next asked in the UI, or configure the permission policy).`);
 }
@@ -118,7 +121,7 @@ function reportUnattended(tool: string, gate: string, subject: string): void {
  */
 export type InvokeToolOptions =
   Pick<ToolContext, 'session' | 'signal'>
-  & Partial<Pick<ToolContext, 'prompt' | 'provider' | 'callId' | 'turnTools' | 'appender'>>;
+  & Partial<Pick<ToolContext, 'prompt' | 'provider' | 'callId' | 'turnTools' | 'appender' | 'callStack'>>;
 
 /**
  * Programmatically invoke a tool by name, the same way the harness does — resolve it off the
@@ -140,13 +143,18 @@ export function invokeTool<K extends string, const P>(
   opts:    InvokeToolOptions,
 ): AsyncIterable<ToolEvent<ToolResultFor<K, P>>> {
   // The registry first, as the runner does: a turn tool never shadows a registered one.
-  const tool = machine.tools.resolve(name) ?? opts.turnTools?.get(name) ?? null;
+  const registered = machine.tools.resolve(name);
+  const tool = registered ?? opts.turnTools?.get(name) ?? null;
   if (tool === null) throw new Error(`Tool "${name}" is not registered`);
   // A call whose turn was cancelled never starts. Otherwise a composed body looping over `await tool.x()`
   // goes on calling tools after the abort, each callee deciding for itself whether to honour the signal.
   if (opts.signal.aborted) throw new Error(`Tool "${name}" was not started: the call was cancelled.`);
 
   const prompt = opts.prompt ?? rejectingPrompt;
+  // The caller's stack, this call appended: `opts` is the calling tool's context when a tool forwards it, so
+  // its last frame is the caller. A one-shot call from outside any tool (a trigger, a job) starts one.
+  const callers = opts.callStack ?? [];
+  const self = { ...callFrame(name, tool), ...(registered === null ? { session: opts.session.id } : {}) };
   const ctx: ToolContext = {
     callId:       opts.callId ?? crypto.randomUUID(),
     session:      opts.session,
@@ -158,7 +166,9 @@ export function invokeTool<K extends string, const P>(
     // here" from "a human answered", and `POST /tools/:name` reaching a privileged tool is exactly the
     // non-interactive case the request's `fallback` exists to answer. A caller's own stand-in, forwarded
     // in its `ctx`, bindGate reads as no channel.
-    ...bindGate(machine.PermissionGate, tool, opts.prompt, { session: opts.session.id }, machine.tools),
+    ...bindGate(machine.PermissionGate, tool, opts.prompt,
+                { session: opts.session.id, ...(callers.length > 0 ? { callers } : {}) }, machine.tools),
+    callStack:    [...callers, self],
     ...(opts.provider      !== undefined ? { provider:   opts.provider      } : {}),
     ...(opts.turnTools     !== undefined ? { turnTools:  opts.turnTools     } : {}),
     ...(opts.appender      !== undefined ? { appender:   opts.appender      } : {}),

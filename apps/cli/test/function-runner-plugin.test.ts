@@ -225,10 +225,10 @@ test('a change is a decision, and a refusal changes nothing', async () => {
   assert.equal(refused.type, 'error');
   assert.match(String((refused as { message: string }).message), /timeout_ms. was not changed/);
   assert.equal('timeout_ms' in s.stored, false, 'nothing is written before the gate answers');
-  assert.deepEqual(s.asked.map(r => [r.gate, r.subject]), [['set', 'timeout_ms']]);
+  assert.deepEqual(s.asked.map(r => [r.gate, r.subject]), [['function_runner_config.set', { setting: 'timeout_ms' }]]);
   // The label is the question, not the key, and names what is in force now.
   assert.match(s.asked[0]!.label, /without getting back to its event loop \(currently 10000ms\)\?/);
-  assert.deepEqual(s.asked[0]!.standing?.map(a => a.subject), ['timeout_ms', '*'], 'narrowest first');
+  assert.deepEqual(s.asked[0]!.standing?.map(a => a.subject), [{ setting: 'timeout_ms' }, {}], 'narrowest first');
 
   // A set that asks for nothing, and a bad value, are refused before any gate is raised.
   s.asked.length = 0;
@@ -265,11 +265,11 @@ test('memory_mb is read beside timeout_ms, checked the same way, and set with it
   // One key changed: asked about that key, and a standing answer for it may be offered.
   assert.equal((await call_ok(await s.call({ action: 'set', memoryMb: 512 }))).timeoutMs, FUNCTION_SYNC_LIMIT_MS);
   assert.equal(s.stored['memory_mb'], 512);
-  assert.deepEqual(s.asked.map(r => r.subject), ['memory_mb']);
+  assert.deepEqual(s.asked.map(r => r.subject), [{ setting: 'memory_mb' }]);
   // Both: one question about both, which a standing answer for either alone does not cover.
   s.asked.length = 0;
   await call_ok(await s.call({ action: 'set', memoryMb: 0, timeoutMs: 20 }));
   assert.deepEqual([s.stored['memory_mb'], s.stored['timeout_ms']], [0, 20]);
-  assert.deepEqual(s.asked.map(r => [r.subject, r.standing?.map(a => a.subject)]), [['*', ['*']]]);
+  assert.deepEqual(s.asked.map(r => [r.subject, r.standing?.map(a => a.subject)]), [[{}, [{}]]]);
   assert.equal((await s.call({ action: 'set', memoryMb: 4 })).type, 'error', 'too small to start a worker');
 });

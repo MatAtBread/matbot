@@ -5,11 +5,15 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { createDefaultGate, DEFAULT_GATE_SETTINGS_NS, installSettingsDefaults, makePluginSettings, permitted, refused } from '@matatbread/matbot-core';
 import type { FormField, ImportCaller, PermissionContext, PermissionDecision, PermissionRequest, PromptFn, SettingsDoc, Store } from '@matatbread/matbot-core';
-import { caseInsensitiveAt, decisionsFor, fsRequest, openAccesses, realResolve, wrapFsModule } from '@matatbread/matbot-gate-fs-node';
+import { LEGACY_SUBJECTS, caseInsensitiveAt, decisionsFor, fsRequest, openAccesses, realResolve, wrapFsModule } from '@matatbread/matbot-gate-fs-node';
 import { createModuleWrapperRegistry, createVmFunctionRunner } from '@matatbread/matbot-function-runner-node';
 import { NO_FILE_SYMLINKS } from './fixtures/file-symlinks.ts';
 
 const NOWHERE = {};
+
+/** A part of an fs request's subject, and the whole as the line it was once written as. */
+const part = (r: PermissionRequest, name: string): string | undefined => (r.subject as Readonly<Record<string, string>>)[name];
+const said = (r: PermissionRequest): string => `${part(r, 'function') ?? '*'} ${part(r, 'path')}`;
 
 // gate-fs-node puts each path a body's `node:fs` names to the SAME gate as the import: an async call asks
 // (prompting when nothing standing decides), a sync call consults a snapshot of what is in force.
@@ -34,7 +38,7 @@ function fakeCaller(decide: (r: PermissionRequest) => PermissionDecision, standi
   const asked: PermissionRequest[] = [];
   let snapshots = 0;
   const caller: ImportCaller = {
-    fn: 'probe@1', who: 'function "probe"',
+    fn: 'probe', who: 'function "probe"',
     gate: async r => { asked.push(r); return decide(r); },
     snapshot: async () => { snapshots++; return r => standing(r) ?? refused('fallback'); },
   };
@@ -70,10 +74,10 @@ test('an async read is asked about by realpath, with the file and its directory,
   assert.equal(asked.length, 1);
   const file = path.join(real, 'src', 'a.ts');
   const srcDir = path.join(real, 'src') + path.sep;
-  assert.equal(asked[0]!.gate, 'fs-read');
-  assert.equal(asked[0]!.subject, `probe@1 ${file}`);
-  assert.deepEqual(asked[0]!.standing!.map(s => s.subject), [`probe@1 ${file}`, `* ${file}`, `probe@1 ${srcDir}`, `* ${srcDir}`]);
-  assert.deepEqual(asked[0]!.separators, [path.sep], 'subjects are a hierarchy at the path separator');
+  assert.equal(asked[0]!.gate, 'tool_function.fs-read');
+  assert.deepEqual(asked[0]!.subject, { function: 'probe', path: file });
+  assert.deepEqual(asked[0]!.standing!.map(s => s.subject), [{ function: 'probe', path: file }, { path: file }, { function: 'probe', path: srcDir }, { path: srcDir }]);
+  assert.deepEqual(asked[0]!.hierarchy, { part: 'path', separators: [path.sep] }, 'paths are a hierarchy at the separator');
 });
 
 test('a refused async call rejects with EACCES and the refusal, and is not asked again in the same invocation', async () => {
@@ -89,12 +93,12 @@ test('a symlink is asked about at its real target', { skip: NO_FILE_SYMLINKS }, 
   const { caller, asked } = fakeCaller(() => refused('user'));
   const fs = await guarded(caller);
   await assert.rejects(fs.promises.readFile(path.join(dir, 'src', 'escape'), 'utf8'), /declined/);
-  assert.equal(asked[0]!.subject, `probe@1 ${path.join(real, '.env')}`);
+  assert.equal(said(asked[0]!), `probe ${path.join(real, '.env')}`);
 });
 
 test('a sync call never asks: it consults the snapshot, and says how to be asked when nothing allows it', async () => {
   const file = path.join(real, 'src', 'a.ts');
-  const { caller, asked } = fakeCaller(() => permitted('user'), r => r.subject === `probe@1 ${file}` ? permitted('configuration') : undefined);
+  const { caller, asked } = fakeCaller(() => permitted('user'), r => said(r) === `probe ${file}` ? permitted('configuration') : undefined);
   const fs = await guarded(caller);
   assert.equal(fs.readFileSync(file, 'utf8'), 'export const a = 1;', 'a standing answer allows it');
   assert.throws(() => fs.readFileSync(path.join(dir, '.env'), 'utf8'),
@@ -106,20 +110,20 @@ test('reads and writes are separate questions; two-path calls ask about each end
   const { caller, asked } = fakeCaller(() => permitted('user'));
   const fs = await guarded(caller);
   await fs.promises.copyFile(path.join(dir, 'src', 'a.ts'), path.join(dir, 'src', 'copy.ts'));
-  assert.deepEqual(asked.map(r => [r.gate, r.subject]), [
-    ['fs-read',  `probe@1 ${path.join(real, 'src', 'a.ts')}`],
-    ['fs-write', `probe@1 ${path.join(real, 'src', 'copy.ts')}`],
+  assert.deepEqual(asked.map(r => [r.gate, said(r)]), [
+    ['tool_function.fs-read',  `probe ${path.join(real, 'src', 'a.ts')}`],
+    ['tool_function.fs-write', `probe ${path.join(real, 'src', 'copy.ts')}`],
   ]);
   asked.length = 0;
   const h = await fs.promises.open(path.join(dir, 'src', 'b.ts'));          // default flags: read
   await h.close();
   const w = await fs.promises.open(path.join(dir, 'src', 'new.ts'), 'w');   // write
   await w.close();
-  assert.deepEqual(asked.map(r => r.gate), ['fs-read', 'fs-write']);
+  assert.deepEqual(asked.map(r => r.gate), ['tool_function.fs-read', 'tool_function.fs-write']);
 });
 
 test('the callback form asks, and a refusal reaches the callback', async () => {
-  const { caller, asked } = fakeCaller(r => r.subject.endsWith('.env') ? refused('user') : permitted('user'));
+  const { caller, asked } = fakeCaller(r => said(r).endsWith('.env') ? refused('user') : permitted('user'));
   const fs = await guarded(caller);
   const ok = await new Promise<string>((res, rej) => fs.readFile(path.join(dir, 'src', 'a.ts'), 'utf8', (e, d) => e ? rej(e) : res(d)));
   assert.equal(ok, 'export const a = 1;');
@@ -154,18 +158,16 @@ function defaultPolicy(defaults: Record<string, unknown> | undefined, answer: st
   const gate = createDefaultGate(makePluginSettings(store, DEFAULT_GATE_SETTINGS_NS));
   const prompts: FormField[] = [];
   const ask = (async (f: string | FormField) => { prompts.push(f as FormField); return answer; }) as PromptFn;
-  // As function-tools qualifies it: the gate suffix under `tool_function`.
-  const q = (r: PermissionRequest): PermissionRequest => ({ ...r, gate: `tool_function.${r.gate}` });
   const caller: ImportCaller = {
-    fn: 'probe@1', who: 'function "probe"',
-    gate: r => gate.decide(q(r), ask, context),
-    snapshot: async () => { const s = await gate.snapshot(context); return r => s(q(r)); },
+    fn: 'probe', who: 'function "probe"',
+    gate: r => gate.decide(r, ask, context),
+    snapshot: () => gate.snapshot(context),
   };
   return { caller, prompts };
 }
 
 test('a configured directory deny for every function refuses everything under it, sync and async, unasked', async () => {
-  const { caller, prompts } = defaultPolicy({ 'deny:tool_function.fs-read': { '*': [`* ${real}${path.sep}`] } }, '0|once|allow');
+  const { caller, prompts } = defaultPolicy({ 'deny:tool_function.fs-read': { '*': [{ path: `${real}${path.sep}` }] } }, '0|once|allow');
   const fs = await guarded(caller);
   assert.throws(() => fs.readFileSync(path.join(dir, '.env'), 'utf8'), /permission policy does not allow it/);
   await assert.rejects(fs.promises.readFile(path.join(dir, '.env'), 'utf8'), /permission policy does not allow it/);
@@ -176,8 +178,8 @@ test('a configured directory deny for every function refuses everything under it
 
 test('a directory grant covers its subtree, a deny carves one out, and a file grant stays exact', async () => {
   const { caller, prompts } = defaultPolicy({
-    'tool_function.fs-read':      { '*': [`* ${real}${path.sep}`, `* ${path.join(real, 'src', 'a.ts')}`] },
-    'deny:tool_function.fs-read': { '*': [`* ${path.join(real, 'src')}${path.sep}`] },
+    'tool_function.fs-read':      { '*': [{ path: `${real}${path.sep}` }, { path: `${path.join(real, 'src', 'a.ts')}` }] },
+    'deny:tool_function.fs-read': { '*': [{ path: `${path.join(real, 'src')}${path.sep}` }] },
   }, '0|once|deny');
   const fs = await guarded(caller);
   assert.equal(fs.readFileSync(path.join(dir, '.env'), 'utf8'), 'ANTHROPIC_API_KEY=secret', 'under the granted directory');
@@ -189,11 +191,11 @@ test('a directory grant covers its subtree, a deny carves one out, and a file gr
 test('a file grant does not cover a sibling whose name it prefixes, and a granted tree cannot be left by a symlink', { skip: NO_FILE_SYMLINKS }, async () => {
   const sibling = path.join(dir, 'src', 'a.ts.bak');
   realFs.writeFileSync(sibling, 'backup');
-  const { caller } = defaultPolicy({ 'tool_function.fs-read': { '*': [`probe@1 ${path.join(real, 'src', 'a.ts')}`, `probe@1 ${path.join(real, 'src')}${path.sep}`] } }, '0|once|deny');
+  const { caller } = defaultPolicy({ 'tool_function.fs-read': { '*': [{ function: 'probe', path: `${path.join(real, 'src', 'a.ts')}` }, { function: 'probe', path: `${path.join(real, 'src')}${path.sep}` }] } }, '0|once|deny');
   try {
     const fs = await guarded(caller);
     // Exact file subject, no trailing separator: it matches only itself.
-    const exactOnly = defaultPolicy({ 'tool_function.fs-read': { '*': [`probe@1 ${path.join(real, 'src', 'a.ts')}`] } }, '0|once|deny');
+    const exactOnly = defaultPolicy({ 'tool_function.fs-read': { '*': [{ function: 'probe', path: `${path.join(real, 'src', 'a.ts')}` }] } }, '0|once|deny');
     const narrow = await guarded(exactOnly.caller);
     assert.equal(narrow.readFileSync(path.join(dir, 'src', 'a.ts'), 'utf8'), 'export const a = 1;');
     assert.throws(() => narrow.readFileSync(sibling, 'utf8'), /cannot ask/, 'a.ts does not cover a.ts.bak');
@@ -208,8 +210,8 @@ test('a file grant does not cover a sibling whose name it prefixes, and a grante
 // directory was granted.
 test('a file denied for every function is carved out of a directory granted to one function and to any', { skip: NO_FILE_SYMLINKS }, async () => {
   const { caller, prompts } = defaultPolicy({
-    'tool_function.fs-read':      { '*': [`probe@1 ${real}${path.sep}`, `* ${real}${path.sep}`] },
-    'deny:tool_function.fs-read': { '*': [`* ${path.join(real, '.env')}`] },
+    'tool_function.fs-read':      { '*': [{ function: 'probe', path: `${real}${path.sep}` }, { path: `${real}${path.sep}` }] },
+    'deny:tool_function.fs-read': { '*': [{ path: `${path.join(real, '.env')}` }] },
   }, '0|once|allow');
   const fs = await guarded(caller);
   assert.throws(() => fs.readFileSync(path.join(dir, '.env'), 'utf8'), /permission policy does not allow it/);
@@ -222,8 +224,8 @@ test('a file denied for every function is carved out of a directory granted to o
 
 test('a subdirectory denied for every function is carved out of a directory granted to one function', async () => {
   const { caller, prompts } = defaultPolicy({
-    'tool_function.fs-read':      { '*': [`probe@1 ${real}${path.sep}`] },
-    'deny:tool_function.fs-read': { '*': [`* ${path.join(real, 'src')}${path.sep}`] },
+    'tool_function.fs-read':      { '*': [{ function: 'probe', path: `${real}${path.sep}` }] },
+    'deny:tool_function.fs-read': { '*': [{ path: `${path.join(real, 'src')}${path.sep}` }] },
   }, '0|once|allow');
   const fs = await guarded(caller);
   assert.throws(() => fs.readFileSync(path.join(dir, 'src', 'a.ts'), 'utf8'), /permission policy does not allow it/);
@@ -234,15 +236,15 @@ test('a subdirectory denied for every function is carved out of a directory gran
 
 test('at the same depth this function\'s answer wins over any function\'s', async () => {
   const { caller } = defaultPolicy({
-    'tool_function.fs-read':      { '*': [`probe@1 ${path.join(real, 'src')}${path.sep}`] },
-    'deny:tool_function.fs-read': { '*': [`* ${path.join(real, 'src')}${path.sep}`] },
+    'tool_function.fs-read':      { '*': [{ function: 'probe', path: `${path.join(real, 'src')}${path.sep}` }] },
+    'deny:tool_function.fs-read': { '*': [{ path: `${path.join(real, 'src')}${path.sep}` }] },
   }, '0|once|deny');
   const fs = await guarded(caller);
   assert.equal(fs.readFileSync(path.join(dir, 'src', 'a.ts'), 'utf8'), 'export const a = 1;');
 });
 
 test('a configured directory allow lets a sync call through with no prompt', async () => {
-  const { caller, prompts } = defaultPolicy({ 'tool_function.fs-read': { '*': [`* ${path.join(real, 'src')}${path.sep}`] } }, '0|once|deny');
+  const { caller, prompts } = defaultPolicy({ 'tool_function.fs-read': { '*': [{ path: `${path.join(real, 'src')}${path.sep}` }] } }, '0|once|deny');
   const fs = await guarded(caller);
   assert.equal(fs.readFileSync(path.join(dir, 'src', 'b.ts'), 'utf8'), 'export const b = 2;');
   assert.throws(() => fs.writeFileSync(path.join(dir, 'src', 'b.ts'), 'x'), /cannot ask/, 'a read grant does not allow a write');
@@ -318,8 +320,8 @@ test('the module\'s CommonJS view — `(await import(\'node:fs\')).default` — 
 test('a case-variant spelling is the same subject on a case-insensitive filesystem', async (t) => {
   if (!realFs.existsSync(path.join(dir, '.ENV'))) return t.skip('case-sensitive filesystem');
   const { caller, prompts } = defaultPolicy({
-    'tool_function.fs-read':      { '*': [`* ${real}${path.sep}`] },
-    'deny:tool_function.fs-read': { '*': [`* ${path.join(real, '.env')}`] },
+    'tool_function.fs-read':      { '*': [{ path: `${real}${path.sep}` }] },
+    'deny:tool_function.fs-read': { '*': [{ path: `${path.join(real, '.env')}` }] },
   }, '0|once|allow');
   const fs = await guarded(caller);
   assert.throws(() => fs.readFileSync(path.join(dir, '.ENV'), 'utf8'), /permission policy does not allow it/);
@@ -333,7 +335,7 @@ test('a hard link needs write access to its source, since writing through it cha
   const link = path.join(dir, 'src', 'hard');
   try {
     await fs.promises.link(path.join(dir, 'src', 'a.ts'), link);
-    assert.deepEqual(asked.map(r => r.gate), ['fs-read', 'fs-write', 'fs-write']);
+    assert.deepEqual(asked.map(r => r.gate), ['tool_function.fs-read', 'tool_function.fs-write', 'tool_function.fs-write']);
   } finally { realFs.rmSync(link, { force: true }); }
 });
 
@@ -364,7 +366,7 @@ test('a Uint8Array path and a URL-shaped object are asked about as the path node
   const u = new URL(`file://${env}`);
   const urlish = { href: u.href, protocol: u.protocol, hostname: u.hostname, pathname: u.pathname };
   await assert.rejects(fs.promises.readFile(urlish as unknown as URL), /declined/);
-  assert.deepEqual(asked.map(r => r.subject), [`probe@1 ${path.join(real, '.env')}`]);
+  assert.deepEqual(asked.map(said), [`probe ${path.join(real, '.env')}`]);
 });
 
 test('a bad argument to a callback call reaches the callback instead of crashing the process', async () => {
@@ -387,7 +389,7 @@ test('fs/promises glob is asked about before it yields, and still iterates', asy
 
 test('a glob is asked about where its braces and its `..` segments reach, not only its static prefix', async () => {
   const src = path.join(real, 'src');
-  const { caller } = fakeCaller(() => refused('user'), r => r.subject === `probe@1 ${src}` || r.subject.startsWith(`probe@1 ${src}${path.sep}`) ? permitted('configuration') : undefined);
+  const { caller } = fakeCaller(() => refused('user'), r => said(r) === `probe ${src}` || said(r).startsWith(`probe ${src}${path.sep}`) ? permitted('configuration') : undefined);
   const fs = await guarded(caller);
   const inside = fs.globSync('{a,b}.{ts,js}', { cwd: src }).sort();
   assert.deepEqual(inside, ['a.ts', 'b.ts'], 'braces inside the granted directory');
@@ -397,7 +399,7 @@ test('a glob is asked about where its braces and its `..` segments reach, not on
 });
 
 test('link and rename read their source: a file denied for reading cannot be renamed into a readable name', async () => {
-  const { caller, asked } = fakeCaller(r => r.gate === 'fs-read' && r.subject.endsWith(`${path.sep}.env`) ? refused('user') : permitted('user'));
+  const { caller, asked } = fakeCaller(r => r.gate === 'tool_function.fs-read' && said(r).endsWith(`${path.sep}.env`) ? refused('user') : permitted('user'));
   const fs = await guarded(caller);
   await assert.rejects(fs.promises.rename(path.join(dir, '.env'), path.join(dir, 'src', 'not-env')), /declined/);
   await assert.rejects(fs.promises.link(path.join(dir, '.env'), path.join(dir, 'src', 'not-env')), /declined/);
@@ -438,10 +440,10 @@ test('on a volume that ignores case, a denial written in lower case holds for ev
   try {
     const lower = real.toLowerCase();
     const { caller, prompts } = defaultPolicy({
-      'tool_function.fs-read':       { '*': [`* ${real}${path.sep}`] },
-      'tool_function.fs-write':      { '*': [`* ${real}${path.sep}`] },
-      'deny:tool_function.fs-read':  { '*': [`* ${path.join(lower, 'mixed.txt')}`] },
-      'deny:tool_function.fs-write': { '*': [`* ${path.join(lower, 'later.txt')}`] },
+      'tool_function.fs-read':       { '*': [{ path: `${real}${path.sep}` }] },
+      'tool_function.fs-write':      { '*': [{ path: `${real}${path.sep}` }] },
+      'deny:tool_function.fs-read':  { '*': [{ path: `${path.join(lower, 'mixed.txt')}` }] },
+      'deny:tool_function.fs-write': { '*': [{ path: `${path.join(lower, 'later.txt')}` }] },
     }, '0|once|allow');
     const fs = await guarded(caller);
     assert.throws(() => fs.readFileSync(path.join(dir, 'Mixed.TXT'), 'utf8'), /permission policy does not allow it/, 'an existing file, stored in another case');
@@ -450,7 +452,7 @@ test('on a volume that ignores case, a denial written in lower case holds for ev
     assert.equal(realFs.existsSync(path.join(dir, 'later.txt')), false);
     assert.equal(prompts.length, 0);
 
-    const allowLower = defaultPolicy({ 'tool_function.fs-read': { '*': [`* ${path.join(lower, 'src')}${path.sep}`] } }, '0|once|deny');
+    const allowLower = defaultPolicy({ 'tool_function.fs-read': { '*': [{ path: `${path.join(lower, 'src')}${path.sep}` }] } }, '0|once|deny');
     const narrow = await guarded(allowLower.caller);
     if (lower !== real) assert.throws(() => narrow.readFileSync(path.join(dir, 'src', 'a.ts'), 'utf8'), /cannot ask/, 'a folded allow grants nothing');
   } finally { realFs.rmSync(path.join(dir, 'Mixed.TXT'), { force: true }); }
@@ -458,8 +460,8 @@ test('on a volume that ignores case, a denial written in lower case holds for ev
 
 test('the filesystem root is never offered as a directory to grant, and is not itself asked about', async () => {
   const root = path.parse(real).root;
-  const inRoot = fsRequest({ fn: 'probe@1', who: 'function "probe"' }, 'read', 'readFile', path.join(root, 'no-such-file.txt'));
-  assert.deepEqual(inRoot.standing!.map(s => s.subject), [`probe@1 ${path.join(root, 'no-such-file.txt')}`, `* ${path.join(root, 'no-such-file.txt')}`],
+  const inRoot = fsRequest({ fn: 'probe', who: 'function "probe"' }, 'read', 'readFile', path.join(root, 'no-such-file.txt'));
+  assert.deepEqual(inRoot.standing!.map(s => s.subject), [{ function: 'probe', path: path.join(root, 'no-such-file.txt') }, { path: path.join(root, 'no-such-file.txt') }],
     'the file, and not "anything in" the root');
   const { caller, asked } = fakeCaller(() => permitted('user'), () => permitted('configuration'));
   const fs = await guarded(caller);
@@ -477,21 +479,21 @@ test('the filesystem root is never offered as a directory to grant, and is not i
 /** A caller allowed `src/a.ts` and refused everything else, at the gate and in the snapshot alike. */
 function onlyA(extra: (r: PermissionRequest) => boolean = () => false) {
   const a = () => path.join(real, 'src', 'a.ts');
-  const allowed = (r: PermissionRequest) => r.subject === `probe@1 ${a()}` || extra(r);
+  const allowed = (r: PermissionRequest) => said(r) === `probe ${a()}` || extra(r);
   const seen: PermissionRequest[] = [];
   const caller: ImportCaller = {
-    fn: 'probe@1', who: 'function "probe"',
+    fn: 'probe', who: 'function "probe"',
     gate: async r => { seen.push(r); return allowed(r) ? permitted('user') : refused('user'); },
     snapshot: async () => r => allowed(r) ? permitted('configuration') : refused('fallback'),
   };
-  return { caller, seen, subjects: () => seen.map(r => `${r.gate} ${r.subject.slice('probe@1 '.length)}`) };
+  return { caller, seen, subjects: () => seen.map(r => `${r.gate.slice('tool_function.'.length)} ${part(r, 'path')}`) };
 }
 
 /** The same caller, allowing what it allows for reading only. It still records every write it refuses. */
 const readOnly = (caller: ImportCaller): ImportCaller => ({
   ...caller,
-  gate: async r => { const d = await caller.gate(r); return r.gate === 'fs-read' ? d : refused('user'); },
-  snapshot: async () => { const s = await caller.snapshot(); return r => r.gate === 'fs-read' ? s(r) : refused('fallback'); },
+  gate: async r => { const d = await caller.gate(r); return r.gate === 'tool_function.fs-read' ? d : refused('user'); },
+  snapshot: async () => { const s = await caller.snapshot(); return r => r.gate === 'tool_function.fs-read' ? s(r) : refused('fallback'); },
 });
 
 async function bothSurfaces(caller: ImportCaller) {
@@ -558,7 +560,7 @@ test('Utf8Stream is asked about wherever it opens: dest, reopen, and a path pass
   const okFile = path.join(dir, 'src', 'utf8-ok');
   const denied = path.join(dir, 'utf8-denied');
   realFs.writeFileSync(okFile, '');
-  const { caller } = onlyA(r => r.subject === `probe@1 ${path.join(real, 'src', 'utf8-ok')}`);
+  const { caller } = onlyA(r => said(r) === `probe ${path.join(real, 'src', 'utf8-ok')}`);
   const { fs } = await bothSurfaces(caller);
   const Stream = (fs as unknown as { Utf8Stream: new (o: object) => { reopen(f?: string): void; write(d: string): void; flushSync(): void; end(): void } & NodeJS.EventEmitter }).Utf8Stream;
   try {
@@ -708,8 +710,8 @@ test('a mutable path changed while a human is deciding is still the path they we
   let answer!: (d: PermissionDecision) => void;
   const asked: string[] = [];
   const caller: ImportCaller = {
-    fn: 'probe@1', who: 'function "probe"',
-    gate: r => { asked.push(r.subject); return new Promise(res => { answer = res; }); },
+    fn: 'probe', who: 'function "probe"',
+    gate: r => { asked.push(said(r)); return new Promise(res => { answer = res; }); },
     snapshot: async () => () => refused('fallback'),
   };
   const { fsp } = await bothSurfaces(caller);
@@ -719,12 +721,12 @@ test('a mutable path changed while a human is deciding is still the path they we
   u.pathname = path.join(dir, '.env');
   answer(permitted('user'));
   assert.equal(await pending, 'export const a = 1;');
-  assert.deepEqual(asked, [`probe@1 ${path.join(real, 'src', 'a.ts')}`]);
+  assert.deepEqual(asked, [`probe ${path.join(real, 'src', 'a.ts')}`]);
 });
 
 test('fs/promises iterators use the path and patterns they were asked about', async () => {
   const src = path.join(real, 'src');
-  const { caller } = onlyA(r => r.subject === `probe@1 ${src}`);
+  const { caller } = onlyA(r => said(r) === `probe ${src}`);
   const { fsp } = await bothSurfaces(caller);
 
   const patterns = ['a.*'];
@@ -755,7 +757,7 @@ test('fs/promises iterators use the path and patterns they were asked about', as
 
 test('a glob\'s options cannot answer differently when read again', async () => {
   const src = path.join(real, 'src');
-  const { caller } = onlyA(r => r.subject === `probe@1 ${src}`);
+  const { caller } = onlyA(r => said(r) === `probe ${src}`);
   const { fs } = await bothSurfaces(caller);
   let reads = 0;
   const lying = { get cwd() { return reads++ === 0 ? src : real; } };
@@ -784,7 +786,7 @@ test('a path that is not valid UTF-8 is refused rather than asked about as some 
   try { realFs.symlinkSync(path.join(real, '.env'), name); }
   catch (e) { if ((e as NodeJS.ErrnoException).code !== 'EILSEQ' && process.platform !== 'win32') throw e; made = false; }
   try {
-    const { caller } = onlyA(r => r.subject.includes('�'));   // grants the name a lossy decode would ask about
+    const { caller } = onlyA(r => said(r).includes('�'));   // grants the name a lossy decode would ask about
     const { fs, fsp } = await bothSurfaces(caller);
     assert.throws(() => fs.readFileSync(name, 'utf8'), (e: NodeJS.ErrnoException) => e.code === 'EACCES' && /UTF-8/.test(e.message));
     await assert.rejects(fsp.readFile(name, 'utf8'), /UTF-8/);
@@ -810,7 +812,7 @@ test('a dangling symlink is asked about at the file a write through it would cre
   const target = path.join(dir, 'created-through-link');
   realFs.symlinkSync(target, link);
   try {
-    const { caller, subjects } = onlyA(r => r.subject === `probe@1 ${path.join(real, 'src', 'dangling')}`);
+    const { caller, subjects } = onlyA(r => said(r) === `probe ${path.join(real, 'src', 'dangling')}`);
     const { fs, fsp } = await bothSurfaces(caller);
     assert.throws(() => fs.writeFileSync(link, 'PWNED'), /cannot ask/);
     await assert.rejects(fsp.writeFile(link, 'PWNED'), /declined/);
@@ -842,10 +844,10 @@ test('a flag is asked about as what it opens the file to do, on every call that 
 
   // `r+` both reads and writes, so a grant to write does not let a body read through the handle.
   seen.length = 0;
-  const writeOnly = { ...caller, gate: async (r: PermissionRequest) => { seen.push(r); return r.gate === 'fs-write' ? permitted('user') : refused('user'); } };
+  const writeOnly = { ...caller, gate: async (r: PermissionRequest) => { seen.push(r); return r.gate === 'tool_function.fs-write' ? permitted('user') : refused('user'); } };
   const w = await bothSurfaces(writeOnly);
   await assert.rejects(w.fsp.open(path.join(dir, '.env'), 'r+'), /declined/);
-  assert.equal(seen[0]!.gate, 'fs-read');
+  assert.equal(seen[0]!.gate, 'tool_function.fs-read');
 
   // A getter cannot answer the check one way and node another.
   let reads = 0;
@@ -871,7 +873,7 @@ test('openAccesses reports what each flag does', () => {
 test('guarded streams and handles still do their job', async () => {
   const a = path.join(dir, 'src', 'a.ts');
   const out = path.join(dir, 'src', 'out.txt');
-  const { caller } = onlyA(r => r.subject === `probe@1 ${path.join(real, 'src', 'out.txt')}`);
+  const { caller } = onlyA(r => said(r) === `probe ${path.join(real, 'src', 'out.txt')}`);
   const { fs, fsp } = await bothSurfaces(caller);
   try {
     assert.equal((await drain(fs.createReadStream(a, { encoding: 'utf8', start: 7, end: 11 }))).data, 'const');
@@ -913,7 +915,7 @@ test('through the runner, a body cannot repoint a stream', async () => {
 });
 
 test('a stream a standing answer allows opens with no prompt, though its open is asked about again', async () => {
-  const { caller, prompts } = defaultPolicy({ 'tool_function.fs-read': { '*': [`* ${path.join(real, 'src')}${path.sep}`] } }, '0|once|deny');
+  const { caller, prompts } = defaultPolicy({ 'tool_function.fs-read': { '*': [{ path: `${path.join(real, 'src')}${path.sep}` }] } }, '0|once|deny');
   const { fs } = await bothSurfaces(caller);
   assert.equal((await drain(fs.createReadStream(path.join(dir, 'src', 'a.ts')))).data, 'export const a = 1;');
   const repointed = fs.createReadStream(path.join(dir, 'src', 'a.ts'));
@@ -979,9 +981,9 @@ test('changing permissions, owner or timestamps is its own gate, fs-access, whic
   const realA = path.join(real, 'src', 'a.ts');
   // Read and write a.ts, and nothing about its metadata.
   const asked: string[] = [];
-  const allow = (r: PermissionRequest) => r.subject === `probe@1 ${realA}` && r.gate !== 'fs-access';
+  const allow = (r: PermissionRequest) => said(r) === `probe ${realA}` && r.gate !== 'tool_function.fs-access';
   const caller: ImportCaller = {
-    fn: 'probe@1', who: 'function "probe"',
+    fn: 'probe', who: 'function "probe"',
     gate: async r => { asked.push(r.gate); return allow(r) ? permitted('user') : refused('user'); },
     snapshot: async () => r => allow(r) ? permitted('configuration') : refused('fallback'),
   };
@@ -989,7 +991,7 @@ test('changing permissions, owner or timestamps is its own gate, fs-access, whic
   const mode = realFs.statSync(a).mode & 0o777;
   try {
     await assert.rejects(fsp.chmod(a, 0o600), /declined/, 'by path, though writing it is allowed');
-    assert.deepEqual(asked, ['fs-access']);
+    assert.deepEqual(asked, ['tool_function.fs-access']);
     // Refused again, now from the answer this invocation was given.
     assert.throws(() => fs.chmodSync(a, 0o600), /declined/);
     const fd = fs.openSync(a, 'r');
@@ -1020,9 +1022,9 @@ test('a directory holding a denied path cannot be renamed out from under the den
   const realBox = path.join(real, 'box');
   try {
     const { caller, prompts } = defaultPolicy({
-      'tool_function.fs-read':       { '*': [`* ${real}${path.sep}`] },
-      'tool_function.fs-write':      { '*': [`* ${real}${path.sep}`] },
-      'deny:tool_function.fs-read':  { '*': [`* ${path.join(realBox, 'inner', 'secret')}`] },
+      'tool_function.fs-read':       { '*': [{ path: `${real}${path.sep}` }] },
+      'tool_function.fs-write':      { '*': [{ path: `${real}${path.sep}` }] },
+      'deny:tool_function.fs-read':  { '*': [{ path: `${path.join(realBox, 'inner', 'secret')}` }] },
     }, '0|once|allow');
     const { fs, fsp } = await bothSurfaces(caller);
     const why = (e: NodeJS.ErrnoException) => e.code === 'EACCES'
@@ -1035,9 +1037,9 @@ test('a directory holding a denied path cannot be renamed out from under the den
 
     // A link inside is moved, not what it points at, so a denial of its target does not hold the rename up.
     const linkOnly = defaultPolicy({
-      'tool_function.fs-read':      { '*': [`* ${real}${path.sep}`] },
-      'tool_function.fs-write':     { '*': [`* ${real}${path.sep}`] },
-      'deny:tool_function.fs-read': { '*': [`* ${path.join(real, '.env')}`] },
+      'tool_function.fs-read':      { '*': [{ path: `${real}${path.sep}` }] },
+      'tool_function.fs-write':     { '*': [{ path: `${real}${path.sep}` }] },
+      'deny:tool_function.fs-read': { '*': [{ path: `${path.join(real, '.env')}` }] },
     }, '0|once|allow');
     const free = await bothSurfaces(linkOnly.caller);
     realFs.rmSync(path.join(box, 'inner'), { recursive: true });
@@ -1061,4 +1063,14 @@ test('a runner that cannot hide anything from a body leaves node\'s classes reac
       'without hideFromBody, node\'s own class is what a prototype walk finds, as the README says');
     await drain(s);
   } finally { realFs.closeSync(hostFd); }
+});
+
+test('an answer stored as a string is rewritten as parts, except one filed under a version of a function', () => {
+  const convert = LEGACY_SUBJECTS['tool_function.fs-read']!;
+  assert.deepEqual(convert('* /home/me/'), { path: '/home/me/' }, 'any function');
+  assert.deepEqual(convert('#execute /tmp/x'), { function: '#execute', path: '/tmp/x' }, 'a one-off body');
+  assert.deepEqual(convert('probe /a b/c'), { function: 'probe', path: '/a b/c' }, 'a path may hold a space');
+  assert.equal(convert(`probe@${'0'.repeat(32)} /a`), undefined, 'which version keeps its grants is function-tools\' to know');
+  assert.equal(convert('nonsense'), undefined);
+  assert.deepEqual(Object.keys(LEGACY_SUBJECTS).sort(), ['tool_function.fs-access', 'tool_function.fs-read', 'tool_function.fs-write']);
 });

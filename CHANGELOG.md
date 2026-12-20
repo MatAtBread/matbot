@@ -9,6 +9,73 @@ filled**, and **Bug fixes** cover `core` (the contract consumers depend on);
 **Optional** covers new or updated plugins, frontends, and apps — more likely to
 churn and less likely to affect a consumer who doesn't use them.
 
+## Unreleased
+
+### Breaking changes
+
+- **A gate's subject is named parts, not a string, and every gate is declared** (#138). `PermissionRequest`'s
+  `subject` is an object of string parts — `{ function: 'probe', origin: 'https://api.x' }` — typed per gate
+  by the new `PermissionGates` registry, which each gate's owner augments (`'tool_function.connect':
+  { function: string; origin: string }`). A string subject was built by one routine per gate
+  (`probe@<digest> https://api.x`, `<plugin> *`) that no caller could reliably reproduce, and a mistyped one
+  matched nothing, silently. A standing answer leaves a part out for "any value of it", so `*` is gone, and
+  `{}` is every subject of the gate (`true` is still read as `[{}]`).
+  - `ctx.gate` takes the **full** gate id, `<tool>.<gate>`, not a suffix: the host checks that `<tool>` is the
+    asking tool or one registered by the same plugin. `PermissionRequest` is the union over the declared
+    gates; a `PermissionGate` receives the looser `PermissionAct`, and `PermissionSnapshot` takes one.
+  - `separators` is replaced by `hierarchy: { part, separators }`, naming the one part whose values nest.
+  - `standing` is only what a prompt offers to remember, narrowest first; the default policy no longer ranks
+    by its order. Where answers disagree it ranks by nearness on the hierarchy part, then by the number of
+    parts named, then scope, then deny before allow.
+  - `PermissionDecision.subject` is parts; `refusalMessage` renders them.
+  - `gate_action`'s `subject` (for `clear`, `deny`, `allow`) is the gate's parts, typed per declared gate;
+    `list` entries carry `subject` as parts (`{}` for every subject) and a prose `label`; `match` searches
+    each part's value.
+  - The default policy stores and reads answers as lists of parts. A configured or stored subject still a
+    string matches nothing and is warned about once; each gate's owner rewrites its own stored ones at boot
+    (below). A `default_settings:` entry in the old format must be rewritten by hand.
+
+### API gaps filled
+
+- **`PermissionGates`, `GateId`, `GateParts`, `PermissionRequestFor<G>`, `PermissionAct`**, and
+  **`describeSubject(parts)`**, which renders a subject as prose for a log line or a refusal.
+- **`PermissionGate.forget(parts, namespace?)`**, optional: forgets the standing allows naming those parts, in
+  every scope, of every gate in `namespace` or, with none, of every gate; denials are kept, and `{}` forgets
+  nothing. For an owner whose subject has changed underneath an answer.
+- **The call stack, and a gate's `caller`.** `ToolContext.callStack` is this call and the calls it is made
+  inside, outermost first; the runner, `invokeTool` and the HTTP door build it, and `InvokeToolOptions`
+  forwards it. `bindGate` passes the enclosing frames as `PermissionContext.callers`. `CallFrame.session`
+  marks a turn tool's frame, and `callerName(frame)` names it (`<name>#<session>` for a turn tool). Every gate
+  has the reserved part `CALLER_PART` (`caller`), which the policy fills from the nearest caller and a call
+  site cannot state: the default policy offers each subject for that caller alone first, names the chain of
+  calls in the prompt, and lets an answer naming a caller cover the act only when that is the nearest one.
+  `gate_action`'s subjects accept it. A function that reaches the network through the `http` tool can now be
+  allowed that origin alone, not every caller.
+- **`PermissionGate.migrate(gate, convert)`**, optional, and **`migrateGateSubjects(gate, settings,
+  converters)`**: an owner rewrites its gates' stored string subjects as parts, once, recording each gate under
+  its own `GATE_SUBJECTS_MIGRATED` setting. The default policy migrates core's gates (`tools.*`, `plugin.*`,
+  `provider.*`, `gate_action.*`) itself.
+
+### Optional
+
+- **`function-tools`: a function's grants name the function, not a version of its text.** The version digest
+  is gone from every `tool_function.*` subject, so `gate_action allow` and `deny` can name a function by name.
+  A redefinition the user does not permit to keep its grants (`tool_function.edit`, subject `{ name }`)
+  forgets its allows through `PermissionGate.forget`, as removing it does; denials are kept. A session
+  function's grants are filed under `<name>#<session>`. What a tool a function calls was allowed for it alone
+  (answers naming it as `caller`) is forgotten with its own grants, and an edit of a text that calls tools now
+  asks whether to keep them too. A body's tool calls carry the function's call stack. At boot, grants filed under a function's current
+  version are rewritten under its name, older versions' dropped, and the `lineage:*` settings deleted.
+  Subjects: `import` `{ function, module }`, `connect` `{ function, origin }`, `write-secret` /
+  `replace-secret` `{ function, key }`.
+- **`gate-fs-node`**: `fs-read` / `fs-write` / `fs-access` subjects are `{ function, path }`, `path` the
+  hierarchy part; stored ones are migrated.
+- **`http`**: `http.request` `{ origin }`, `http.secret` `{ origin, key }`; migrated.
+- **`mcp-http` / `mcp`**: `mcp_action.add` / `remove` `{ server }`, `mcp_action.secret` `{ origin, key }`;
+  migrated.
+- **`function-runner-node`**, **`telegram`**, **`browser`**, the CLI's `plugin` and `provider` tools, and
+  **`control-ui`**'s gate panel move to full gate ids and parts subjects.
+
 ## 0.6.1
 
 ### Breaking changes

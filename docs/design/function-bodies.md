@@ -18,20 +18,20 @@ The gate, the runner and `IMPORT-GATE` each apply the rule.
 
 Within that, three parts, and only the first two enforce anything:
 
-1. **A per-call gate** — the control, and the default. `tool_function.import`, subject `"<function>@<version> <specifier>"`. The pair, not the
+1. **A per-call gate** — the control, and the default. `tool_function.import`, subject `{ function, module }`. The pair, not the
    specifier alone: *why is THIS function asking for `node:fs`* is the question being put, and a
    specifier-only key would let a brand-new function inherit every grant a reviewed one earned.
    `standing` carries the answers it may be remembered as (the exact pair, the module's directory, any
    builtin for a `node:` one, then the module across every function) narrowest first, **each with its own prose**: a
-   subject is a key, and `#execute node:fs/` is a correct key and an unusable question — only the call
-   site knows that `#` means a one-off body or that `node:` means any builtin. The policy does set
-   membership over strings it never parses, and renders the label without rewriting it. What
+   subject is a key, and `{ function: '#execute', module: 'node:fs/' }` is a correct key and an unusable question — only the call
+   site knows that `#` means a one-off body or that `node:` means any builtin. The policy compares parts
+   and never parses one, and renders the label without rewriting it. What
    is NOT offered is the product of the two axes — "any function, any builtin" — because the options
    would multiply past what a prompt can carry; that is the gate-wide standing answer, and installation
    authoring.
 2. **Refusal by rule is the gate's too** — a configured standing denial, `deny:tool_function.import`,
-   with the `*`-subjects the call site offers (`'* node:child_process'` for every function; an entry
-   ending at `:` or `/` covers what lies beneath it, `'* node:'` every builtin). It was a separate list,
+   naming the module and leaving `function` out (`{ module: 'node:child_process' }` for every function; a
+   module ending at `:` or `/` covers what lies beneath it, `{ module: 'node:' }` every builtin). It was a separate list,
    `permit_imports`, carried on the runner as `FunctionRunSettings.permittedImports` and checked in front
    of the gate, on the reasoning that "Always deny" refuses one function's one import while forbidding by
    rule is a different thing. Configured denials then took standing subjects, which made the two the same
@@ -43,16 +43,16 @@ Within that, three parts, and only the first two enforce anything:
    **The type side derives from the same answers** (`ToolCheckOptions.importRefused`). A module the gate
    refuses the code being checked is not typed (`paths` is every builtin less the refused), and a literal
    `import(…)` of one is `IMPORT-GATE`, package or builtin. `function-tools` supplies the predicate,
-   because the question is about one function under its own namespace (only it may ask under
-   `tool_function`) and a check runs inside its tool call: one `ctx.gateSnapshot()` per check, asked with
+   because the question is about one function under function-tools' own gate (only a tool it registered may
+   ask under `tool_function.*`) and a check runs inside its tool call: one `ctx.gateSnapshot()` per check, asked with
    the SAME request builder the call uses (`importRequest`), under the subject the call would use — so the
    check refuses exactly what the call would. A package's exports are asked separately at the call, so a
    module is refused for the package only if refused for every export. Refused means a standing denial: a
    snapshot answering `fallback` is "nobody decided", which is asked at the call and may well be allowed,
    so it is typed. With no runner, nothing is passed — nothing routes the import to a gate, and a refusal
-   reported there would be untrue. A redefinition is checked under its NEW version, which the lineage
-   links only once the edit is permitted, after the check — so a define does not see a grant or denial
-   given to the function's earlier versions; the call, which is authoritative, does.
+   reported there would be untrue. A redefinition is checked under the function's name, so it sees the
+   grants and denials given before it; whether the grants are KEPT is asked after the check, and an edit
+   not permitted to keep them forgets them, so the call, which is authoritative, asks again.
 
    The checker's worker cannot be handed a predicate (it is a closure over this thread's snapshot) nor a
    list (packages are an open set), so it finishes the program, sends the literal specifiers it found back
@@ -343,20 +343,35 @@ when the runner began refusing it by caller rather than by name; `ESCAPE-GATE` n
 other spellings of reaching past the runner, and only when a runner is loaded — without one nothing is
 refused, and saying so would be untrue.
 
-**A grant names the function's LINEAGE, not only its name** — `<name>@<digest>`, the digest of the text
-function-tools compiled (a package export's is the whole package's), computed by function-tools and never
-taken from the body (`Function.prototype.toString` is the body's to override), then resolved to the first
-version of the lineage it descends from. Redefinition is the one door the model controls, and keyed on the
-name it inherited what the reviewed version had been granted; keyed on the digest alone, a function under
-development asked for its imports and connections again at every edit. So the two questions are separate:
-the GRANTS are general (they hold wherever the function runs, a background job included), and whether an
-edit KEEPS them is its own gate, `tool_function.edit`, asked at a redefinition of a function that uses
-`import(`, `fetch`, `WebSocket` or `writeSecret`, with "always, for edits to this function in this session" among the
-answers. A permitted edit links the new digest to the lineage in function-tools' SETTINGS — never on the
-stored definition, which a `docker-bash` script can write while settings are read-only there — so text
-written any other way is a lineage of its own. The "any function" standing answer is unversioned. `#execute` is unversioned too, having no identity,
-and its label already says a standing answer covers every one-off body. The same subject keys a body's
-network gate (`tool_function.connect`) and its secret gates (below).
+**A grant names the function** — `function` in the subject is its NAME, which is stable, so a person (or
+`gate_action allow`) can name it. Redefinition is the one door the model controls, and a grant that simply
+survived it would hand a model-written text what the reviewed one had been allowed. So a redefinition
+FORGETS the function's allows — its own (`forget({ function }, 'tool_function')`) and those any tool it
+calls was given for it alone (`forget({ caller })`, every gate; see *Every gate has a `caller`* in
+[permission gates](permission-gates.md)) — unless the user
+permits that edit to keep them: `tool_function.edit`, subject `{ name }`, asked at a redefinition of a
+function whose replaced text used `import(`, `fetch`, `WebSocket`, `writeSecret` or a tool (`tool.`,
+`toolInContext`), with "for edits to this
+function in this session" the one answer it may be remembered as. The GRANTS stay general (they hold wherever
+the function runs, a background job included); only whether an edit keeps them is the session's. A text
+that reached for none of those asks nothing, and its allows, given for the name in advance, are forgotten
+all the same. Removing a function forgets them too, so what is defined under that name next starts with
+nothing. Only allows are forgotten: a standing denial is a refusal the user chose, and outlives the edits.
+A package is asked about once, by its name, for all its exports.
+
+It was a version digest first — `<name>@<digest>` of the compiled text, resolved through a lineage of
+permitted edits kept in function-tools' settings. That kept grants safe across edits without forgetting
+anything, but the subject was internal: it changed at every edit, nobody could type it, and
+`gate_action allow` had to be handed a hash. A digest-keyed grant stored before then carries over to the
+name only where it was filed under the version today's text resolves to (function-tools rewrites them once,
+at setup); any other version's is dropped, to be asked about again.
+
+A SESSION function's grants are filed under `<name>#<session id>` (`sessionGrants`), so two conversations
+each defining a function of one name earn their own; promoting it to a global function or removing it
+forgets them. `#execute` names every one-off body, and its label already says a standing answer covers
+every one. The same `function` part keys a body's network gate (`tool_function.connect`) and its secret
+gates (below), and the same name is the `caller` of what the body calls — `tool_function` itself for an
+`execute` body, so a caller answer for it covers every one-off body.
 
 **Types follow the reachable set, via `paths`** — one entry per module, never `types: ['node']`: every
 builtin less those the gate refuses, so a body can be graded on what it may legitimately ask for. Each
@@ -389,7 +404,7 @@ body's call from the model's, so a `vault_store` tool would be the model's way t
 `function-tools` implements it over the call's `ctx.vault`; nothing on `context` reads the vault.
 
 - **Two gates, by what the write does.** `tool_function.write-secret` creates a key and may be remembered
-  (`<function>@<version> <KEY>`, or `* <KEY>` for any function). `tool_function.replace-secret` overwrites one
+  (`{ function, key }`, or `{ key }` for any function). `tool_function.replace-secret` overwrites one
   and is asked every time (`lifetimes: []`), because a replaced key is a swapped credential or, a provider's
   `endpoint` being read from the vault too, every request sent somewhere else. With nobody to ask, a create
   can proceed on a standing answer and a replace cannot.

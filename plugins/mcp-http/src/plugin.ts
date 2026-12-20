@@ -1,6 +1,6 @@
 import type { Tool, ToolContract, ToolResultOf, ToolContext, MatbotPluginSpec } from '@matatbread/matbot-plugin-api';
-import { PLUGIN_API_VERSION, refusalMessage } from '@matatbread/matbot-plugin-api';
-import { headersSchema } from '@matatbread/matbot-tool-http';
+import { PLUGIN_API_VERSION, migrateGateSubjects, refusalMessage } from '@matatbread/matbot-plugin-api';
+import { headersSchema, legacySecretSubject } from '@matatbread/matbot-tool-http';
 import { RemoteMcpManager } from './manager.js';
 import { gateRemoteHeaders, type RemoteHeaders } from './headers.js';
 
@@ -21,7 +21,22 @@ declare module '@matatbread/matbot-plugin-api' {
       | ToolContract<{ servers: unknown[] },                                       { action: 'list' }>
       | ToolContract<{ message: string },                                          { action: 'remove'; name: string }>;
   }
+  // Declared here for node's `mcp` too, which depends on this package and raises the same gates.
+  interface PermissionGates {
+    'mcp_action.add':    { server: string };
+    'mcp_action.remove': { server: string };
+    /** Send the vault key `key` to a remote server's origin, as a header. */
+    'mcp_action.secret': { origin: string; key: string };
+  }
 }
+
+/** The `mcp_action` gates' subjects as they were stored before subjects had parts. node's `mcp` migrates them
+ *  too, being the other implementation of the tool; whichever loads first rewrites them. */
+export const MCP_LEGACY_SUBJECTS = {
+  'mcp_action.add':    (legacy: string) => ({ server: legacy }),
+  'mcp_action.remove': (legacy: string) => ({ server: legacy }),
+  'mcp_action.secret': legacySecretSubject,
+};
 
 type McpRemoteAction =
   | { action: 'add'; name: string; endpoint: string; headers?: RemoteHeaders; proxyToolName?: string }
@@ -67,7 +82,7 @@ ACTIONS
         switch (act.action) {
           case 'add': {
             if (!act.name || !act.endpoint) { yield { type: 'error', message: 'add requires "name" and "endpoint".' }; return; }
-            const permit = await ctx.gate({ gate: 'add', subject: act.name, fallback: false,
+            const permit = await ctx.gate({ gate: 'mcp_action.add', subject: { server: act.name }, fallback: false,
                                             label: `Connect to MCP server **"${act.name}"** at ${act.endpoint}?\n\n_Its tools are registered and callable until you remove it._` });
             if (!permit.allowed) {
               yield { type: 'result', value: { message: refusalMessage(permit) } };
@@ -87,7 +102,7 @@ ACTIONS
             return;
           case 'remove': {
             if (!act.name) { yield { type: 'error', message: 'remove requires "name".' }; return; }
-            const permit = await ctx.gate({ gate: 'remove', subject: act.name, fallback: false, label: `Remove MCP server **"${act.name}"**?` });
+            const permit = await ctx.gate({ gate: 'mcp_action.remove', subject: { server: act.name }, fallback: false, label: `Remove MCP server **"${act.name}"**?` });
             if (!permit.allowed) { yield { type: 'result', value: { message: refusalMessage(permit) } }; return; }
             const ok = await manager.remove(act.name);
             yield { type: 'result', value: { message: ok ? `"${act.name}" disconnected and removed.` : `No MCP server named "${act.name}".` } };
@@ -108,6 +123,7 @@ export function createMcpHttpPlugin(): MatbotPluginSpec {
     manifest: { description: 'Cross-platform remote MCP client (HTTP/SSE). Registers mcp_action and the McpRemoteService delegation service.' },
 
     async setup(services) {
+      await migrateGateSubjects(services.PermissionGate, services.settings(), MCP_LEGACY_SUBJECTS);
       manager = new RemoteMcpManager(services, services.settings());
       await services.register('McpRemoteService', manager);
       services.tools.register(remoteMcpActionTool(manager));

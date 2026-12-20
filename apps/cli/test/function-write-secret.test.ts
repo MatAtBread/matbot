@@ -29,7 +29,9 @@ function machineWith(withRunner: boolean): MatbotMachine {
   } as unknown as MatbotMachine;
 }
 
-type Asked = PermissionRequest & { namespace?: string };
+/** A request with each subject as one line — the function (`*` for any) and the key — which is all these assert on. */
+type Asked = Omit<PermissionRequest, 'subject' | 'standing'> & { subject: string; standing?: { subject: string; label: string }[] };
+const line = (s: Readonly<Record<string, string>>): string => `${s['function'] ?? '*'} ${s['key']}`;
 
 async function run(def: string, opts: { vault?: Record<string, string>; allow?: (req: Asked) => boolean; history?: Message[]; runner?: boolean } = {}):
   Promise<{ events: ToolEvent[]; final: ToolEvent | undefined; asked: Asked[]; vault: VaultImpl }> {
@@ -38,9 +40,8 @@ async function run(def: string, opts: { vault?: Record<string, string>; allow?: 
   const ctx = {
     callId: 'c1', session: { id: 's1', messages: opts.history ?? [] }, signal: new AbortController().signal, vault,
     prompt: () => Promise.reject(new Error('non-interactive')),
-    gate: (req: Asked) => {
-      const subject = req.subject.replace(/^probe@[0-9a-f]{32} /, 'probe ');
-      const seen = { ...req, subject, ...(req.standing !== undefined ? { standing: req.standing.map(o => ({ ...o, subject: o.subject.replace(/^probe@[0-9a-f]{32} /, 'probe ') })) } : {}) };
+    gate: (req: PermissionRequest) => {
+      const seen = { ...req, subject: line(req.subject), ...(req.standing !== undefined ? { standing: req.standing.map(o => ({ ...o, subject: line(o.subject) })) } : {}) } as Asked;
       asked.push(seen);
       return Promise.resolve((opts.allow ?? (() => true))(seen) ? permitted('user') : refused('user'));
     },
@@ -74,7 +75,7 @@ for (const withRunner of [true, false]) {
     assert.ok(!JSON.stringify(after).includes(ISSUED), JSON.stringify(after));
 
     assert.equal(asked.length, 1);
-    assert.deepEqual([asked[0]?.namespace, asked[0]?.gate, asked[0]?.subject, asked[0]?.fallback], ['tool_function', 'write-secret', 'probe ACME_API_KEY', false]);
+    assert.deepEqual([asked[0]?.gate, asked[0]?.subject, asked[0]?.fallback], ['tool_function.write-secret', 'probe ACME_API_KEY', false]);
     assert.deepEqual(asked[0]?.standing?.map(s => s.subject), ['probe ACME_API_KEY', '* ACME_API_KEY']);
     assert.match(asked[0]?.label ?? '', new RegExp(`${ISSUED.length}-character`));
     assert.ok(!JSON.stringify(asked).includes(ISSUED), 'a prompt never carries the value');
@@ -92,14 +93,14 @@ test('replacing an existing key is its own gate, remembered by nothing, with its
   assert.equal(final?.type, 'result');
   assert.equal(await vault.readSecret('ACME_API_KEY'), ISSUED);
   assert.equal(asked.length, 1);
-  assert.equal(asked[0]?.gate, 'replace-secret');
+  assert.equal(asked[0]?.gate, 'tool_function.replace-secret');
   assert.deepEqual(asked[0]?.lifetimes, []);
   assert.deepEqual(asked[0]?.answers, { yes: 'Replace', no: 'Cancel' });
   assert.equal(asked[0]?.standing, undefined);
 });
 
 test('a refused replace leaves the old key', async () => {
-  const { vault, final } = await run(STORE, { vault: { ACME_API_KEY: 'old-key' }, allow: r => r.gate !== 'replace-secret' });
+  const { vault, final } = await run(STORE, { vault: { ACME_API_KEY: 'old-key' }, allow: r => r.gate !== 'tool_function.replace-secret' });
   assert.equal(final?.type, 'error');
   assert.equal(await vault.readSecret('ACME_API_KEY'), 'old-key');
 });

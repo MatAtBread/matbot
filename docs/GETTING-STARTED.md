@@ -132,15 +132,16 @@ gate a standing denial:
 default_settings:
   '@matatbread/matbot-default-gate':
     'deny:tool_function.import':
-      '*':                         # everywhere — every session, every door
-        - '* node:child_process'   # no function may import it, and nobody is asked
-        - '* node:module'
+      '*':                                  # everywhere — every session, every door
+        - { module: 'node:child_process' }  # no function may import it, and nobody is asked
+        - { module: 'node:module' }
 ```
 
 The `'*'` key is where the answer holds: everywhere. (A session's id instead holds it in that session
-only — what *for this session* at a prompt stores.) In a subject, `*` means any function, and an
-entry ending in `:` or `/` covers everything under it (`'* node:'` is every builtin). Where answers
-disagree the most specific wins, so an allow of `'* node:fs'` beside a denial of `'* node:'` admits
+only — what *for this session* at a prompt stores.) A subject names the parts it is about: leaving
+`function` out means any function, and a module ending in `:` or `/` covers everything under it
+(`{ module: 'node:' }` is every builtin). Where answers disagree the most specific wins, so an allow of
+`{ module: 'node:fs' }` beside a denial of `{ module: 'node:' }` admits
 `node:fs` and no other builtin. A body that names a denied module in a literal `import(…)`
 fails its type-check, saying why, rather than failing at its first call. "Always deny" at the
 prompt stores the same kind of answer, for that one function and module.
@@ -398,14 +399,15 @@ installation can author them up front — the same thing the *Always* options wr
 ```yaml
 default_settings:
   '@matatbread/matbot-default-gate':
-    'tools.overwrite': { '*': [bash, plugin, '@acme/our-shadows *'] }   # or: { '*': true }
-    'plugin.add':      { '*': ['@acme/our-tools'] }
+    'tools.overwrite': { '*': [{ tool: bash }, { tool: plugin }, { plugin: '@acme/our-shadows' }] }   # or: { '*': [{}] }
+    'plugin.add':      { '*': [{ specifier: '@acme/our-tools' }] }
 ```
 
 `'*'` is the scope — everywhere; a session's id, or `#http` for the HTTP tool door, holds an answer
 only there. A **list of subjects** allows exactly those and asks about everything else — the form to reach for
 when one particular override is intended and any *other* collision is a surprise you want to hear
-about. `true` allows every subject of that gate. Anything else asks. As everywhere in
+about. A subject names the gate's parts it is about — `{ plugin: … }` is any tool that plugin
+overwrites — and `{}` allows every subject of that gate. Anything else asks. As everywhere in
 `default_settings:`, a stored answer then wins over this one;
 `.data/settings/_matatbread_matbot-default-gate.json` is where it lands, and `gate_action`
 (`{ action: 'get' }` / `{ action: 'clear' }`) reports and forgets answers without going near the file.

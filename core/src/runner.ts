@@ -454,8 +454,8 @@ export async function* runSession(opts: RunSessionOpts): AsyncIterable<TurnEvent
     for (const [callIdx, tc] of pendingCalls.entries()) {
       yield { type: 'tool:start', callId: tc.id, name: tc.name, input: tc.input, traceId };
 
-      const tool = (opts.toolRegistry !== undefined ? opts.toolRegistry.resolve(tc.name) : tools.get(tc.name))
-        ?? turnTools.get(tc.name);
+      const registered = opts.toolRegistry !== undefined ? opts.toolRegistry.resolve(tc.name) : tools.get(tc.name);
+      const tool = registered ?? turnTools.get(tc.name);
       if (!tool) {
         const err = { error: `Unknown tool: ${tc.name}` };
         toolResults.push({ type: 'tool-result', id: tc.id, result: err, isError: true });
@@ -559,6 +559,8 @@ export async function* runSession(opts: RunSessionOpts): AsyncIterable<TurnEvent
         ...(opts.files       !== undefined ? { files:       opts.files       } : {}),
         ...(opts.appender    !== undefined ? { appender:    opts.appender    } : {}),
         ...(turnTools.size   > 0         ? { turnTools                      } : {}),
+        // The stack's first frame: what the model called. A turn tool's is qualified by the session it was offered in.
+        callStack: [{ ...callFrame(tc.name, tool, tc.id), ...(registered == null ? { session: session.id } : {}) }],
       };
 
       // Iterated by hand rather than with `for await`, so the read can be bounded once the turn is

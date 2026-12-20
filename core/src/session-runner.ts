@@ -242,7 +242,7 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
     if (n < UNATTENDED_ROBO_SUBMITS) return true;
     const decision = await runAs(head.principal, () => (deps.permissionGate?.() ?? askPermissionGate).decide({
       gate:     'tools.robo-submit',
-      subject:  id,
+      subject:  { session: id },
       label:    `This conversation has been continued ${n} times in a row without you — the last by "${textOf({ content: head.content } as Message).slice(0, 120)}". Let it continue?`,
       fallback: false,
     }, head.prompt, { session: id }));

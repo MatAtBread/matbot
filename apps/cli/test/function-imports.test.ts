@@ -18,19 +18,15 @@ const machine = (runner: ReturnType<typeof createVmFunctionRunner>): MatbotMachi
   FunctionRunner: runner,
 } as unknown as MatbotMachine);
 
-// A defined function's subject carries its version (`probe@<digest>`), which every definition below
-// changes; these tests are about the module half, so they read it with the version taken off. The
-// versioning itself is pinned on its own, further down.
-const unversioned = (s: string): string => s.replace(/^([^ @]+)@[0-9a-f]{32}(?= )/, '$1');
-const versionedRaw: (PermissionRequest & { namespace?: string })[] = [];
-const asked: (PermissionRequest & { namespace?: string })[] = [];
+/** An import subject as one line: the function (`*` for any) and the module. */
+type Parts = Readonly<Record<string, string>>;
+const said = (subject: Parts): string => `${subject['function'] ?? '*'} ${subject['module']}`;
+const asked: PermissionRequest[] = [];
 const ctxFor = (allow: boolean): ToolContext => ({
   callId: 'c1', session: { id: 's1' }, signal: new AbortController().signal,
   prompt: () => Promise.reject(new Error('non-interactive')),
-  gate: (req: PermissionRequest & { namespace?: string }) => {
-    versionedRaw.push(req);
-    asked.push({ ...req, subject: unversioned(req.subject),
-                 ...(req.standing !== undefined ? { standing: req.standing.map(o => ({ ...o, subject: unversioned(o.subject) })) } : {}) });
+  gate: (req: PermissionRequest) => {
+    asked.push(req);
     return Promise.resolve(allow ? permitted('user') : refused('user'));
   },
 }) as unknown as ToolContext;
@@ -163,21 +159,22 @@ test('a permitted import is gated, and the subject names the function as well as
   assert.deepEqual(ev, { type: 'result', value: 'string' });
   assert.equal(asked.length, 1);
   const req = asked[0]!;
-  assert.equal(req.gate, 'import');
   // Under `tool_function`, not the function's own name, so an answer for "any function" is read by all of them.
-  assert.equal(req.namespace, 'tool_function');
-  // Two-dimensional: a brand-new function must not inherit what a reviewed one earned.
-  assert.equal(req.subject, 'probe node:os');
+  assert.equal(req.gate, 'tool_function.import');
+  // Two-dimensional: a brand-new function must not inherit what a reviewed one earned. By name: an edit of
+  // the function keeps what it was granted only where the user agrees (function-grants.test.ts).
+  assert.deepEqual(req.subject, { function: 'probe', module: 'node:os' });
   assert.equal(req.fallback, false);
   // A builtin is no narrow grant: node:child_process runs programs, node:process is the withheld global.
   assert.match(req.label, /full access/);
   // Narrowest first, so a frontend resolving a typed prefix lands on the narrower answer. Each carries
   // its own prose: a subject is a key, and `#execute node:fs/` is a correct key and an unusable question.
   assert.deepEqual(req.standing, [
-    { subject: 'probe node:os', label: 'function "probe" to import node:os' },
-    { subject: 'probe node:',   label: 'function "probe" to import any node builtin' },
-    { subject: '* node:os',     label: 'ANY function to import node:os' },
+    { subject: { function: 'probe', module: 'node:os' }, label: 'function "probe" to import node:os' },
+    { subject: { function: 'probe', module: 'node:' },   label: 'function "probe" to import any node builtin' },
+    { subject: { module: 'node:os' },                    label: 'ANY function to import node:os' },
   ]);
+  assert.deepEqual(req.hierarchy, { part: 'module', separators: [':', '/'] });
 });
 
 test('a submodule offers the directory AND the protocol, not one chosen by its shape', async () => {
@@ -186,7 +183,7 @@ test('a submodule offers the directory AND the protocol, not one chosen by its s
   const runner = createVmFunctionRunner(2000);
   const host: CompileHost = { TypeScriptStripper: stripper, FunctionRunner: runner };
   await run(host, machine(runner), `probe() { return import('node:fs/promises'); }`);
-  assert.deepEqual(asked[0]?.standing?.map(o => o.subject),
+  assert.deepEqual(asked[0]?.standing?.map(o => said(o.subject)),
     ['probe node:fs/promises', 'probe node:fs/', 'probe node:', '* node:fs/promises']);
 });
 
@@ -198,7 +195,7 @@ test('with NOTHING configured the gate is asked, not refused out of hand', async
   const ev = await run(host, machine(runner), `probe() { return import('node:os').then(m => typeof m.platform()); }`);
   assert.deepEqual(ev, { type: 'result', value: 'string' });
   assert.equal(asked.length, 1, 'asked, not refused out of hand');
-  assert.equal(asked[0]?.subject, 'probe node:os');
+  assert.equal(said(asked[0]!.subject), 'probe node:os');
 });
 
 test('a refused gate stops the import', async () => {
@@ -216,7 +213,7 @@ test('a computed specifier reaches the gate as the string the body built', async
   const host: CompileHost = { TypeScriptStripper: stripper, FunctionRunner: runner };
   const ev = await run(host, machine(runner), `probe() { const n = 'os'; return import('node:' + n).then(m => typeof m.platform); }`);
   assert.deepEqual(ev, { type: 'result', value: 'function' });
-  assert.equal(asked[0]?.subject, 'probe node:os', 'the resolved string, not a static guess');
+  assert.equal(said(asked[0]!.subject), 'probe node:os', 'the resolved string, not a static guess');
 });
 
 test('an execute body keys as `execute`, and its label says the grant is that broad', async () => {
@@ -227,7 +224,7 @@ test('an execute body keys as `execute`, and its label says the grant is that br
   const ev = await result(runFunction(machine(runner), ctxFor(true), fn, [],
     { tool: 'tool_function execute', source: 'x', gateSubject: EXECUTE_SUBJECT }));
   assert.deepEqual(ev, { type: 'result', value: 'string' });
-  assert.equal(asked[0]?.subject, '#execute node:os');
+  assert.equal(said(asked[0]!.subject), '#execute node:os');
   // The subject says `#execute`; the prose never does.
   assert.match(asked[0]!.label, /a one-off function body/);
   assert.ok(asked[0]!.standing?.every(o => !o.label.includes('#')), asked[0]!.standing?.[0]?.label);
@@ -247,7 +244,7 @@ test('one decision per specifier per invocation, so a loop neither re-prompts no
   const ev = await run(host, machine(runner),
     `probe() { return Promise.all([import('node:os'), import('node:os'), import('node:path')]).then(ms => ms.length); }`);
   assert.deepEqual(ev, { type: 'result', value: 3 });
-  assert.deepEqual(asked.map(r => r.subject), ['probe node:os', 'probe node:path']);
+  assert.deepEqual(asked.map(r => said(r.subject)), ['probe node:os', 'probe node:path']);
 });
 
 test('a function NAMED execute does not share a one-off body\'s standing answers', async () => {
@@ -257,34 +254,25 @@ test('a function NAMED execute does not share a one-off body\'s standing answers
   asked.length = 0;
   const named = await buildAsyncFn(host, `execute() { return import('node:os').then(() => 1); }`, []);
   await result(runFunction(machine(runner), ctxFor(true), named, [], { tool: 'execute', source: 'x' }));
-  assert.equal(asked[0]?.subject, 'execute node:os');
+  assert.equal(said(asked[0]!.subject), 'execute node:os');
   assert.match(asked[0]!.label, /function "execute"/);
 
   asked.length = 0;
   const fn = await buildBodyFn(host, `{ return import('node:os').then(() => 1); }`);
   await result(runFunction(machine(runner), ctxFor(true), fn, [], { tool: 'x', source: 'x', gateSubject: EXECUTE_SUBJECT }));
-  assert.equal(asked[0]?.subject, '#execute node:os');
+  assert.equal(said(asked[0]!.subject), '#execute node:os');
 });
 
-test('a redefinition is a new subject: the version is a digest of what was compiled', async () => {
+test('grants are asked for under the name they are filed by, which need not be the tool\'s', async () => {
+  // A session's function is filed under its name and session, so another conversation's same-named
+  // function earns its own grants; the prose still names the function.
   const runner = createVmFunctionRunner(2000);
   const host: CompileHost = { TypeScriptStripper: stripper, FunctionRunner: runner };
-  const subjectOf = async (def: string, compiled?: string): Promise<string> => {
-    versionedRaw.length = 0;
-    const fn = await buildAsyncFn(host, def, []);
-    await result(runFunction(machine(runner), ctxFor(true), fn, [], { tool: 'probe', source: def, ...(compiled !== undefined ? { compiled } : {}) }));
-    return versionedRaw[0]!.subject;
-  };
-  const one = `probe() { return import('node:os').then(() => 1); }`;
-  const two = `probe() { return import('node:os').then(() => 2); }`;
-  const a = await subjectOf(one);
-  assert.match(a, /^probe@[0-9a-f]{32} node:os$/);
-  assert.equal(await subjectOf(one), a, 'the same text is the same subject, across calls and restarts');
-  assert.notEqual(await subjectOf(two), a, 'an edit, however small, asks again');
-  // A package export's version is the whole package's: a helper it calls can change what it does.
-  assert.notEqual(await subjectOf(one, `${one}\nconst helper = 1;`), a);
-  // Narrow answers carry the version; the any-function one does not, being the user's to give across versions.
-  assert.deepEqual(versionedRaw[0]!.standing?.map(o => o.subject.replace(/@[0-9a-f]{32}/, '@V')), ['probe@V node:os', 'probe@V node:', '* node:os']);
+  asked.length = 0;
+  const fn = await buildAsyncFn(host, `probe() { return import('node:os').then(() => 1); }`, []);
+  await result(runFunction(machine(runner), ctxFor(true), fn, [], { tool: 'probe', source: 'x', grantedAs: 'probe#s1' }));
+  assert.equal(said(asked[0]!.subject), 'probe#s1 node:os');
+  assert.match(asked[0]!.label, /function "probe"/);
 });
 
 test('the withheld globals are undefined, and a real import() is inert', async () => {
@@ -340,7 +328,7 @@ test('removing the time bound removes the TIME bound and nothing else', async ()
   // The gate still runs.
   await run({ TypeScriptStripper: stripper, FunctionRunner: unbounded }, machine(unbounded),
     `probe() { return import('node:fs').then(() => 1); }`);
-  assert.equal(asked[0]?.subject, 'probe node:fs');
+  assert.equal(said(asked[0]!.subject), 'probe node:fs');
 });
 
 test('a path or a URL is refused without asking, whatever a policy has granted', async () => {
@@ -418,9 +406,9 @@ test('an unprefixed builtin is asked about as the builtin it loads', async () =>
   const host: CompileHost = { TypeScriptStripper: stripper, FunctionRunner: runner };
   const ev = await run(host, machine(runner), `probe() { return import('os').then(m => typeof m.platform()); }`);
   assert.deepEqual(ev, { type: 'result', value: 'string' });
-  assert.equal(asked[0]?.subject, 'probe node:os');
+  assert.equal(said(asked[0]!.subject), 'probe node:os');
   assert.doesNotMatch(asked[0]?.label ?? '', /everything it imports/);
-  assert.ok(asked[0]?.standing?.some(o => o.subject === 'probe node:'), 'any-builtin is offered');
+  assert.ok(asked[0]?.standing?.some(o => said(o.subject) === 'probe node:'), 'any-builtin is offered');
 
   // A prefix-only builtin is a package without its prefix, so it is left alone.
   assert.equal(runner.canonicalImport?.('test'), 'test');
@@ -432,9 +420,9 @@ test('a scoped package root is not offered as its whole scope', async () => {
   const runner = createVmFunctionRunner(2000);
   const host: CompileHost = { TypeScriptStripper: stripper, FunctionRunner: runner };
   await run(host, machine(runner), `probe() { return import('@aws-sdk/client-s3'); }`, false);
-  assert.deepEqual(asked[0]?.standing?.map(o => o.subject), ['probe @aws-sdk/client-s3', '* @aws-sdk/client-s3']);
+  assert.deepEqual(asked[0]?.standing?.map(o => said(o.subject)), ['probe @aws-sdk/client-s3', '* @aws-sdk/client-s3']);
   await run(host, machine(runner), `probe() { return import('@aws-sdk/client-s3/dist/x'); }`, false);
-  assert.deepEqual(asked[0]?.standing?.map(o => o.subject),
+  assert.deepEqual(asked[0]?.standing?.map(o => said(o.subject)),
     ['probe @aws-sdk/client-s3/dist/x', 'probe @aws-sdk/client-s3/dist/', '* @aws-sdk/client-s3/dist/x']);
 });
 

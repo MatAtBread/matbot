@@ -655,6 +655,7 @@ export function createWebServer(deps: WebServerDeps) {
       // `undefined`, never `defaultingPrompt`: the stand-in answers with a field's own default, so a
       // gate handed it could not tell "nobody is here" from "a human answered". This route has no human.
       ...bindGate(deps.permissionGate?.(), tool, undefined, { session: stubSession.id }, deps.tools),
+      callStack:  [{ tool: tool.name, ...(tool.pluginName !== undefined ? { plugin: tool.pluginName } : {}) }],
       ...(deps.workdir    !== undefined ? { workdir:    deps.workdir    } : {}),
       ...(deps.files      !== undefined ? { files:      deps.files      } : {}),
     };

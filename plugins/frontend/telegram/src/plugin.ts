@@ -2,7 +2,7 @@ import type {
   MatbotPluginSpec, MatbotMachine, Principal, Session, FileHandle, Message, Marker, SessionRunner, SessionWrite,
   ToolExecutor, ToolContract, ToolContext, NoParams, ToolResultOf, UserContent, MimeType,
 } from '@matatbread/matbot-plugin-api';
-import { PLUGIN_API_VERSION, isMediaRejectedError, encodeBase64, SessionAppendKind, lastActivityAt, refusalMessage, describeProviders, isProviderAlias } from '@matatbread/matbot-plugin-api';
+import { PLUGIN_API_VERSION, isMediaRejectedError, encodeBase64, SessionAppendKind, lastActivityAt, refusalMessage, migrateGateSubjects, describeProviders, isProviderAlias } from '@matatbread/matbot-plugin-api';
 
 declare module '@matatbread/matbot-plugin-api' {
   interface ToolContracts {
@@ -16,6 +16,11 @@ declare module '@matatbread/matbot-plugin-api' {
     telegram_send:      ToolContract<{ sent: number; attached: number }, { text: string; chatId?: number; files?: string[] }>;
     // `sessionId` is null where this process cannot see the chat's conversation, or it has none yet.
     telegram_session:   ToolContract<{ chats: TelegramChatSession[] }, { user?: string }>;
+  }
+  interface PermissionGates {
+    /** Open the door to new chats: `door` is `join`, the one there is. Who comes through is not a part: the
+     *  door admits whichever chat speaks first. */
+    'telegram_open_door.open': { door: string };
   }
 }
 import {
@@ -338,9 +343,9 @@ export const plugin: MatbotPluginSpec = {
           // someone is the user's act, never the model's. Nothing is remembered about who it would be: the
           // door admits whichever chat speaks first, which is why a standing answer covers the act itself.
           const permit = await ctx.gate({
-            gate: 'open', subject: 'join', fallback: false,
+            gate: 'telegram_open_door.open', subject: { door: 'join' }, fallback: false,
             label: 'Open the Telegram door for 30 seconds? The first new chat to message the bot in that time joins it, with the same access to this matbot as yours.',
-            standing: [{ subject: 'join', label: 'opening the door to new Telegram chats' }],
+            standing: [{ subject: { door: 'join' }, label: 'opening the door to new Telegram chats' }],
           });
           if (!permit.allowed) { yield { type: 'error' as const, message: refusalMessage(permit, 'Opening the door') }; return; }
           openDoor = Date.now();
@@ -454,6 +459,7 @@ export const plugin: MatbotPluginSpec = {
   ],
 
   async setup(services: MatbotMachine) {
+    await migrateGateSubjects(services.PermissionGate, services.settings(), { 'telegram_open_door.open': legacy => ({ door: legacy }) });
     let botToken: string;
     try {
       botToken = await services.Vault.resolve('${TELEGRAM_API_KEY}');

@@ -39,13 +39,15 @@ async function run(input: Record<string, unknown>, decide: (req: PermissionReque
   return { events, asked };
 }
 
+const origin = (r: PermissionRequest): string | undefined => (r.subject as Readonly<Record<string, string>>)['origin'];
+
 test('a request asks about its origin first, and a refusal sends nothing', async () => {
   const api = await serve(() => ({ body: 'fine' }));
   try {
     const allowed = await run({ url: `${api.origin}/a?b=c` });
     assert.deepEqual(allowed.events, [{ type: 'result', value: 'fine' }]);
-    assert.deepEqual(allowed.asked.map(r => [r.gate, r.subject, r.fallback]), [['request', api.origin, false]]);
-    assert.deepEqual(allowed.asked[0]?.standing?.map(s => s.subject), [api.origin]);
+    assert.deepEqual(allowed.asked.map(r => [r.gate, r.subject, r.fallback]), [['http.request', { origin: api.origin }, false]]);
+    assert.deepEqual(allowed.asked[0]?.standing?.map(s => s.subject), [{ origin: api.origin }]);
 
     const denied = await run({ url: api.origin }, () => refused('fallback'));
     assert.equal(denied.events.length, 1);
@@ -61,9 +63,9 @@ test('a redirect to another origin is asked about, and not followed when refused
   try {
     const followed = await run({ url: api.origin });
     assert.deepEqual(followed.events, [{ type: 'result', value: 'landed' }]);
-    assert.deepEqual(followed.asked.map(r => r.subject), [api.origin, elsewhere.origin]);
+    assert.deepEqual(followed.asked.map(r => origin(r)), [api.origin, elsewhere.origin]);
 
-    const stopped = await run({ url: api.origin }, req => req.subject === api.origin ? permitted('user') : refused('user'));
+    const stopped = await run({ url: api.origin }, req => origin(req) === api.origin ? permitted('user') : refused('user'));
     assert.equal(stopped.events[0]?.type, 'error');
     assert.equal(elsewhere.seen.length, 1);
   } finally { await api.close(); await elsewhere.close(); }
@@ -88,7 +90,7 @@ test('the origin is exact: another port is another question', async () => {
   const b = await serve(() => ({}));
   try {
     const seen = new Set<string>();
-    for (const o of [a.origin, b.origin, a.origin]) for (const r of (await run({ url: o })).asked) seen.add(r.subject);
+    for (const o of [a.origin, b.origin, a.origin]) for (const r of (await run({ url: o })).asked) seen.add(origin(r));
     assert.deepEqual([...seen], [a.origin, b.origin]);
   } finally { await a.close(); await b.close(); }
 });

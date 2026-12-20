@@ -29,7 +29,9 @@ function host(configPath: string, allow: boolean) {
   const did: string[] = [];
   const ctx = {
     callId: 't', signal: new AbortController().signal, prompt: async () => undefined,
-    gate: async (req: { gate: string; subject: string }) => { asked.push(`${req.gate} ${req.subject}`); return { allowed: allow, source: 'user' }; },
+    gate: async (req: { gate: string; subject: Record<string, string> }) => {
+      asked.push(`${req.gate.slice(req.gate.indexOf('.') + 1)} ${Object.values(req.subject).join(' ')}`); return { allowed: allow, source: 'user' };
+    },
     loadPlugin:   async (s: string) => { did.push(`load ${s}`); return {}; },
     unloadPlugin: async (s: string) => { did.push(`unload ${s}`); return true; },
   } as unknown as ToolContext;

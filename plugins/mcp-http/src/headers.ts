@@ -18,5 +18,5 @@ export async function gateRemoteHeaders(endpoint: string, headers: RemoteHeaders
   if (keys.value.usedAs.size === 0) return { ok: true, value: undefined };
   const target = secretTarget(endpoint);
   if (!target.ok) return target;
-  return gateVaultKeys(target.value.origin, keys.value, ctx);
+  return gateVaultKeys('mcp_action.secret', target.value.origin, keys.value, ctx);
 }

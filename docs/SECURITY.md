@@ -72,11 +72,11 @@ the ones with no human behind them, and it can be withdrawn with `gate_action`.
 | `telegram_open_door.open` | The Telegram door is opened to new chats |
 | `tools.overwrite` | A plugin registers a tool another plugin owns |
 
-A function's own grants name its **lineage**: the version it descends from by edits the user permitted
-to keep them. An edit nobody permitted, or one made where nobody can be asked (another process, a job,
-an HTTP call), starts a lineage of its own, so its grants are asked for again. Permission to keep them is
-given per function, for this session only (the gate offers no other lifetime for it), while the
-grants themselves hold wherever the function runs. "Any function" answers name no lineage at all.
+A function's own grants name the **function**, by name (a session's function by name and session). An
+edit nobody permitted, or one made where nobody can be asked (another process, a job, an HTTP call),
+forgets them, so they are asked for again; so does removing the function. Denials naming it are kept. Permission
+to keep them is given per function, for this session only (the gate offers no other lifetime for it),
+while the grants themselves hold wherever the function runs. "Any function" answers name no function at all.
 
 A provider's credential does not follow its endpoint to another origin: `provider update` points the
 profile at a fresh, unset vault key instead, for the user to supply with `plugin store-key`.
@@ -142,7 +142,7 @@ A restriction is also expressed:
 
 - **by not loading the plugin**, or the tool, that does the thing;
 - **as a configured denial**, `deny:<gate>` — for a body's imports,
-  `'deny:tool_function.import': { '*': ['* node:child_process'] }` forbids a module to every function, and
+  `'deny:tool_function.import': { '*': [{ module: 'node:child_process' }] }` forbids a module to every function, and
   a body naming it fails its type-check;
 - **by a replacement `PermissionGate`** with its rules compiled in, which can refuse what the default would
   ask about, and whose rules are out of reach of anything that can write settings;
@@ -334,7 +334,9 @@ tools should refuse when nobody can be asked is a separate question from the run
       that tool is not gated.
   - **What it can still write.** Sessions, files, knowledge and stores under `.data` are writable, so a
     script can rewrite conversation history or a stored function's text. A function rewritten that way
-    loses its grants: its lineage is kept in settings, which the container cannot write.
+    keeps its grants, which name it and not its text: a script can change what a granted function does
+    without being asked. Where that matters, give functions no standing allows on an install with
+    `docker-bash`.
 
   A shell with no network, a non-root user, resource limits or another runtime is a different
   implementation of the same tool, which is a plugin like any other.
@@ -382,18 +384,20 @@ default_settings:
   '@matatbread/matbot-default-gate':
     # Builtins that reach files or run code without passing through gate-fs-node.
     'deny:tool_function.import':
-      '*': ['* node:child_process', '* node:module', '* node:worker_threads', '* node:vm',
-            '* node:process', '* node:sqlite', '* node:inspector', '* node:wasi']
+      '*': [{ module: 'node:child_process' }, { module: 'node:module' }, { module: 'node:worker_threads' },
+            { module: 'node:vm' }, { module: 'node:process' }, { module: 'node:sqlite' },
+            { module: 'node:inspector' }, { module: 'node:wasi' }]
     # matbot's own files: secrets, configuration, the code it loads, and its state.
     'deny:tool_function.fs-read':
-      '*': ['* /srv/matbot/.env', '* /srv/matbot/.data/settings/', '* /home/matbot/.ssh/']
+      '*': [{ path: /srv/matbot/.env }, { path: /srv/matbot/.data/settings/ }, { path: /home/matbot/.ssh/ }]
     'deny:tool_function.fs-write':
-      '*': ['* /srv/matbot/.env', '* /srv/matbot/matbot.yaml', '* /srv/matbot/.plugins/', '* /srv/matbot/.data/']
+      '*': [{ path: /srv/matbot/.env }, { path: /srv/matbot/matbot.yaml }, { path: /srv/matbot/.plugins/ },
+            { path: /srv/matbot/.data/ }]
     'deny:tool_function.fs-access':
-      '*': ['* /srv/matbot/']
+      '*': [{ path: /srv/matbot/ }]
     # Optional: what bodies may read without being asked.
     'tool_function.fs-read':
-      '*': ['* /srv/matbot/workspace/']
+      '*': [{ path: /srv/matbot/workspace/ }]
 ```
 
 Here `/srv/matbot` holds `matbot.yaml`, so `.data/` and `.env` sit beside it. Use your own paths, spelled as
@@ -408,7 +412,7 @@ they are stored on disk; a directory ends with a separator.
   between profiles.
 - **Deny the builtins that go round it.** gate-fs-node wraps `node:fs` alone, so a function granted
   `node:child_process`, `node:module` (which hands back `require`) or one of the others reaches files unasked.
-  `'* node:'` denies every builtin, if bodies need none.
+  `{ module: 'node:' }` denies every builtin, if bodies need none.
 - **Keep secrets out of granted directories.** A recursive copy or delete of a granted directory acts on what
   is denied inside it. A rename is refused, but a denial carved out of a grant is not a guarantee against
   recursion.
@@ -422,13 +426,13 @@ they are stored on disk; a directory ends with a separator.
 ### When egress is controlled outside matbot
 
 An installation whose proxy or firewall decides where matbot may connect can turn off the per-origin
-gates. A gate set to `{ '*': true }` allows every subject, everywhere:
+gates. A gate set to `{ '*': [{}] }` allows every subject, everywhere:
 
 ```yaml
 default_settings:
   '@matatbread/matbot-default-gate':
-    'http.request':          { '*': true }   # the http tool, any origin
-    'tool_function.connect': { '*': true }   # a function's fetch / WebSocket, any function, any origin
+    'http.request':          { '*': [{}] }   # the http tool, any origin
+    'tool_function.connect': { '*': [{}] }   # a function's fetch / WebSocket, any function, any origin
 ```
 
 These are two settings, not one switch, because the questions differ: an installation may let the `http`
@@ -436,12 +440,12 @@ tool reach anything its proxy allows and still be asked about model-written func
 affected and should stay: `http.secret` (sending a vault key to an origin) and `tool_function.import`
 (including `node:http` and `node:net`) are not about where traffic may go.
 
-- **There is nothing between `true` and exact subjects.** A list matches whole strings. There is no
-  `https://*.example.com`, and `* <origin>` under `tool_function.connect` means any function reaching
+- **There is nothing between every subject and exact parts.** An origin matches whole. There is no
+  `https://*.example.com`, and `{ origin }` under `tool_function.connect` means any function reaching
   that one origin. Patterns would be a different policy: replace `PermissionGate` with one that has them.
 - **A stored answer overrides the configured value.** Settings are layered per key: a stored answer wins
   over `default_settings:` as a whole, not merged with it. If someone answered "Always allow requests to
-  `https://x`" before `true` was configured, the stored `['https://x']` is what applies, and other
+  `https://x`" before `[{}]` was configured, the stored `[{ origin: 'https://x' }]` is what applies, and other
   origins are still asked about. `gate_action` `clear` for that gate restores the configured value.
 - **Enforce the proxy outside the process.** Node's `fetch` does not use `HTTP_PROXY`/`HTTPS_PROXY`
   unless its proxy support is switched on, and code that escapes the runner's gates can open sockets

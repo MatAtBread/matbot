@@ -99,7 +99,7 @@ export function createBrowserPluginTool(extras: ExtraPlugins): Tool<ToolResultOf
         // break the LLM's execution chain so a malicious prompt cannot self-install plugins. The gate id
         // is qualified by the TOOL name, which is `plugin` here as it is on node, so one policy covers
         // both runtimes' implementations.
-        const permit = await ctx.gate({ gate: 'add', subject: specifier, fallback: false,
+        const permit = await ctx.gate({ gate: 'plugin.add', subject: { specifier }, fallback: false,
                                         label: `Install plugin **"${specifier}"**?` });
         if (!permit.allowed) {
           yield { type: 'result', value: { message: refusalMessage(permit) } };
@@ -142,7 +142,7 @@ export function createBrowserPluginTool(extras: ExtraPlugins): Tool<ToolResultOf
           yield { type: 'result', value: { message: `"${specifier}" is not an installed plugin — pass its package name or its configured specifier (see \`plugin list\`).` } };
           return;
         }
-        const permit = await ctx.gate({ gate: 'remove', subject: entry, fallback: false,
+        const permit = await ctx.gate({ gate: 'plugin.remove', subject: { plugin: entry }, fallback: false,
                                         label: `Remove plugin **"${entry}"**?` });
         if (!permit.allowed) {
           yield { type: 'result', value: { message: refusalMessage(permit) } };
@@ -172,7 +172,7 @@ export function createBrowserPluginTool(extras: ExtraPlugins): Tool<ToolResultOf
           wasLoaded = true;
         }
         if (!wasLoaded) {
-          const permit = await ctx.gate({ gate: 'load', subject: entry, fallback: false,
+          const permit = await ctx.gate({ gate: 'plugin.load', subject: { plugin: entry }, fallback: false,
                                           label: `Plugin **"${entry}"** is not currently loaded — load it now?` });
           if (!permit.allowed) {
             yield { type: 'result', value: { message: refusalMessage(permit) } };

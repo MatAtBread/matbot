@@ -64,7 +64,7 @@ async function add(services: MatbotMachine, input: Record<string, unknown>, deci
   const asked: PermissionRequest[] = [];
   const ctx = {
     callId: 'c1', session: createSession(), signal: new AbortController().signal, vault: services.Vault,
-    gate: async (req: PermissionRequest) => { if (req.gate === 'add') return permitted('user'); asked.push(req); return decide(req); },
+    gate: async (req: PermissionRequest) => { if (req.gate === 'mcp_action.add') return permitted('user'); asked.push(req); return decide(req); },
   } as unknown as ToolContext;
   const events: ToolEvent[] = [];
   for await (const ev of tool.executor.execute({ action: 'add', type: 'remote', name: 'acme', ...input }, ctx)) events.push(ev);
@@ -84,8 +84,8 @@ test('a { Vault } header is asked about at add as <origin> <key>, sent resolved,
 
   assert.deepEqual((resultOf(events) as { tools: string[] }).tools, ['mcp__acme__search'], JSON.stringify(events));
   assert.equal(asked.length, 1);
-  assert.equal(asked[0]?.gate, 'secret');
-  assert.equal(asked[0]?.subject, `${api.origin} ACME_KEY`);
+  assert.equal(asked[0]?.gate, 'mcp_action.secret');
+  assert.deepEqual(asked[0]?.subject, { origin: api.origin, key: 'ACME_KEY' });
   assert.ok(!JSON.stringify(asked).includes(SECRET), 'the gate is handed names, never the value');
 
   assert.ok(api.seen.every(h => h.authorization === `Bearer ${SECRET}` && h['x-client'] === 'mcp/1.0.0'));

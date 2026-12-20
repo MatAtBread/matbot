@@ -276,19 +276,19 @@ test('a turn may ask the calling conversation something: a user message is a rob
 test('with nobody to ask, a turn\'s gate takes the fallback, and says so', { timeout: 15000 }, async t => {
   const decisions: Array<{ allowed: boolean; source: string }> = [];
   const gated = tool('gated', async function* (_i, ctx) {
-    decisions.push(await ctx.gate({ gate: 'act', subject: 'thing', label: 'Do the thing?', fallback: false }));
+    decisions.push(await ctx.gate({ gate: 'gated.act', subject: { thing: 'thing' }, label: 'Do the thing?', fallback: false } as never));
     yield { type: 'result', value: 1 };
   });
   const m = await machine(t, (_p, messages) => answered(messages) ? says('done') : calls('gated'), [gated]);
   await invoke(m, m.session, acting('a'));
-  assert.deepEqual(decisions, [{ allowed: false, source: 'fallback', gate: 'gated.act', subject: 'thing' }]);
+  assert.deepEqual(decisions, [{ allowed: false, source: 'fallback', gate: 'gated.act', subject: { thing: 'thing' } }]);
 });
 
 test('gate answers are the session\'s: one given to a turn holds for the caller and for later turns', { timeout: 15000 }, async t => {
   const decisions: Array<{ allowed: boolean; source: string }> = [];
   const asked: string[] = [];
   const gated = tool('gated', async function* (_i, ctx) {
-    decisions.push(await ctx.gate({ gate: 'act', subject: 'thing', label: 'Do the thing?', fallback: false }));
+    decisions.push(await ctx.gate({ gate: 'gated.act', subject: { thing: 'thing' }, label: 'Do the thing?', fallback: false } as never));
     yield { type: 'result', value: 1 };
   });
   const m = await machine(t, (_p, messages) => answered(messages) ? says('done') : calls('gated'), [gated]);

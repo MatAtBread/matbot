@@ -41,7 +41,7 @@ async function run(input: Record<string, unknown>, decide: (req: PermissionReque
     callId: 'c1', session: createSession() as Session, signal: new AbortController().signal, vault,
     // The origin gate is the other file's subject (http-origin-gate); here every origin is approved.
     gate: async (req: PermissionRequest) => {
-      if (req.gate === 'request') return permitted('user');
+      if (req.gate === 'http.request') return permitted('user');
       asked.push(req); return decide(req);
     },
   } as unknown as ToolContext;
@@ -53,6 +53,8 @@ async function run(input: Record<string, unknown>, decide: (req: PermissionReque
 const only = (events: ToolEvent[]): ToolEvent => { assert.equal(events.length, 1, JSON.stringify(events)); return events[0]!; };
 const errorOf = (events: ToolEvent[]): string => { const e = only(events); assert.equal(e.type, 'error', JSON.stringify(e)); return (e as { message: string }).message; };
 
+const key = (r: PermissionRequest): string | undefined => (r.subject as Readonly<Record<string, string>>)['key'];
+
 test('a { Vault } header sends the stored value, asked about as <origin> <key>', async () => {
   const api = await serve(() => ({ body: 'fine' }));
   try {
@@ -62,12 +64,12 @@ test('a { Vault } header sends the stored value, asked about as <origin> <key>',
     assert.equal(api.seen[0]?.headers['x-trace'], 'abc');
 
     assert.equal(asked.length, 1);
-    assert.equal(asked[0]?.gate, 'secret');
-    assert.equal(asked[0]?.subject, `${api.origin} ACME_KEY`);
+    assert.equal(asked[0]?.gate, 'http.secret');
+    assert.deepEqual(asked[0]?.subject, { origin: api.origin, key: 'ACME_KEY' });
     assert.equal(asked[0]?.fallback, false);
     // Names only, never the value; and never a "this key, any host" standing answer.
     assert.ok(!JSON.stringify(asked).includes(SECRET));
-    assert.deepEqual(asked[0]?.standing?.map(s => s.subject), [`${api.origin} ACME_KEY`, api.origin]);
+    assert.deepEqual(asked[0]?.standing?.map(s => s.subject), [{ origin: api.origin, key: 'ACME_KEY' }, { origin: api.origin }]);
   } finally { await api.close(); }
 });
 
@@ -86,9 +88,9 @@ test('one gate call per distinct key, and a refusal reads nothing and sends noth
   try {
     const { events, asked, reads } = await run(
       { url: api.origin, headers: { A: { Vault: 'ACME_KEY' }, B: { Vault: 'OTHER_KEY' }, C: { Vault: 'ACME_KEY' } } },
-      req => req.subject.endsWith(' OTHER_KEY') ? refused('user') : permitted('user'),
+      req => key(req) === 'OTHER_KEY' ? refused('user') : permitted('user'),
     );
-    assert.deepEqual(asked.map(r => r.subject), [`${api.origin} ACME_KEY`, `${api.origin} OTHER_KEY`]);
+    assert.deepEqual(asked.map(r => `${(r.subject as Readonly<Record<string, string>>)['origin']} ${key(r)}`), [`${api.origin} ACME_KEY`, `${api.origin} OTHER_KEY`]);
     assert.match(errorOf(events), /OTHER_KEY.*the user declined/);
     assert.deepEqual(reads, []);
     assert.equal(api.seen.length, 0);
@@ -107,7 +109,7 @@ test('a ${NAME} inside the value is interpolated, each key gated on its own', as
     assert.equal(api.seen[0]?.headers.authorization, `Bearer ${SECRET}`);
     assert.equal(api.seen[0]?.headers['x-pair'], `${SECRET}:other-secret-value`);
     assert.equal(api.seen[0]?.headers['x-bare'], 'other-secret-value');
-    assert.deepEqual(asked.map(r => r.subject), [`${api.origin} ACME_KEY`, `${api.origin} OTHER_KEY`]);
+    assert.deepEqual(asked.map(r => `${(r.subject as Readonly<Record<string, string>>)['origin']} ${key(r)}`), [`${api.origin} ACME_KEY`, `${api.origin} OTHER_KEY`]);
     assert.match(asked[0]?.label ?? '', /`Authorization`, `X-Pair`/);
     assert.deepEqual(reads.sort(), ['ACME_KEY', 'OTHER_KEY']);
   } finally { await api.close(); }

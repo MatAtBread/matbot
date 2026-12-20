@@ -4,6 +4,7 @@ import { stripTypeScriptTypes } from 'node:module';
 import { join } from 'node:path';
 import { parsePackage, buildPackageFn, exportFn, runFunction, createFunctionToolsPlugin } from '@matatbread/matbot-function-tools';
 import { createToolTypesPlugin } from '@matatbread/matbot-tool-types';
+import { refused } from '@matatbread/matbot-core';
 import type { FunctionRunner, MatbotMachine, Store, Tool, ToolContext, ToolEvent, ToolTypeIndex } from '@matatbread/matbot-plugin-api';
 
 // A tool_function PACKAGE (#63): one TypeScript module whose exported functions become tools named
@@ -83,6 +84,8 @@ function fakeMachine(tools: Tool[] = []): MatbotMachine {
 const ctx = {
   callId: 'c1', session: { id: 's1', messages: [] }, signal: new AbortController().signal,
   prompt: () => Promise.reject(new Error('non-interactive')),
+  // Nobody to ask: a redefinition does not keep what the earlier text was granted.
+  gate: async () => refused('fallback'),
 } as unknown as ToolContext;
 
 const sensor = (value: unknown): Tool => ({

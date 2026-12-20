@@ -139,7 +139,7 @@ test('a gate nobody could answer is recorded with what its fallback decided', { 
     description: 'gated',
     inputSchema: { type: 'object', properties: {} },
     executor: { async *execute(_input, ctx) {
-      const d = await ctx.gate({ gate: 'thing', subject: 'x', label: 'Do the thing?', fallback: false });
+      const d = await ctx.gate({ gate: 'gated.thing', subject: { thing: 'x' }, label: 'Do the thing?', fallback: false } as never);
       yield { type: 'result', value: d.allowed ? 'did' : 'did not' };
     } },
   };
@@ -153,7 +153,7 @@ test('a gate a person answers is recorded once, by the answer they picked', { ti
     description: 'gated',
     inputSchema: { type: 'object', properties: {} },
     executor: { async *execute(_input, ctx) {
-      const d = await ctx.gate({ gate: 'thing', subject: 'x', label: 'Do the thing?', fallback: false, lifetimes: [] });
+      const d = await ctx.gate({ gate: 'gated.thing', subject: { thing: 'x' }, label: 'Do the thing?', fallback: false, lifetimes: [] } as never);
       yield { type: 'result', value: d.allowed ? 'did' : 'did not' };
     } },
   };

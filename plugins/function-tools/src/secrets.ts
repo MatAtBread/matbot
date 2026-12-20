@@ -25,7 +25,7 @@ export interface SecretWriter {
 }
 
 /**
- * Two gates, under the function's namespace and keyed `<function>@<version> <KEY>`, as an import is:
+ * Two gates, under the function's namespace, their subject the function and the KEY, as an import's is:
  * `write-secret` to create a key, which may be remembered; `replace-secret` to overwrite one, asked EVERY
  * time — a replaced key is a swapped credential, or (a provider's `endpoint` is read from the vault too)
  * every request sent somewhere else, and so is never something a standing answer should do unasked. A call
@@ -87,23 +87,23 @@ export function gatedSecretWriter(ctx: ToolContext, asker: Asker, source: string
   };
 }
 
-function request({ namespace, fn, who }: Asker, name: string, length: number, exists: boolean, exposed: boolean): PermissionRequest & { namespace: string } {
+function request({ fn, who }: Asker, name: string, length: number, exists: boolean, exposed: boolean): PermissionRequest {
   // Never the value, not even masked: a prompt is broadcast to every client attached to the session.
   const note = exposed ? '\n\n_This value already appears in this conversation, so treat it as exposed._' : '';
   if (exists) {
     return {
-      namespace, gate: 'replace-secret', subject: `${fn} ${name}`, fallback: false,
+      gate: 'tool_function.replace-secret', subject: { function: fn, key: name }, fallback: false,
       label: `Allow ${who} to **replace** the vault key **${name}** with a ${length}-character value? ` +
              `Everything configured to use ${name} will use the new one.${note}`,
       lifetimes: [], answers: { yes: 'Replace', no: 'Cancel' },
     };
   }
   return {
-    namespace, gate: 'write-secret', subject: `${fn} ${name}`, fallback: false,
+    gate: 'tool_function.write-secret', subject: { function: fn, key: name }, fallback: false,
     label: `Allow ${who} to store a ${length}-character value in the vault as **${name}**?${note}`,
     standing: [
-      { subject: `${fn} ${name}`, label: `${who} to store ${name}` },
-      { subject: `* ${name}`,     label: `ANY function to store ${name}` },
+      { subject: { function: fn, key: name }, label: `${who} to store ${name}` },
+      { subject: { key: name },               label: `ANY function to store ${name}` },
     ],
   };
 }

@@ -8,7 +8,7 @@ import { collider, otherCollider, machine } from './fixtures/collision-harness.t
 // The policy is the default gate's, out of ITS settings namespace — not the registry's, and the key the
 // registry used to hold (`__matbot_core__.overwriteToolsOnCollision`) is deliberately not
 // migrated. Both tests here want the same floor, so it is installed once.
-installSettingsDefaults(new Map([[DEFAULT_GATE_SETTINGS_NS, { 'tools.overwrite': { '*': ['contested'] } }]]));
+installSettingsDefaults(new Map([[DEFAULT_GATE_SETTINGS_NS, { 'tools.overwrite': { '*': [{ tool: 'contested' }] } }]]));
 after(() => { installSettingsDefaults(undefined); });
 
 const gate = (settings: Store<never>) =>
