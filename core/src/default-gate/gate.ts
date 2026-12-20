@@ -639,7 +639,7 @@ async function rewriteIn(settings: PluginSettings, held: Record<string, unknown>
         changed = true;
         const parts = convert(s);
         if (parts === undefined) {
-          console.warn(`[matbot] Permission answer "${key}" for ${JSON.stringify(s)} could not be rewritten as the gate's parts, and is forgotten.`);
+          console.warn(`[matbot] Permission answer "${key}" for ${JSON.stringify(s)} no longer matches anything the gate asks about, and is forgotten: it will be asked about again.`);
           return [];
         }
         rewritten++;
