@@ -70,6 +70,21 @@ plugin name above the store). Files (`fileStore`) are a separate axis and are no
 `Profile.sharedFrom` maps a namespace to another profile's id (or `''` for base), so two profiles can point
 at one namespace's data. It is honoured by the router today; no UI/tooling exposes it yet.
 
+Items are shared one at a time with the `share` tool: `share` (a live, read-only link), `copy`, `unshare`,
+`owner`, and two for a UI. `targets` lists the profiles an item of a namespace can go to: those isolating it,
+other than the asker. `shared` lists what is shared into this profile, with each owner, and what it has shared
+out, with each recipient. The shared-out list reads the same in-memory index as `owner`, which holds every
+partition's links; it is the optional `ProfileDirectory.sharedOut`, so a profiles backend without it still
+works and lists only what was shared in.
+
+With `@matatbread/matbot-control-ui` loaded, the plugin adds **Share** and **Copy to** to every panel row that
+says which stored item it is (`store` in its description: files, triggers, functions, tool-store documents),
+offering only the profiles `targets` names, and neither when there are none. It also registers a **Shared**
+panel with two groups, *Shared with me* and *Shared by me*, each row unshared from where it stands: from this
+profile's view, or from the recipient's. Both go with the tools when this plugin's backend is not the one in
+force. An item that cannot be shared from here (one itself shared in) is still offered Share, and the tool
+refuses it with the reason.
+
 Sharing an item with the `share` tool is not gated. It is the item's owner using their own authority over
 it, not matbot widening what a permission gate allows (see [docs/SECURITY.md](../../../docs/SECURITY.md)).
 That is this implementation's choice: another profiles backend could ask before an item leaves its owner.

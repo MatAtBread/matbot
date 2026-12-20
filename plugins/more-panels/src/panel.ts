@@ -22,15 +22,16 @@ export const functionsPanel: Panel<TypedCall> = {
   name: 'functions', title: 'Functions', icon: 'ƒ',
   refresh: ['functions', 'function-packages', 'tools'],
   groups: [
+    // Each stored under its name. A session function is in its conversation, not a store.
     { label: 'Functions', list, rows: 'functions',
-      item: { id: 'name',
+      item: { id: 'name', store: { namespace: 'functions' },
         fields: [
           { path: 'name', as: 'label' },
           unchecked, elsewhere, shadowedBy,
           description, source,
         ] } },
     { label: 'Packages', list, rows: 'packages',
-      item: { id: 'name',
+      item: { id: 'name', store: { namespace: 'function-packages' },
         fields: [
           { path: 'name', as: 'label' },
           { path: 'tools', as: 'badge', title: 'exported tools' },

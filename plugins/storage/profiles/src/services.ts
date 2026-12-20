@@ -2,6 +2,7 @@ import type { MatbotMachine } from '@matatbread/matbot-plugin-api';
 import { onContextQuiesce } from '@matatbread/matbot-plugin-api';
 import { asProfileDirectory } from './directory.js';
 import { createProfileTool, createShareTool, type SkillCopier } from './tool.js';
+import { describeSharing } from './panel.js';
 
 /**
  * What a profiles plugin offers the machine, whatever medium its backend partitions: the
@@ -47,6 +48,8 @@ export async function installProfileServices(services: MatbotMachine): Promise<(
 
   let offered = false;
   let stopped = false;
+  // Sharing's verbs and panel go with its tools.
+  const ui = describeSharing(services, () => offered);
   const offer = async (): Promise<void> => {
     if (offered || stopped || !inForce()) return;
     offered = true;
@@ -64,10 +67,12 @@ export async function installProfileServices(services: MatbotMachine): Promise<(
       current: ()          => dir()?.filePartition(),
       enter:   (token, fn) => dir()?.enterFilePartition(token, fn) ?? fn(),
     });
+    ui.update();
   };
   const withdraw = (): void => {
     if (!offered) return;
     offered = false;
+    ui.withdraw();
     for (const tool of tools) services.tools.remove(tool.name);
     services.unregister('WatchVisibility');
     services.unregister('FilePartition');

@@ -5571,7 +5571,7 @@ function withdrawProfiles() {
 // ── Sharing (chat-header) ─────────────────────────────────────────────────────────
 // The share button is capability-gated on the same `profile` tool as the profile selector, and only
 // appears once a session is open (there's nothing to share otherwise). Clicking pops a small menu of
-// target profiles (those that isolate `sessions`, minus the active one) and POSTs `share` per pick.
+// target profiles (`share targets`: those that isolate `sessions`, minus the active one) and POSTs `share` per pick.
 function updateHeaderBtns() {
   if (filesBtn) filesBtn.hidden = !currentSessionId;
   const filesMenu = document.getElementById('files-menu');
@@ -5637,11 +5637,10 @@ function setupShare() {
     menu.style.top   = (r.bottom + 6) + 'px';
     menu.hidden = false;
 
-    let profiles;
-    try { profiles = (await callTool('profile_action', { action: 'list' })).profiles; }
+    // The profiles a conversation can go to, by the share tool's own account: those isolating `sessions`, not this one.
+    let targets;
+    try { targets = (await callTool('share', { action: 'targets', namespace: 'sessions' })).targets.map(name => ({ name })); }
     catch { menu.hidden = true; return; }
-    const active  = currentProfileName();
-    const targets = profiles.filter(p => p.name !== active && (p.isolated || []).includes('sessions'));
 
     menu.innerHTML = '';
     const title = document.createElement('div');

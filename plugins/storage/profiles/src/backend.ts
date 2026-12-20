@@ -234,6 +234,21 @@ export class ProfilesStorageBackend implements StorageBackend, ProfileDirectory 
     return out;
   }
 
+  // Every item the current principal owns that is linked into another partition. The shared-in index already
+  // holds every partition's links, so this reads the one symlink per share there is — no partition is scanned.
+  async sharedOut(): Promise<{ namespace: string; id: string; target: string }[]> {
+    const out: { namespace: string; id: string; target: string }[] = [];
+    for (const { partId, namespace, id } of this.router.sharedInEntries()) {
+      const mine = this.route(namespace);
+      if (partId === mine) continue;
+      const owner = namespace === FILES_NS
+        ? await this.sharedFileOwner(partId, id)
+        : await this.sharedOwner(partId, namespace, id);
+      if (owner?.id === mine) out.push({ namespace, id, target: partId });
+    }
+    return out;
+  }
+
   // A file is a PAIR on disk — a data file plus its `<id>.meta.json` sidecar — so sharing one links both
   // (documents are a single `<id>.json`). The data path is derived from the sidecar exactly as the
   // filesystem file store does: `dataFile` for anonymous entries, else the id itself for named files

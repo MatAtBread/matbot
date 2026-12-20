@@ -3,7 +3,7 @@
   "matbotRuntime": [
     "node"
   ],
-  "version": "0.6.1",
+  "version": "0.6.2",
   "engines": {
     "node": ">=24.0.0"
   },
@@ -37,7 +37,8 @@
     "access": "public"
   },
   "dependencies": {
-    "@matatbread/matbot-storage-filesystem": "workspace:^"
+    "@matatbread/matbot-storage-filesystem": "workspace:^",
+    "@matatbread/matbot-control-ui-types": "workspace:^"
   },
   "peerDependencies": {
     "@matatbread/matbot-plugin-api": "workspace:^",

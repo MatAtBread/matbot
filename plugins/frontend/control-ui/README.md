@@ -142,7 +142,8 @@ interface Item {
   children?: { rows: Path; item: Item };
   verbs?:    Verb[];             // in order of preference: a frontend may make the first the row's default
   links?:    Link[];
-}
+  store?:    { namespace: string; id?: Path };  // the stored item a row is (its id there: `id` when absent),
+}                                               // so offered the store verbs plugins add (below)
 
 interface Field {
   path:   Path;
@@ -184,8 +185,14 @@ interface SectionVerb extends Verb {
 
 interface Input {
   prompt:   string;
-  choices?: string[] | { panel: string };   // fixed options, or another panel's rows
+  choices?: string[] | { panel: string }    // fixed options, or another panel's rows,
+          | { call: Call; rows: Path; value: Path; text?: Path };  // or the entries a tool lists
   default?: string;
+}
+
+interface StoreVerbs {           // given to FrontendControlUI.addStoreVerbs, not part of a panel
+  name:  string;                 // one segment; a later set of a name replaces an earlier one
+  verbs: Verb[];                 // item verbs, with $store, on every row that declares `store`
 }
 
 interface Link {
@@ -195,6 +202,14 @@ interface Link {
   where?: Record<Path, string>;  // target path → placeholder: show the target filtered
 }
 ```
+
+**Store verbs.** Some acts apply to any stored item, whoever lists it: sharing one is the case they were made
+for (`@matatbread/matbot-storage-profiles` adds Share and Copy). A panel says which stored item each row is,
+with `store`; the plugin that can act on any such item adds its verbs once, with
+`FrontendControlUI.addStoreVerbs`, and every row that says so offers them after its own. Neither knows the
+other: a panel that declares `store` offers nothing more until such a plugin is loaded, and the plugin never
+names a panel. A store verb's ref is the item's place then `store.<name>.<index>`
+(`groups.0.item.store.share.0`), and `run` reads the row afresh for `$store.id`.
 
 On the wire `Call` is `{ tool: string, params? }`. In TypeScript, `Panel<TypedCall>` holds `tool` to a key
 of `ToolContracts` and the action to its literal (see [Design notes](#design-notes)). A panel that calls a
@@ -251,6 +266,7 @@ depends on the row is two fields with opposite conditions, one with the style an
 | `$key` | the section's value, as text; `null` for the section of rows without one | section verbs |
 | `$rows` | the ids of the section's rows (those the view's `where` passed) | section verbs |
 | `$input.<name>` | the answer to that input | verbs that declare it |
+| `$store.namespace`, `$store.id` | the stored item the row is, as its item's `store` says | store verbs, and item verbs of an item with `store` |
 | `$$` | a literal `$` | anywhere |
 
 - **In `Call.params`**, and in `{ session }` and `{ file }`, a string that is exactly a token, as a value or as an array
@@ -258,6 +274,8 @@ depends on the row is two fields with opposite conditions, one with the style an
 - **In a prompt** tokens are interpolated, each value inserted as a JSON string literal: a stored name is
   data from storage that others may have written, and quoting keeps it from reading as an instruction.
 - **In `Link`** placeholders resolve against the source row; `where` keys are paths in the target's rows.
+- **In `choices: { call }`** the call is made when the verb is shown, before any input is answered, so its
+  params may use the verb's placeholders but `$input`. One call per distinct params, however many rows ask it.
 
 ### Rules a view follows
 
@@ -276,6 +294,8 @@ depends on the row is two fields with opposite conditions, one with the style an
 5. A field whose value is missing, `null` or `""`, or whose `when` does not hold, is not shown.
 6. A failure is shown with its text; a missing tool is "not available". Nothing is retried.
 7. A frontend draws only the verbs it can carry out: one whose `opens` it cannot open, it leaves out.
+8. A verb with an input whose choices are none (an empty list, a hidden or empty panel, a call that lists
+   nothing or fails) cannot be answered, so it is not offered.
 
 ## Views: what a frontend draws
 
@@ -301,7 +321,8 @@ interface LinkView  { panel; text; where?: Record<string, string>; count?: numbe
 Only shown things are in it: groups and verbs whose tools are registered, fields that are present and whose
 `when` holds (without the field a section heading shows), verbs whose `when` holds. A badge array is one
 field each. A date, size or number keeps a number for the frontend to format; code comes pretty-printed;
-everything else is text. A `choices: { panel }` input comes with that panel's rows as its choices.
+everything else is text. A `choices: { panel }` input comes with that panel's rows as its choices, and a
+`choices: { call }` with the entries the call listed.
 `grouping` lists every path a shown group offers, each named by its field's `title` or else its path, with
 that field's kind; a group that does not offer the current one is not sectioned. Sections come in the order
 of each value's first row, and rows without a value come last, as "(none)". A path whose field is a `date`,
@@ -413,6 +434,7 @@ links can be expanded (a `<details>` with a ▸): those are drawn only when it i
 |---|---|
 | `input` | A modal form, one field per input: a select for `choices`, otherwise a required text box; `default` fills it. Cancel abandons the verb. |
 | `choices: { panel }` | The other panel's rows: each row's `id` as the value, its first shown `label` as the text (resolved by `view`). |
+| `choices: { call }` | The entries the call listed: the value and text at their paths (resolved by `view`). |
 | any verb | Shows "*name*…" in the status line and asks `control_ui run`. Its button is disabled until that settles, so a second click starts nothing. |
 | `do` as a prompt | Closes the drawer on a narrow screen and submits the prompt `run` returns to the open conversation, creating one if none is open. |
 | `ephemeral` | Runs the prompt on `POST /ephemeral` with the provider selected, leaving the drawer open. A question it asks floats over the page wherever the user is; the reply is the status line, and the panel is redrawn. |

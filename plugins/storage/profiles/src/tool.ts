@@ -1,4 +1,4 @@
-import type { Tool, ToolExecutor, ToolContract, ToolResultOf, ToolContext } from '@matatbread/matbot-plugin-api';
+import { tryCurrentPrincipal, type Tool, type ToolExecutor, type ToolContract, type ToolResultOf, type ToolContext } from '@matatbread/matbot-plugin-api';
 import { runAs } from '@matatbread/matbot-core';
 import type { ProfileDirectory } from './directory.js';
 
@@ -35,6 +35,8 @@ async function copySkills(sm: SkillCopier, dir: ProfileDirectory, id: string, ta
 // name, not the values — those come only from calling `available_namespaces`.
 type IsolatableNamespace = string;
 
+export type SharedItem<K extends 'owner' | 'target'> = { key: string; namespace: IsolatableNamespace; id: string } & Record<K, string>;
+
 declare module '@matatbread/matbot-plugin-api' {
   interface ToolContracts {
     // One arm per action. `select` is deliberately absent — selecting the active profile is a
@@ -51,7 +53,12 @@ declare module '@matatbread/matbot-plugin-api' {
       | ToolContract<{ shared: true },         { action?: 'share'; namespace: IsolatableNamespace; id: string; target: string }>
       | ToolContract<{ unshared: true },       { action: 'unshare'; namespace: IsolatableNamespace; id: string; target: string }>
       | ToolContract<{ copied: true },         { action: 'copy'; namespace: IsolatableNamespace; id: string; target: string }>
-      | ToolContract<{ owner: string | null } | { owners: Record<string, string> }, { action: 'owner'; namespace: IsolatableNamespace; id: string }>;
+      | ToolContract<{ owner: string | null } | { owners: Record<string, string> }, { action: 'owner'; namespace: IsolatableNamespace; id: string }>
+      // The profiles an item of `namespace` can be shared or copied into from here.
+      | ToolContract<{ targets: string[] },    { action: 'targets'; namespace: IsolatableNamespace }>
+      // What is shared into this profile (`in`, each with its owner) and what it has shared out (`out`, each with
+      // the profile it went to; absent where the backend cannot say). `key` tells apart one id in two namespaces.
+      | ToolContract<{ in: SharedItem<'owner'>[]; out?: SharedItem<'target'>[] }, { action: 'shared' }>;
   }
 }
 
@@ -155,10 +162,32 @@ export function createShareTool(
       const args = input as { action?: string; namespace?: string; id?: string; target?: string };
       const dir  = getDir();
       if (dir === undefined) { yield { type: 'error', message: 'Profile storage is not active.' }; return; }
-      const ns = args.namespace, id = args.id;
-      if (!ns || !id) { yield { type: 'error', message: 'share requires "namespace" and "id".' }; return; }
+      const action = args.action ?? 'share';
       try {
-        switch (args.action ?? 'share') {
+        // Neither names one item.
+        if (action === 'shared') {
+          const names = new Map(dir.listProfiles().map(p => [p.id, p.name]));
+          const into: SharedItem<'owner'>[] = [];
+          for (const namespace of dir.availableNamespaces()) {
+            for (const [id, owner] of Object.entries(await dir.sharedInOwners(namespace))) {
+              into.push({ key: `${namespace}/${id}`, namespace, id, owner: ownerName(names.get(owner) ?? owner) });
+            }
+          }
+          const out = dir.sharedOut ? (await dir.sharedOut()).map(o => ({
+            key: `${o.namespace}/${o.id}>${o.target}`, namespace: o.namespace, id: o.id, target: names.get(o.target) ?? o.target,
+          })) : undefined;
+          yield { type: 'result', value: { in: into, ...(out ? { out } : {}) } };
+          return;
+        }
+        if (action === 'targets') {
+          if (!args.namespace) { yield { type: 'error', message: 'action "targets" requires "namespace".' }; return; }
+          const ns = args.namespace, me = tryCurrentPrincipal()?.id;
+          yield { type: 'result', value: { targets: dir.listProfiles().filter(p => p.id !== me && p.isolated.includes(ns)).map(p => p.name) } };
+          return;
+        }
+        const ns = args.namespace, id = args.id;
+        if (!ns || !id) { yield { type: 'error', message: `action "${action}" requires "namespace" and "id".` }; return; }
+        switch (action) {
           case 'owner': {
             if (id === '*') {
               const owners = Object.entries(await dir.sharedInOwners(ns)).map(([k, v]) => [k, ownerName(v)]);
@@ -193,7 +222,7 @@ export function createShareTool(
             return;
           }
           default:
-            yield { type: 'error', message: `Unknown action "${String(args.action)}". Expected share, unshare, copy, or owner.` };
+            yield { type: 'error', message: `Unknown action "${String(args.action)}". Expected share, unshare, copy, owner, targets or shared.` };
         }
       } catch (e) {
         yield { type: 'error', message: e instanceof Error ? e.message : String(e) };
@@ -221,14 +250,17 @@ export function createShareTool(
       'share/unshare/copy an `id` of `*` means the WHOLE namespace (every item in it). Sharing and copying ' +
       'exist only because profiles do; only a namespace ' +
       'the target profile isolates can be shared or copied into (a base/global namespace is already shared ' +
-      'by everyone). Names an item by (`namespace`, `id`) and, for share/unshare/copy, a `target` profile.',
+      'by everyone). Names an item by (`namespace`, `id`) and, for share/unshare/copy, a `target` profile. ' +
+      '`targets` lists the profiles an item of `namespace` can be shared or copied into (those isolating it, ' +
+      'other than this one). `shared` lists what is shared into this profile (`in`, each with its owner) and ' +
+      'what it has shared out (`out`, each with the profile it went to): unshare an `in` item with `target` set ' +
+      'to this profile, an `out` item with its `target`.',
     inputSchema: {
       type:       'object',
-      required:   ['namespace', 'id'],
       properties: {
-        action:    { type: 'string', enum: ['share', 'unshare', 'copy', 'owner'], description: 'Operation to perform; defaults to "share".' },
-        namespace: { type: 'string', description: 'Isolation namespace of the item (as listed by profile_action available_namespaces), e.g. "sessions". For any stored file use "files" (not the file\'s content namespace like "workspace").' },
-        id:        { type: 'string', description: 'Id of the item, or "*" for the whole namespace (share/unshare/copy; owner returns the shared-in owners map).' },
+        action:    { type: 'string', enum: ['share', 'unshare', 'copy', 'owner', 'targets', 'shared'], description: 'Operation to perform; defaults to "share".' },
+        namespace: { type: 'string', description: 'Isolation namespace of the item (as listed by profile_action available_namespaces), e.g. "sessions". For any stored file use "files" (not the file\'s content namespace like "workspace"). Required but for shared.' },
+        id:        { type: 'string', description: 'Id of the item, or "*" for the whole namespace (share/unshare/copy; owner returns the shared-in owners map). Required but for targets and shared.' },
         target:    { type: 'string', description: 'Target profile name. Required for share, unshare, and copy.' },
       },
     },

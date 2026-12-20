@@ -87,18 +87,20 @@ export interface Bindings {
   runtime?:  string;
   key?:      string | null;
   rows?:     string[];
+  store?:    { namespace: string; id: string };
 }
 
-export type TokenName = 'selected' | 'row' | 'session' | 'profile' | 'runtime' | 'visible' | 'input' | 'key' | 'rows';
+export type TokenName = 'selected' | 'row' | 'session' | 'profile' | 'runtime' | 'visible' | 'input' | 'key' | 'rows' | 'store';
 
 export interface Token { name: TokenName; path?: string }
 
-const TOKEN = /\$(\$|selected|session|profile|runtime|visible|key|rows|row\.[\w-]+(?:\.[\w-]+)*|input\.[\w-]+)/g;
+const TOKEN = /\$(\$|selected|session|profile|runtime|visible|key|rows|row\.[\w-]+(?:\.[\w-]+)*|input\.[\w-]+|store\.(?:namespace|id)\b)/g;
 const WHOLE = new RegExp(`^${TOKEN.source}$`);
 
 function token(body: string): Token {
   if (body.startsWith('row.'))   return { name: 'row',   path: body.slice(4) };
   if (body.startsWith('input.')) return { name: 'input', path: body.slice(6) };
+  if (body.startsWith('store.')) return { name: 'store', path: body.slice(6) };
   return { name: body as TokenName };
 }
 
@@ -130,6 +132,7 @@ function bound(t: Token, b: Bindings): unknown {
     case 'input':    return b.input?.[t.path ?? ''];
     case 'key':      return b.key;
     case 'rows':     return b.rows;
+    case 'store':    return b.store?.[t.path as 'namespace' | 'id'];
     default:         return undefined;
   }
 }

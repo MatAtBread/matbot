@@ -15,6 +15,9 @@ const LIST:  Scope = { tokens: new Set(['session', 'profile', 'runtime']), input
 const PANEL: TokenName[] = ['session', 'profile', 'runtime', 'visible', 'input'];
 const ITEM:  TokenName[] = ['selected', 'row', 'session', 'profile', 'runtime', 'input'];
 const SECTION: TokenName[] = ['key', 'rows', 'session', 'profile', 'runtime', 'input'];
+const STORE: TokenName[] = [...ITEM, 'store'];
+// A key a ref can carry: one segment.
+const isKey = (k: string): boolean => k !== '' && !/[.[\]\s$]/.test(k);
 const ORDERED = new Set(['date', 'size', 'number']);
 const kindOf = (as: unknown): unknown => Array.isArray(as) ? as.find(h => KINDS.has(h as string)) : as;
 const LINK:  Scope = { tokens: new Set(['selected', 'row', 'session', 'profile', 'runtime']), inputs: new Set() };
@@ -88,8 +91,14 @@ class Checker {
         this.str(inp, 'prompt', ia, true);
         this.str(inp, 'default', ia, false);
         const c = inp.choices;
-        if (c !== undefined && !(Array.isArray(c) && c.every(x => typeof x === 'string')) && !(isRec(c) && typeof c.panel === 'string')) {
-          this.fail(`${ia}.choices`, 'must be a list of strings or { panel }');
+        if (isRec(c) && c.call !== undefined) {
+          // Listed when the verb is shown, before any input is answered.
+          this.call(c.call, `${ia}.choices.call`, { tokens: new Set(allowed.filter(t => t !== 'input')), inputs: new Set() });
+          this.path(c, 'rows', `${ia}.choices`, true, true);
+          this.path(c, 'value', `${ia}.choices`, true, true);
+          this.path(c, 'text', `${ia}.choices`, false, true);
+        } else if (c !== undefined && !(Array.isArray(c) && c.every(x => typeof x === 'string')) && !(isRec(c) && typeof c.panel === 'string')) {
+          this.fail(`${ia}.choices`, 'must be a list of strings, { panel } or { call, rows, value, text? }');
         }
       }
     }
@@ -144,7 +153,15 @@ class Checker {
       if (!isRec(v.children)) this.fail(`${at}.children`, 'must be { rows, item }');
       else { this.path(v.children, 'rows', `${at}.children`, true, true); this.item(v.children.item, `${at}.children.item`); }
     }
-    this.list(v.verbs, `${at}.verbs`, (x, a) => this.verb(x, a, ITEM));
+    if (v.store !== undefined) {
+      if (!isRec(v.store)) this.fail(`${at}.store`, 'must be { namespace, id? }');
+      else {
+        const ns = this.str(v.store, 'namespace', `${at}.store`, true);
+        if (ns === '') this.fail(`${at}.store.namespace`, 'must not be empty');
+        this.path(v.store, 'id', `${at}.store`, false);
+      }
+    }
+    this.list(v.verbs, `${at}.verbs`, (x, a) => this.verb(x, a, v.store !== undefined ? STORE : ITEM));
     this.list(v.links, `${at}.links`, (l, a) => {
       if (!isRec(l)) { this.fail(a, 'must be { panel, text?, id?, where? }'); return; }
       this.str(l, 'panel', a, true);
@@ -224,6 +241,19 @@ class Checker {
 export function checkStructure(panel: unknown): { problems: Problem[]; calls: Checker['calls'] } {
   const c = new Checker();
   c.panel(panel);
+  return { problems: c.problems, calls: c.calls };
+}
+
+/** A set of verbs for every stored item, its structure alone. */
+export function checkStoreVerbs(set: unknown): { problems: Problem[]; calls: Checker['calls'] } {
+  const c = new Checker();
+  if (!isRec(set)) c.fail('', 'must be { name, verbs }');
+  else {
+    const name = c.str(set, 'name', '', true);
+    if (name !== undefined && !isKey(name)) c.fail('name', 'must be one segment: no dots, spaces, brackets or $');
+    if (!Array.isArray(set.verbs) || set.verbs.length === 0) c.fail('verbs', 'must list at least one verb');
+    else c.list(set.verbs, 'verbs', (x, a) => c.verb(x, a, STORE));
+  }
   return { problems: c.problems, calls: c.calls };
 }
 

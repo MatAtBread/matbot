@@ -33,6 +33,7 @@ const CALLS: [string, unknown][] = [
   ['share',            { action: 'owner', namespace: 'sessions', id: '*' }],
   ['share',            { action: 'unshare', namespace: 'sessions', id: 'x', target: 'p' }],
   ['share',            { namespace: 'files', id: 'n', target: 'p' }],
+  ['share',            { action: 'targets', namespace: 'sessions' }],
   ['provider',         { action: 'list' }],
   ['profile_action',   { action: 'list' }],
   ['plugin',           { action: 'list' }],

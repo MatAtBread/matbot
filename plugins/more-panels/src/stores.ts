@@ -30,7 +30,7 @@ export function storePanel(def: StoreDef): Panel {
     groups: [{
       list: { tool: def.id + '_action', params: { action: 'query' } },
       rows: 'items',
-      item: { id: 'id', fields: docFields },
+      item: { id: 'id', store: { namespace: def.namespace }, fields: docFields },
     }],
   };
 }
