@@ -9,28 +9,6 @@ filled**, and **Bug fixes** cover `core` (the contract consumers depend on);
 **Optional** covers new or updated plugins, frontends, and apps — more likely to
 churn and less likely to affect a consumer who doesn't use them.
 
-## Unreleased
-
-### Optional
-
-- **Sharing wherever a row is a stored item** (#140). Sharing was offered only for the open conversation,
-  from the chat header.
-  - **`control-ui`**: an item may say which stored item its rows are, `store: { namespace, id? }`, and a plugin
-    adds verbs for every such row with `FrontendControlUI.addStoreVerbs({ name, verbs })`, where `$store.namespace`
-    and `$store.id` name the item. An input's choices may be listed by a tool, `{ call, rows, value, text? }`.
-    A verb with an input that has no choices is no longer offered: before, it showed an empty list, and
-    submitting it sent an empty answer.
-  - **`storage-profiles`**: adds **Share** and **Copy to** to every such row, offering only the profiles that
-    isolate the item's namespace, and registers a **Shared** panel: *Shared with me*, unshared from this
-    profile's view, and *Shared by me*, unshared from the recipient's. The `share` tool gains `targets`
-    (the profiles an item of a namespace can go to) and `shared` (both lists). `namespace` and `id` are no
-    longer required by its schema, since neither of those actions names an item; each other action still
-    refuses without them. `ProfileDirectory.sharedOut` is optional, so another profiles backend need not
-    implement it.
-  - **`workspace`**, **`media-query`**, **`triggers`** and **`more-panels`** (functions, packages and each
-    tool-store store) declare `store` on their rows.
-  - **`frontend-web`**: the chat header's share menu lists its profiles with `share targets`.
-
 ## 0.6.2
 
 ### Breaking changes
@@ -120,6 +98,23 @@ churn and less likely to affect a consumer who doesn't use them.
   without one. A section verb's ref names the key (`groups.0.by.2.key.origin.verbs.0`), so `run` finds the same
   sections and no frontend changes. The Permissions panel groups by each part its answers' subjects name
   (`function`, `origin`, `path`, `caller`…) after gate and effect, each section with Clear all.
+- **Sharing wherever a row is a stored item** (#140). Sharing was offered only for the open conversation,
+  from the chat header.
+  - **`control-ui`**: an item may say which stored item its rows are, `store: { namespace, id? }`, and a plugin
+    adds verbs for every such row with `FrontendControlUI.addStoreVerbs({ name, verbs })`, where `$store.namespace`
+    and `$store.id` name the item. An input's choices may be listed by a tool, `{ call, rows, value, text? }`.
+    A verb with an input that has no choices is no longer offered: before, it showed an empty list, and
+    submitting it sent an empty answer.
+  - **`storage-profiles`**: adds **Share** and **Copy to** to every such row, offering only the profiles that
+    isolate the item's namespace, and registers a **Shared** panel: *Shared with me*, unshared from this
+    profile's view, and *Shared by me*, unshared from the recipient's. The `share` tool gains `targets`
+    (the profiles an item of a namespace can go to) and `shared` (both lists). `namespace` and `id` are no
+    longer required by its schema, since neither of those actions names an item; each other action still
+    refuses without them. `ProfileDirectory.sharedOut` is optional, so another profiles backend need not
+    implement it.
+  - **`workspace`**, **`media-query`**, **`triggers`** and **`more-panels`** (functions, packages and each
+    tool-store store) declare `store` on their rows.
+  - **`frontend-web`**: the chat header's share menu lists its profiles with `share targets`.
 
 ## 0.6.1
 
