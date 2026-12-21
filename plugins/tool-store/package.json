@@ -4,6 +4,7 @@
     "node",
     "browser"
   ],
+  "matbotDisposition": "optional",
   "version": "0.7.0",
   "engines": {
     "node": ">=24.0.0"
@@ -11,7 +12,7 @@
   "files": [
     "src"
   ],
-  "description": "Define named stores and expose generated CRUD tools over them via store_action. Cross-runtime (node + browser).",
+  "description": "Define named persistent stores with generated CRUD tools (`store_action`), and a control-ui panel per store.",
   "keywords": [
     "matbot",
     "matbot-plugin",
@@ -37,7 +38,8 @@
     "access": "public"
   },
   "dependencies": {
-    "@matatbread/matbot-function-tools": "workspace:^"
+    "@matatbread/matbot-function-tools": "workspace:^",
+    "@matatbread/matbot-control-ui-types": "workspace:^"
   },
   "peerDependencies": {
     "@matatbread/matbot-plugin-api": "workspace:^"

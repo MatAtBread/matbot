@@ -4,6 +4,7 @@
     "node",
     "browser"
   ],
+  "matbotDisposition": "standard",
   "version": "0.7.0",
   "engines": {
     "node": ">=24.0.0"
@@ -11,7 +12,7 @@
   "files": [
     "src"
   ],
-  "description": "Cross-platform MCP client: connect to remote MCP servers over HTTP/SSE and register their tools. Runs in the browser and Node (fetch only, no child processes).",
+  "description": "Connect remote MCP servers over HTTP/SSE and register their tools (`mcp_action`), with fetch alone and no child processes.",
   "keywords": [
     "matbot",
     "matbot-plugin",

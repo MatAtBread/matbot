@@ -4,6 +4,7 @@
     "node",
     "browser"
   ],
+  "matbotDisposition": "standard",
   "version": "0.7.0",
   "engines": {
     "node": ">=24.0.0"

@@ -1,5 +1,5 @@
 {
-  "name": "@matatbread/matbot-more-panels",
+  "name": "@matatbread/matbot-panel-example",
   "matbotRuntime": [
     "node",
     "browser"
@@ -11,7 +11,7 @@
   "files": [
     "src"
   ],
-  "description": "More control-ui panels: a Functions panel for function-tools' defined functions, packages and session functions, and one panel per store that tool-store manages.",
+  "description": "Example: a control-ui panel over another plugin's tool (sessions' `session_action`) — the pattern for a panel provided or overridden from outside the tool's own plugin.",
   "keywords": [
     "matbot",
     "matbot-plugin",
@@ -31,7 +31,7 @@
   "repository": {
     "type": "git",
     "url": "git+https://github.com/MatAtBread/matbot.git",
-    "directory": "plugins/more-panels"
+    "directory": "plugins/panel-example"
   },
   "publishConfig": {
     "access": "public"
@@ -45,7 +45,7 @@
   "devDependencies": {
     "typescript": "catalog:",
     "@matatbread/matbot-plugin-api": "workspace:^",
-    "@matatbread/matbot-function-tools": "workspace:^",
-    "@matatbread/matbot-tool-store": "workspace:^"
-  }
+    "@matatbread/matbot-sessions": "workspace:^"
+  },
+  "matbotDisposition": "example"
 }

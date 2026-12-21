@@ -3,6 +3,7 @@
   "matbotRuntime": [
     "browser"
   ],
+  "matbotDisposition": "example",
   "version": "0.7.0",
   "engines": {
     "node": ">=24.0.0"
@@ -10,7 +11,7 @@
   "files": [
     "src"
   ],
-  "description": "Provider adapter running open-weight models (Qwen3 by default) in the page on the GPU through WebLLM, loaded from a CDN on first use. No endpoint, no key. Prototype.",
+  "description": "Open-weight models (Qwen3 by default) on the GPU in the page via WebLLM, loaded from a CDN on first use. Keyless; `webllm_models` lists and removes models. Prototype.",
   "keywords": [
     "matbot",
     "matbot-plugin",

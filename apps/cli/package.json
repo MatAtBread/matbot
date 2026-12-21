@@ -61,7 +61,6 @@
     "@matatbread/matbot-provenance": "workspace:^",
     "@matatbread/matbot-detach-hook": "workspace:^",
     "@matatbread/matbot-media-query": "workspace:^",
-    "@matatbread/matbot-more-panels": "workspace:^",
     "@matatbread/matbot-parallel-map-reduce": "workspace:^",
     "@matatbread/matbot-session-data": "workspace:^",
     "@matatbread/matbot-sessions": "workspace:^",

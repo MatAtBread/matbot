@@ -35,6 +35,8 @@ function machine(seed: Record<string, Doc[]>): { tools: Tool[]; services: Parame
   const tools:  Tool[] = [];
   const stores = new Map<string, Store<Doc>>();
   const services = {
+    mounted:  { observe: () => () => {} },
+    Notifier: { consume() {} },
     createStore: (ns: string) => {
       const hit = stores.get(ns) ?? memoryStore(seed[ns] ?? []);
       stores.set(ns, hit);

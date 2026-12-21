@@ -33,6 +33,8 @@ function host() {
   const refusals:   string[] = [];
   const machineOf = (name: string): MatbotMachine => ({
     self: { name },
+    mounted:  { observe: () => () => {} },
+    Notifier: { consume() {} },
     createStore: (ns: string) => { let s = stores.get(ns); if (!s) { s = memoryStore(); stores.set(ns, s); } return s; },
     tools: {
       register: (t: Tool) => { if (tools.has(t.name)) collisions.push(t.name); tools.set(t.name, { ...t, pluginName: name }); },

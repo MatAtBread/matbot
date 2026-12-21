@@ -4,6 +4,7 @@
     "node",
     "browser"
   ],
+  "matbotDisposition": "standard",
   "version": "0.7.0",
   "engines": {
     "node": ">=24.0.0"
@@ -11,7 +12,7 @@
   "files": [
     "src"
   ],
-  "description": "Anthropic Messages API provider adapter with streaming, tool use, and extended thinking; also handles DeepSeek's Anthropic-compatible API.",
+  "description": "Anthropic Messages API adapter with streaming, tool use and extended thinking; also DeepSeek's Anthropic-compatible API.",
   "keywords": [
     "matbot",
     "matbot-plugin",

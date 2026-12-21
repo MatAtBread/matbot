@@ -4,6 +4,7 @@
     "node",
     "browser"
   ],
+  "matbotDisposition": "optional",
   "version": "0.7.0",
   "engines": {
     "node": ">=24.0.0"
@@ -11,7 +12,7 @@
   "files": [
     "src"
   ],
-  "description": "FrontendControlUI: a registry of JSON panel descriptions (list a tool's results, act on a row) that any frontend renders its own way",
+  "description": "`FrontendControlUI`: a registry of JSON panel descriptions (list a tool's results, act on a row) that every frontend renders its own way (`control_ui`).",
   "keywords": [
     "matbot",
     "matbot-plugin",

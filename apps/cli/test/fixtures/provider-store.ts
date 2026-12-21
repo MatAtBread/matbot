@@ -21,8 +21,8 @@ import { PLUGIN_API_VERSION, isProviderAlias } from '@matatbread/matbot-plugin-a
  * core's `createProviderTool` + a `ProviderAdmin` over your medium, as google-drive does) so `add`/`remove`
  * write back to the shared resource. This demo deliberately omits that to stay minimal.
  *
- * It never overrides a configured provider — only adds a `<name>-viastore` clone. Add it to a `matbot.yaml`
- * plugins list to try it.
+ * It never overrides a configured provider — only adds a `<name>-viastore` clone. provider-store.test.ts
+ * runs it; add its path to a `matbot.yaml` plugins list to try it against a real provider.
  */
 
 const DOC_ID = 'manifest';

@@ -4,6 +4,7 @@
     "node",
     "browser"
   ],
+  "matbotDisposition": "optional",
   "version": "0.7.0",
   "engines": {
     "node": ">=24.0.0"
@@ -11,7 +12,7 @@
   "files": [
     "src"
   ],
-  "description": "Detaches a turn that has made 5 tool calls or run 30 seconds (both configurable with detach_config), so the conversation is free while it carries on beside it.",
+  "description": "Detaches a turn at its 5th tool call or after 30 seconds (`detach_config` changes both), so the conversation is free while the turn finishes beside it.",
   "keywords": [
     "matbot",
     "matbot-plugin",

@@ -1,8 +1,5 @@
 import type { MatbotMachine } from '@matatbread/matbot-plugin-api';
 import type { Field, Panel, Registration, TypedCall } from '@matatbread/matbot-control-ui-types';
-// `tool_function`'s contract, so the panel's calls are typed. A devDependency: nothing of function-tools is
-// loaded, and without it the panel's group is simply not shown.
-import type {} from '@matatbread/matbot-function-tools';
 
 // A panel for function-tools: the functions, packages and session functions its `list` action reports.
 // A row is named by its tool name, carries its source as a `code` field (which a frontend draws when the

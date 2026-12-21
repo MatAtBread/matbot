@@ -3,6 +3,7 @@
   "matbotRuntime": [
     "browser"
   ],
+  "matbotDisposition": "standard",
   "version": "0.7.0",
   "engines": {
     "node": ">=24.0.0"
@@ -10,7 +11,7 @@
   "files": [
     "src"
   ],
-  "description": "The browser storage backend: an IndexedDB Store and an OPFS file store, as a plugin.",
+  "description": "The browser storage backend: an IndexedDB store and an OPFS file store.",
   "keywords": [
     "matbot",
     "matbot-plugin",

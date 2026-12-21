@@ -3,11 +3,12 @@
   "matbotRuntime": [
     "node"
   ],
+  "matbotDisposition": "optional",
   "version": "0.7.0",
   "engines": {
     "node": ">=24.0.0"
   },
-  "description": "Compiles procedural markdown skills into executable TypeScript plugins with tool bindings.",
+  "description": "Compiles a procedural markdown skill into a hot-loadable TypeScript tool plugin (`skill_compiler`).",
   "license": "Apache-2.0",
   "type": "module",
   "exports": {

@@ -50,7 +50,8 @@ async function rig(seed: (r: Omit<Rig, 'call' | 'swap'>) => void = () => {}): Pr
     TypeScriptStripper: { strip: (s: string) => stripTypeScriptTypes(s) },
     ToolTypeIndex: index,
     Notifier: { notify() {}, consume() {} },
-    mounted: { observe(_o: unknown, h: () => void | Promise<void>) { observers.push(h); } },
+    // The StorageBackend observer is the swap this rig fires; any other (control-ui's) has nothing to see.
+    mounted: { observe(o: { key: string }, h: () => void | Promise<void>) { if (o.key === 'StorageBackend') observers.push(h); } },
     systemContext: { register() {} },
     // function-tools keeps its permission lineage in its own settings.
     settings: (() => { const m = new Map<string, unknown>(); const s = { get: async (k: string) => m.get(k), set: async (k: string, v: unknown) => { m.set(k, v); }, delete: async (k: string) => { m.delete(k); }, entries: async () => Object.fromEntries(m) }; return () => s; })(),

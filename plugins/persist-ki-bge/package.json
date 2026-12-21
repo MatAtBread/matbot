@@ -4,6 +4,7 @@
     "node",
     "browser"
   ],
+  "matbotDisposition": "optional",
   "version": "0.7.0",
   "engines": {
     "node": ">=24.0.0"
@@ -11,7 +12,7 @@
   "files": [
     "src"
   ],
-  "description": "Persistent KnowledgeIndex backed by a Store, with entity/heading search and optional BGE reranker.",
+  "description": "`KnowledgeIndex`: persistent, backed by a Store, with entity/heading search and an optional BGE reranker.",
   "keywords": [
     "matbot",
     "matbot-plugin",

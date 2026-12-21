@@ -3,6 +3,7 @@
   "matbotRuntime": [
     "node"
   ],
+  "matbotDisposition": "optional",
   "version": "0.7.0",
   "engines": {
     "node": ">=24.0.0"
@@ -10,7 +11,7 @@
   "files": [
     "src"
   ],
-  "description": "Node ToolTypeIndex that keeps @matatbread/matbot-tool-types' build in plugin settings, so a process whose plugins and tools are unchanged skips the TypeScript build on its first tool call.",
+  "description": "`ToolTypeIndex`: tool-types with its build kept in plugin settings across restarts, so a process whose plugins and tools are unchanged skips the TypeScript build. Load it instead of tool-types.",
   "keywords": [
     "matbot",
     "matbot-plugin",

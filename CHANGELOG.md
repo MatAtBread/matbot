@@ -83,6 +83,14 @@ churn and less likely to affect a consumer who doesn't use them.
   gives workspace and media `arrayContains`.
 - **control-ui** — `view` and `run` refuse a `where` that is not a condition, naming where in it; a row with
   no value for a placeholder its link's `where` uses has no link.
+- **more-panels is gone: function-tools describes the Functions panel, and tool-store a panel per store.**
+  An installation listing `@matatbread/matbot-more-panels` removes it from its plugins; the panels come with
+  the plugins whose tools they show.
+- **panel-example** — new example: a control-ui panel over another plugin's tool (sessions' `session_action`).
+- **Every plugin declares `matbotDisposition`** — `standard`, `optional` or `example`. The loader ignores it;
+  the README's plugin table is generated from it, and each plugin's description is that table's text.
+- **provider-store-test** is a test fixture (`apps/cli/test/fixtures/provider-store.ts`), run by a test, and
+  no longer a package.
 
 ## 0.7.0
 

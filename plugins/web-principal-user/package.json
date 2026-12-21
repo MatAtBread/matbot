@@ -3,6 +3,7 @@
   "matbotRuntime": [
     "node"
   ],
+  "matbotDisposition": "example",
   "version": "0.7.0",
   "engines": {
     "node": ">=24.0.0"
@@ -10,7 +11,7 @@
   "files": [
     "src"
   ],
-  "description": "Override the web frontend's request principal with the host OS user ($USER).",
+  "description": "`WebPrincipalResolver`: the web frontend's fallback principal becomes the host OS user ($USER) — a template for a real resolver.",
   "keywords": [
     "matbot",
     "matbot-plugin",

@@ -10,6 +10,7 @@
 import { readFileSync, readdirSync, statSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import { regenerated } from './plugin-table.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -215,6 +216,16 @@ const rules = [
       .map((p) => `${p.dir}: matbotDisposition ${JSON.stringify(p.pkg.matbotDisposition)} on a ${p.kind}`),
   },
   {
+    id: 'plugin-without-disposition',
+    why: 'every plugin in this repo says what it is for: standard, optional or example',
+    check: () => packages.filter((p) => p.kind === 'plugin' && p.pkg.matbotDisposition === undefined).map((p) => p.dir),
+  },
+  {
+    id: 'readme-plugin-table-stale',
+    why: 'the README\'s plugin table is generated from each package.json: run node scripts/plugin-table.mjs',
+    check: () => { const r = regenerated(); return !r ? ['README.md: no plugin-table markers'] : r.next !== r.text ? ['README.md'] : []; },
+  },
+  {
     id: 'plugin-depends-on-core',
     why: 'a plugin needs plugin-api alone; core may be a devDependency, for tests that assemble a machine',
     check: () => packages.filter((p) => p.kind === 'plugin').flatMap((p) => {
@@ -277,9 +288,5 @@ for (const p of roots) {
   if (tests.length) console.log(`          tests only: ${tests.sort().join(', ')}`);
   if (none.length) console.log(`          nothing:    ${none.sort().join(', ')}`);
 }
-
-const plugins = packages.filter((p) => p.kind === 'plugin');
-const undisposed = plugins.filter((p) => p.pkg.matbotDisposition === undefined).length;
-if (undisposed) console.log(`\nreport  ${undisposed} of ${plugins.length} plugins carry no matbotDisposition (A8)`);
 
 if (failed) process.exit(1);

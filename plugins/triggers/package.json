@@ -4,6 +4,7 @@
     "node",
     "browser"
   ],
+  "matbotDisposition": "optional",
   "version": "0.7.0",
   "engines": {
     "node": ">=24.0.0"
@@ -11,7 +12,7 @@
   "files": [
     "src"
   ],
-  "description": "Data-driven hooks: stored conditions that, when an LLM classifier judges them matched, invoke a tool. Cross-runtime (node + browser).",
+  "description": "Data-driven hooks: stored conditions that, when an LLM classifier judges them matched, invoke a tool or skill (`trigger_action`).",
   "keywords": [
     "matbot",
     "matbot-plugin",

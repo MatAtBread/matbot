@@ -75,7 +75,7 @@ plugins/            — one directory per package, flat but for the frontend/pro
     caching-tool-types/— tool-types + its build persisted in settings across restarts (node)
     tool-router/   — ToolPresenter: bounded per-turn tool window + tool_search
     tool-store/    — store_action: named persistent stores with generated CRUD tools
-    more-panels/   — control-ui panels for others' things: function-tools' functions, a panel per tool-store store
+    panel-example/ — example: a control-ui panel over another plugin's tool (sessions')
     edit-session/  — session_edit tool (cut/fork/split/compact)
     sessions/      — session_action: list/get/rename/hide/append/detach; read state (`Session.readAt`, added by
                      augmentation, so core carries none of it) and each session's `state` for a list
@@ -103,7 +103,7 @@ plugins/            — one directory per package, flat but for the frontend/pro
       telegram/    — Telegram bot frontend
       control-ui/  — FrontendControlUI: a registry of JSON panel descriptions (list a tool's results, act on a
                      row) that every frontend renders its own way; control_ui list/show/hide/check/view/run (its README).
-                     Describes the core panels; a plugin describes its own (triggers, workspace, media-query)
+                     Describes the core panels; a plugin describes its own (triggers, workspace, media-query, function-tools, tool-store)
       control-ui-types/— the grammar, service and tool types alone, not a plugin (no matbotRuntime): what a
                      plugin describing its panel depends on, by `import type`, so nothing of it loads
     providers/
@@ -140,6 +140,8 @@ examples/          — private, never published: programs using matbot as a depe
 it, and discovery passes over one unimported, so a library that lives beside the plugins
 (a shared helper of your own) omits the field and is never mistaken for one —
 nothing has to run its top-level code to find out. core, plugin-api and the apps do not declare it either.
+Every plugin here also declares `matbotDisposition` (`standard`, `optional` or `example`), which the loader
+ignores: the placement check holds dependencies to it, and the README's plugin table is generated from it.
 
 ---
 

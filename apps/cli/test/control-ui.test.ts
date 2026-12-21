@@ -11,7 +11,9 @@ import type { FrontendControlUI, Panel, PanelView, StoreVerbs } from '@matatbrea
 import { triggersPanel } from '@matatbread/matbot-triggers';
 import { filesPanel, plugin as workspacePlugin } from '@matatbread/matbot-tool-workspace';
 import { mediaPanel, plugin as mediaPlugin } from '@matatbread/matbot-media-query';
-import { functionsPanel, storePanel } from '@matatbread/matbot-more-panels';
+import { functionsPanel } from '@matatbread/matbot-function-tools';
+import { storePanel } from '../../../plugins/tool-store/src/index.js';
+import { sessionsPanel } from '../../../plugins/panel-example/src/index.js';
 import { API, ModuleKind, ScriptTarget } from 'typescript/sync';
 import { readdirSync, readFileSync } from 'node:fs';
 
@@ -65,7 +67,7 @@ test('control-ui: its own panels are well formed and registered, with the tool',
 
 test('control-ui: a plugin describes its own panel, registered on the mount and withdrawn at its teardown', async () => {
   const store = storePanel({ id: 'notes', version: '1', namespace: 'store-notes', description: '', shape: '', createdAt: '', updatedAt: '' });
-  for (const p of [triggersPanel, filesPanel, mediaPanel, functionsPanel, store]) assert.deepEqual(checkStructure(p).problems, [], p.name);
+  for (const p of [triggersPanel, filesPanel, mediaPanel, functionsPanel, store, sessionsPanel]) assert.deepEqual(checkStructure(p).problems, [], p.name);
   const { m } = machine({ Vault: {} });
   await plugin.setup!(m);
   const ui = (m as unknown as { FrontendControlUI: FrontendControlUI }).FrontendControlUI;

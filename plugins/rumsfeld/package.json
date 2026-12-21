@@ -4,6 +4,7 @@
     "node",
     "browser"
   ],
+  "matbotDisposition": "optional",
   "version": "0.7.0",
   "engines": {
     "node": ">=24.0.0"
@@ -11,7 +12,7 @@
   "files": [
     "src"
   ],
-  "description": "Contextual knowledge fault handler — looks up the knowledge index when the model encounters an unknown term.",
+  "description": "Knowledge fault handler: looks up the knowledge index when the model meets an unknown term (`contextual_search`, `find_fact`).",
   "keywords": [
     "matbot",
     "matbot-plugin",

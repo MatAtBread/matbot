@@ -3,6 +3,7 @@
   "matbotRuntime": [
     "browser"
   ],
+  "matbotDisposition": "optional",
   "version": "0.7.0",
   "engines": {
     "node": ">=24.0.0"
@@ -10,7 +11,7 @@
   "files": [
     "src"
   ],
-  "description": "Google Drive storage backend: document stores and file blobs persisted to a folder in the user's Google Drive, authenticated in-browser via Google Identity Services.",
+  "description": "Google Drive StorageBackend: stores and file blobs in a folder of the user's Drive, authenticated in the page via Google Identity Services.",
   "keywords": [
     "matbot",
     "matbot-plugin",

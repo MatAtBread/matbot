@@ -1479,7 +1479,7 @@ Each plugin is **Functional** (intended for real use as shipped) or an **Example
 
 | Package | Tools / Kind | Description |
 |---|---|---|
-| `@matatbread/matbot-cli` (built in) | `plugin`, `provider` · always loaded | Manage plugins (list/add/remove/reload/discover_local/store-key) and LLM provider profiles, persisted in `matbot.yaml`. The browser's are built by the web bundle from `@matatbread/matbot-browser`'s exports |
+| `@matatbread/matbot-core` (built in) | `plugin`, `provider` · always loaded | Manage plugins (list/add/remove/reload/refresh/discover_local/store-key) and LLM provider profiles, over the storage the app gives them (the CLI's `matbot.yaml`) |
 | `@matatbread/matbot-tool-bash` | `bash` | Run bash scripts; stream stdout/stderr |
 | `@matatbread/matbot-tool-docker-bash` | `bash` (sandboxed), `bash_config` | Drop-in for bash, runs inside Docker; `bash_config` tunes the container at runtime |
 | `@matatbread/matbot-tool-http` | `http` | Make HTTP requests |
@@ -1496,10 +1496,10 @@ Each plugin is **Functional** (intended for real use as shipped) or an **Example
 | `@matatbread/matbot-tool-json-validation` | `validate` hook | Validate tool inputs against their schema; the model self-corrects on mismatch |
 | `@matatbread/matbot-skills` | `skill_action`, `skills_config` | Cross-runtime skill CRUD (named markdown playbooks) |
 | `@matatbread/matbot-tool-skill-compiler` | `skill_compiler` | Compile procedural markdown skills into executable TypeScript tool plugins |
-| `@matatbread/matbot-function-tools` | `tool_function` | Author/run TypeScript functions that compose registered tools in one pass (define persists a named tool; execute runs a bare body once) |
+| `@matatbread/matbot-function-tools` | `tool_function` | Author/run TypeScript functions that compose registered tools in one pass (define persists a named tool; execute runs a bare body once); a control-ui Functions panel |
 | `@matatbread/matbot-function-runner-node` | `FunctionRunner` service, `function_runner_config` · Node only · optional | Runs each `tool_function` call in a worker thread bounded in time and memory, withholds host globals and routes its `import(...)` through the permission gate; without it a body runs unbounded and ungated on matbot's own loop |
 | `@matatbread/matbot-tool-router` | `ToolPresenter` (`tool_search`) | Serves a bounded per-turn tool window from a large library — pins + BM25-ranked tools + a `tool_search` entry point |
-| `@matatbread/matbot-tool-store` | `store_action` (+ `defineStore`) | Define and expose named persistent stores with generated CRUD tools |
+| `@matatbread/matbot-tool-store` | `store_action` (+ `defineStore`) | Define and expose named persistent stores with generated CRUD tools; a control-ui panel per store |
 | `@matatbread/matbot-rumsfeld` | `contextual_search`, `find_fact` | Resolve unknown terms via the knowledge index (`contextual_search` returns a document; `find_fact` returns a precise answer) |
 | `@matatbread/matbot-provenance` | `determine_provenance`, `provenance_config` | Trace a claim back to the tool result or user message it came from — or establish that nothing in the session accounts for it |
 | `@matatbread/matbot-persist-ki-bge` | knowledge backend | Persistent KnowledgeIndex with optional BGE reranker |
@@ -1509,8 +1509,8 @@ Each plugin is **Functional** (intended for real use as shipped) or an **Example
 | `@matatbread/matbot-caching-tool-types` | `ToolTypeIndex` service · Node only | `tool-types` with its build kept in plugin settings across restarts; load it instead of `tool-types` |
 | `@matatbread/matbot-tool-ts-validation` | `validate` hook · Node only | Validates a tool call against its `ToolContract` params type (via `tool-types`). Sits beside `json-validation` with no reference to it: a call either refuses is refused, in any load order |
 | `@matatbread/matbot-hook-logger` | diagnostic hooks | Logs each hook channel firing |
+| `@matatbread/matbot-panel-example` | control-ui panel · Example | A Conversations panel over `sessions`' `session_action`: the pattern for a panel over another plugin's tool |
 | `@matatbread/matbot-detach-hook` | `detach_config` + `screen`/`toolcall`/`followup` hooks | Detaches a turn at its Nth tool call or after N seconds (default 5 and 30; `SessionRunner.detach`, `resultDetail: 'conclusion'`), with a `reason` naming the limit |
-| `@matatbread/matbot-provider-store-test` | provider contribution · Example | Test/reference: contributes provider profiles from its own store and reverts them on unload. In the repo only; not published |
 | `@matatbread/matbot-frontend-web` | frontend | Web UI with session management (HTTP+SSE on Node, in-process in the browser) |
 | `@matatbread/matbot-frontend-telegram` | frontend + tools | Telegram bot (`telegram_send`, `telegram_provider`, `telegram_open_door`) |
 | `@matatbread/matbot-web-principal-user` | `WebPrincipalResolver` | Override the web frontend's request principal with the host OS user (`$USER`) |

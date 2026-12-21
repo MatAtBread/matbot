@@ -2,10 +2,12 @@ import { FILTER_GRAMMAR, PLUGIN_API_VERSION, StoreQueryError, isReadOnlyError } 
 import type {
   MatbotPluginSpec, MatbotMachine, Tool, ToolEvent, ToolContract, ToolResultOf, Store, StoreQuery,
 } from '@matatbread/matbot-plugin-api';
-import type { StoreDef, StoreRecord } from './types.js';
+import { META_NAMESPACE, type StoreDef, type StoreRecord } from './types.js';
+import { describeStores } from './panels.js';
 import { parseShape, shapeName, shapeType } from './shape.js';
 
 export type { StoreDef, StoreRecord } from './types.js';
+export { storePanel } from './panels.js';
 
 declare module '@matatbread/matbot-plugin-api' {
   interface ToolContracts {
@@ -16,8 +18,6 @@ declare module '@matatbread/matbot-plugin-api' {
       | ToolContract<{ stores: StoreDef[] }, { action: 'list' }>;
   }
 }
-
-const META_NAMESPACE = 'store_tools';
 
 // Where a store the model creates keeps its documents. A namespace of its own is what keeps a model-named
 // store out of every plugin's: unprefixed, `create email_accounts` before matbot-email is installed
@@ -572,6 +572,8 @@ function makeStoreActionTool(services: MatbotMachine, meta: Store<StoreDef>): To
 
 // ── plugin ──────────────────────────────────────────────────────────────────────
 
+let withdrawPanels: (() => void) | undefined;
+
 export const plugin: MatbotPluginSpec = {
   apiVersion: PLUGIN_API_VERSION,
   manifest: {
@@ -590,5 +592,11 @@ export const plugin: MatbotPluginSpec = {
       if (def.owner !== undefined && def.owner !== services.self?.name) continue;
       registerStoreTool(services, def);
     }
+    withdrawPanels = describeStores(services);
+  },
+
+  async teardown() {
+    withdrawPanels?.();
+    withdrawPanels = undefined;
   },
 };

@@ -4,6 +4,7 @@
     "node",
     "browser"
   ],
+  "matbotDisposition": "example",
   "version": "0.7.0",
   "engines": {
     "node": ">=24.0.0"
@@ -11,7 +12,7 @@
   "files": [
     "src"
   ],
-  "description": "Mock LLM provider for customer services scenarios. Always helpful, never useful.",
+  "description": "Mock LLM for customer-services scenarios: always helpful, never useful. No API key needed.",
   "keywords": [
     "matbot",
     "matbot-plugin",

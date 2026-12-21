@@ -3,6 +3,7 @@
   "matbotRuntime": [
     "node"
   ],
+  "matbotDisposition": "optional",
   "version": "0.7.0",
   "engines": {
     "node": ">=24.0.0"
@@ -10,7 +11,7 @@
   "files": [
     "src"
   ],
-  "description": "Node background jobs: @matatbread/matbot-background-jobs with each job run in its own process — a hard boundary that can be killed, at the cost of a full boot per run.",
+  "description": "Background jobs with each job in its own process: a hard boundary that can be killed, at the cost of a full boot per run.",
   "keywords": [
     "matbot",
     "matbot-plugin",

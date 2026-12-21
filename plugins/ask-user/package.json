@@ -4,6 +4,7 @@
     "node",
     "browser"
   ],
+  "matbotDisposition": "standard",
   "version": "0.7.0",
   "engines": {
     "node": ">=24.0.0"
@@ -11,7 +12,7 @@
   "files": [
     "src"
   ],
-  "description": "Ask the user a question with interactive form controls — text, password, select, and confirm.",
+  "description": "Ask the user a question mid-turn (`ask_user`), with form controls: text, password, select and confirm.",
   "keywords": [
     "matbot",
     "matbot-plugin",

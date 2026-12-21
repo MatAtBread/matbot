@@ -4,6 +4,7 @@
     "node",
     "browser"
   ],
+  "matbotDisposition": "optional",
   "version": "0.7.0",
   "engines": {
     "node": ">=24.0.0"
@@ -11,7 +12,7 @@
   "files": [
     "src"
   ],
-  "description": "Cross-runtime skill documents: CRUD over named markdown playbooks via skill_action, persisted and knowledge-indexed. Runs in Node and the browser.",
+  "description": "Named markdown playbooks, persisted and knowledge-indexed, injected on demand by a classifier (`skill_action`; provides `SkillManager`).",
   "keywords": [
     "matbot",
     "matbot-plugin",

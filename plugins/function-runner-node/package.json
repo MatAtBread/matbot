@@ -3,6 +3,7 @@
   "matbotRuntime": [
     "node"
   ],
+  "matbotDisposition": "standard",
   "version": "0.7.0",
   "engines": {
     "node": ">=24.0.0"
@@ -10,7 +11,7 @@
   "files": [
     "src"
   ],
-  "description": "Node-only FunctionRunner: runs each tool_function call in a worker thread bounded in time and memory, with the globals that reach a capability withheld and its import(...) routed through the caller's gate. Optional — without it a body runs unbounded, unshadowed and ungated on the host's own loop.",
+  "description": "`FunctionRunner`: runs each `tool_function` call in a worker thread bounded in time and memory, withholds host globals, and routes its `import(...)` through the gate. Without it a body runs unbounded, unshadowed and ungated.",
   "keywords": [
     "matbot",
     "matbot-plugin",

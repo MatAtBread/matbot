@@ -1,4 +1,5 @@
 import { PLUGIN_API_VERSION, isReadOnlyError, renderToolCheck as renderCheck } from '@matatbread/matbot-plugin-api';
+import { describeFunctions } from './panel.js';
 import type {
   JSONSchema, MatbotMachine, MatbotPluginSpec, MessageContent, Session, Store,
   Tool, ToolContext, ToolEvent, ToolContract, ToolResultOf, ToolCheckOptions, ToolCheckReport,
@@ -1214,6 +1215,7 @@ function functionTool(machine: MatbotMachine, store: FunctionStore, packages: Pa
 export function createFunctionToolsPlugin(): MatbotPluginSpec {
   let store:     FunctionStore | undefined;
   let packages:  PackageStore | undefined;
+  let withdrawPanel: (() => void) | undefined;
   return {
     apiVersion: PLUGIN_API_VERSION,
     manifest: { description: 'Author and run TypeScript functions that compose registered tools (`tool_function`: execute/define/package/check/list/types/remove).' },
@@ -1235,6 +1237,7 @@ export function createFunctionToolsPlugin(): MatbotPluginSpec {
       services.mounted.observe({ key: 'StorageBackend' }, () => void fns.reload().then(() => pkgs.reload()));
       services.tools.register(functionTool(services, fns, pkgs, sessionFns));
       services.systemContext.register(() => MULTI_STAGE_ADVICE);
+      withdrawPanel = describeFunctions(services);
       // Session functions reach a turn only through here: never registered, offered by the runner each
       // round from the session's own markers. A name a global tool has taken since is withheld, and the
       // model is told why, since it may not have caused the clash and cannot see it any other way.
@@ -1252,7 +1255,7 @@ export function createFunctionToolsPlugin(): MatbotPluginSpec {
       });
     },
 
-    async teardown() { store?.removeAll(); packages?.removeAll(); },
+    async teardown() { store?.removeAll(); packages?.removeAll(); withdrawPanel?.(); withdrawPanel = undefined; },
   };
 }
 

@@ -3,6 +3,7 @@
   "matbotRuntime": [
     "node"
   ],
+  "matbotDisposition": "standard",
   "version": "0.7.0",
   "engines": {
     "node": ">=24.0.0"
@@ -10,7 +11,7 @@
   "files": [
     "src"
   ],
-  "description": "Validates tool-call inputs against each tool's ToolContract params TYPE (not its projected JSON Schema), returning an error result on mismatch so the model can self-correct. Hard-depends on @matatbread/matbot-tool-types (node only), installing it itself if it is not already loaded — so there is no load-order requirement.",
+  "description": "`validate` hook: checks tool-call inputs against each tool's ToolContract params type, stricter than its schema. Loads beside json-validation; a call either refuses is refused.",
   "keywords": [
     "matbot",
     "matbot-plugin",

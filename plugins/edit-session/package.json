@@ -4,6 +4,7 @@
     "node",
     "browser"
   ],
+  "matbotDisposition": "standard",
   "version": "0.7.0",
   "engines": {
     "node": ">=24.0.0"
@@ -11,7 +12,7 @@
   "files": [
     "src"
   ],
-  "description": "Session-editing tools: cut messages, fork a session into a branch, and compact history to reclaim context.",
+  "description": "Cut, fork, split and compact sessions, to manage the context window (`session_edit`).",
   "keywords": [
     "matbot",
     "matbot-plugin",

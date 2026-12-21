@@ -4,6 +4,7 @@
     "node",
     "browser"
   ],
+  "matbotDisposition": "standard",
   "version": "0.7.0",
   "engines": {
     "node": ">=24.0.0"
@@ -11,7 +12,7 @@
   "files": [
     "src"
   ],
-  "description": "Session-management tools: list, get, rename, and hide conversation sessions.",
+  "description": "List, get, rename and hide saved sessions (`session_action`).",
   "keywords": [
     "matbot",
     "matbot-plugin",

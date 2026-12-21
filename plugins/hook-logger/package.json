@@ -4,6 +4,7 @@
     "node",
     "browser"
   ],
+  "matbotDisposition": "example",
   "version": "0.7.0",
   "engines": {
     "node": ">=24.0.0"
@@ -11,7 +12,7 @@
   "files": [
     "src"
   ],
-  "description": "Diagnostic plugin: registers a hook on every channel (screen/contribute/toolcall/toolresult/followup) and console.logs when each fires. For exercising and debugging the hook pipeline.",
+  "description": "Diagnostic: registers a hook on every channel and logs each firing, for exercising and debugging the hook pipeline.",
   "keywords": [
     "matbot",
     "matbot-plugin",

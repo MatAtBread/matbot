@@ -9,9 +9,9 @@ a message with buttons.
 
 A plugin describes its own tools, so its panel comes and goes with it; a supplementary plugin can also
 describe another's, almost as a theme. This plugin describes only what every machine has: plugins,
-providers and permissions, and Panels ⚙️, which hides and shows the others ([src/panels.ts](src/panels.ts)). The triggers, workspace and media-query plugins
-describe their own (Triggers, Files and Attachments, each in its `src/panel.ts`), which are the examples
-to copy.
+providers and permissions, and Panels ⚙️, which hides and shows the others ([src/panels.ts](src/panels.ts)). The triggers, workspace, media-query,
+function-tools and tool-store plugins describe their own (Triggers, Files, Attachments, Functions and one
+per store), which are the examples to copy; `panel-example` describes one over another plugin's tool.
 
 The grammar's types, the `FrontendControlUI` service and the `control_ui` tool's contract are in
 [@matatbread/matbot-control-ui-types](../control-ui-types), a package of types alone. A plugin depends on
