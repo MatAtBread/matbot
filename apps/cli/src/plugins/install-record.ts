@@ -67,5 +67,5 @@ export async function declaredDependencies(projectDir: string): Promise<Set<stri
 
 // An install records a dependency only when it was handed a bare package name — the key a package manager
 // writes is then that name, so "declared now and not before" is an observation, not an inference. A version,
-// a tarball or a git URL is refused before anything is installed, by both `plugin add` and `matbot install`.
+// a tarball or a git URL is refused before anything is installed.
 export const isPackageName = (s: string): boolean => /^(?:@[a-z0-9~-][\w.~-]*\/)?[a-z0-9~-][\w.~-]*$/i.test(s);

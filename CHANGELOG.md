@@ -93,6 +93,10 @@ churn and less likely to affect a consumer who doesn't use them.
 
 ### Optional
 
+- **cli: `matbot install <package>` is retired.** It wrote `plugins:` in `matbot.yaml` beside `plugin add`, and
+  `plugin add` is now the only writer of that list. Ask matbot for the plugin instead: `plugin add` installs it,
+  records it, and loads it without a restart. `matbot install` now stops with that advice, rather than sending
+  "install" to the model as a prompt.
 - **`host-node`'s resolver reads a package's `exports` as Node does**, with the matcher its fetching already
   used: conditions in the package's own order, arrays, and `null` excluding an entry. No first-party
   package resolves differently.

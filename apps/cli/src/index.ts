@@ -6,16 +6,15 @@ import { parseArgs }     from './args.js';
 import { bootMachine, loadCliConfig } from './boot.js';
 import { converse }      from './conversation.js';
 import { dumpTools }     from './dump-tools.js';
-import { installCommand } from './install.js';
 import { installConsolePrefix, stamp, yellow } from './terminal.js';
 import { teardownPlugins } from '@matatbread/matbot-core';
 
 installConsolePrefix();
 
 async function main(): Promise<void> {
+  // Else `matbot install x` would send "install" to the model as a prompt.
   if (process.argv[2] === 'install') {
-    await installCommand(process.argv.slice(3));
-    return;
+    throw new Error('`matbot install` is gone: run matbot and ask for the plugin, which `plugin add` installs and records.');
   }
   const serverMode = process.argv[2] === 'start';
 

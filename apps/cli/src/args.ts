@@ -95,7 +95,6 @@ matbot — AI CLI
 Usage:
   matbot [options] [prompt]
   matbot start [options]      Headless server mode: load plugins and wait for a frontend
-  matbot install <package>    Install a plugin package and add it to matbot.yaml
 
 Options:
   --provider    <name>      Provider key from matbot.yaml (default: first in file)

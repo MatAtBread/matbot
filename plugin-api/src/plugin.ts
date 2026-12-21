@@ -503,7 +503,7 @@ export type ProviderAdapterFactory = (config: ProviderConfig) => ProviderAdapter
 // ── Plugin manifest ───────────────────────────────────────────────────────────
 
 export interface PluginManifest {
-  /** Human-readable description shown by `matbot install` */
+  /** Human-readable description: what `plugin` lists and discovery offers */
   description?: string;
   /** matbot.yaml extensions.<pluginName> keys this plugin reads */
   config?: readonly string[];
