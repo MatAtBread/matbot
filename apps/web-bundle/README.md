@@ -92,11 +92,10 @@ Note the MCP split: the stdio `@matatbread/matbot-tool-mcp` is Node-only, but th
 plugin is cross-runtime and bundled; only its `background-jobs-node` specialization is Node-only. See
 [WEB-BUNDLE.md](../../docs/WEB-BUNDLE.md) for the three-layer plugin model.
 
-Built-in tools `plugin` (list/add/remove/reload/discover_local/store-key) and `provider` (list/add/remove) are present too,
-so the model can manage plugins and provider profiles at runtime. These are browser-native
-reimplementations: the node versions edit `matbot.yaml` via `node:fs`, so they couldn't be reused —
-the browser ones drive the same store/vault/localStorage persistence instead (the *capability* is
-portable; the node tools' file I/O was the only thing that wasn't).
+Built-in tools `plugin` (list/add/remove/reload/refresh/discover_local/store-key) and `provider`
+(list/add/update/remove/alias) are present too, so the model can manage plugins and provider profiles at
+runtime. They are core's, the same tools the CLI has: each host supplies only where it keeps what they
+change — the CLI `matbot.yaml`, this bundle its own storage and vault.
 
 Edit `matbot.web.json` to change the plugin set or the adapter types the wizard offers
 (`providerModules`), then re-assemble. You can also pre-bake providers there (the `providers` map) if

@@ -16,8 +16,9 @@ import { runSetupWizard }           from './setup-wizard.js';
 import { createAcquirer }           from '@matatbread/matbot-host-node/fetch';
 import { fileURLToPath }            from 'node:url';
 import { isBackground, stamp, yellow } from './terminal.js';
-import { createPluginTool }         from './plugins/tools/plugin.js';
-import { createProviderTool }       from './plugins/tools/provider.js';
+import { createPluginTool, createProviderTool } from '@matatbread/matbot-core';
+import { cliPlugins }               from './plugins/cli-plugins.js';
+import { cliProviders }             from './plugins/cli-providers.js';
 import { findDuplicateSingletons, describeDuplicateSingleton } from './plugins/singletons.js';
 import { pluginFingerprint, recordLoaded } from './plugins/fingerprint.js';
 
@@ -145,8 +146,8 @@ export async function bootMachine(opts: CliOpts, config: MatbotConfig, configPat
     // delegates to it, and unloading the shadow reinstates the builtin. `provider`'s description lists the
     // adapters loaded when it is READ, so it needs no rebuilding once they have loaded.
     builtinTools:    [
-      createPluginTool(configPath),
-      createProviderTool(configPath, providers, pluginNameToOrigPath, acquirer.resolves),
+      createPluginTool(cliPlugins(configPath)),
+      createProviderTool(cliProviders(configPath, providers, pluginNameToOrigPath, acquirer.resolves)),
     ],
     version:         selfVersion(),
     host: machine => {

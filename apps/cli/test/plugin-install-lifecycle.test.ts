@@ -7,8 +7,8 @@ import http from 'node:http';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { promisify } from 'node:util';
-import { notAPluginError, type ToolContext, type ToolEvent } from '@matatbread/matbot-core';
-import { createPluginTool } from '../src/plugins/tools/plugin.js';
+import { notAPluginError, createPluginTool, type ToolContext, type ToolEvent } from '@matatbread/matbot-core';
+import { cliPlugins } from '../src/plugins/cli-plugins.js';
 import { materializeRemote, releaseRemote } from '../../../host-node/src/fetch/remote-cache.js';
 import { readInstallRecord, writeInstallRecord } from '../src/plugins/install-record.js';
 import { localProvision } from '../../../host-node/src/fetch/provision.js';
@@ -64,7 +64,7 @@ function run(configPath: string, load: Load, allow: (gate: string) => boolean = 
   } as unknown as ToolContext;
   const call = async (input: Record<string, unknown>) => {
     const events: ToolEvent[] = [];
-    for await (const e of createPluginTool(configPath).executor.execute(input, ctx)) events.push(e as ToolEvent);
+    for await (const e of createPluginTool(cliPlugins(configPath)).executor.execute(input, ctx)) events.push(e as ToolEvent);
     return events.map(e => 'chunk' in e ? e.chunk : 'message' in e ? e.message : JSON.stringify(e)).join('');
   };
   return { asked, labels, call };
@@ -353,7 +353,7 @@ test('declining a fetched plugin with dependencies fetches and installs nothing'
 
 // A refresh can bring a dependency the cached copy never had. It is offered before the new copy is loaded;
 // declined, the new copy is never loaded and the working one is put back.
-test('a reload offers a new dependency before loading, and declined it restores the working copy', { timeout: 120_000 }, async () => {
+test('a refresh offers a new dependency before loading, and declined it restores the working copy', { timeout: 120_000 }, async () => {
   const files: Record<string, string> = { ...REMOTE };
   const srv = await serve(files);
   const p = await project();
@@ -367,7 +367,7 @@ test('a reload offers a new dependency before loading, and declined it restores 
       files['/p/package.json'] = JSON.stringify({ ...JSON.parse(REMOTE['/p/package.json']), dependencies: { 'fixture-dep': '^1.0.0' } });
 
       const declined = run(p.configPath, load, gate => gate !== 'provision-deps');
-      assert.match(await declined.call({ action: 'reload', specifier: spec }), /were not installed[\s\S]*restored and is active again/);
+      assert.match(await declined.call({ action: 'refresh', specifier: spec }), /were not installed[\s\S]*restored and is active again/);
       assert.deepEqual(declined.asked, [`provision-deps ${spec}`]);
       assert.equal(await exists(join(root, 'node_modules', 'fixture-dep')), false);
 
@@ -377,7 +377,7 @@ test('a reload offers a new dependency before loading, and declined it restores 
         assert.equal(await exists(join(root, 'node_modules', 'fixture-dep', 'package.json')), true, 'present at load');
         return load(s);
       });
-      assert.match(await accepted.call({ action: 'reload', specifier: spec }), /reloaded successfully \(1 dependency package/);
+      assert.match(await accepted.call({ action: 'refresh', specifier: spec }), /refreshed successfully \(1 dependency package/);
       assert.equal(loads, 1);
     });
   } finally {

@@ -14,7 +14,8 @@ import { createAlsUsageCarrier } from '@matatbread/matbot-host-node';
 import { FilesystemStorageBackend } from '@matatbread/matbot-storage-filesystem';
 import { parseConfig } from '../src/config-parse.js';
 import { parseYaml } from '../src/yaml.js';
-import { createProviderTool } from '../src/plugins/tools/provider.js';
+import { createProviderTool } from '@matatbread/matbot-core';
+import { cliProviders } from '../src/plugins/cli-providers.js';
 import { toGeminiContents } from '../../../plugins/providers/google/src/convert.ts';
 import { toOAIMessages } from '../../../plugins/providers/openai-compat/src/convert.ts';
 
@@ -193,7 +194,7 @@ async function tool(t: { after(fn: () => Promise<void>): void }, input: Record<s
   } as unknown as ToolContext;
   const run = async (i: Record<string, unknown>) => {
     const events: ToolEvent<unknown>[] = [];
-    for await (const e of createProviderTool(file, reg).executor.execute(i, ctx)) events.push(e);
+    for await (const e of createProviderTool(cliProviders(file, reg)).executor.execute(i, ctx)) events.push(e);
     return events.find(e => e.type === 'result' || e.type === 'error');
   };
   const first = await run(input);

@@ -117,8 +117,8 @@ plugins/            — one directory per package, flat but for the frontend/pro
       profiles/      — per-principal partitioning over filesystem (node); profile_action, share
 apps/
   cli/             — interactive REPL + single-turn; matbot.yaml (its schema and parser — core takes a
-                     config, it does not read one); .env (EnvFileVault); the `plugin`/`provider` tools,
-                     which acquire through host-node/fetch and edit matbot.yaml (src/plugins)
+                     config, it does not read one); .env (EnvFileVault); the storage core's `plugin`/`provider`
+                     tools run over — matbot.yaml, plugins installed through host-node/fetch (src/plugins)
   web-bundle/      — browser-only matbot.html, on host-web: its baked config, localStorage vault and
                      setup wizard
 examples/          — private, never published: programs using matbot as a dependency (minimal-matbot:

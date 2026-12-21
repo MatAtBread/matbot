@@ -59,6 +59,8 @@ export function createHost(opts: HostOptions = {}): (machine: () => MatbotMachin
     async identify(specifier) {
       const k = known.get(specifier);
       if (k !== undefined) return k.name;
+      // A bare package name is its own identity; a URL or path is named by its last segment.
+      if (!isUrlOrPath(specifier)) return specifier;
       const last = (specifier.split('?')[0] ?? specifier).replace(/\/+$/, '').split('/').pop() ?? specifier;
       return last.replace(/\.[^.]+$/, '') || specifier;
     },

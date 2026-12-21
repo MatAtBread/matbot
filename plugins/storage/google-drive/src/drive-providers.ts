@@ -1,6 +1,5 @@
-import type { Store, MatbotMachine, ProviderConfig, ProviderEntry, ProviderPatch } from '@matatbread/matbot-plugin-api';
-import { applyProviderPatch, isProviderAlias, movedCredentialKeys, providerRows } from '@matatbread/matbot-plugin-api';
-import type { ProviderDraft, ProviderSummary, ProviderAdmin, AvailableProvider } from '@matatbread/matbot-core';
+import type { Store, MatbotMachine, ProviderConfig, ProviderEntry } from '@matatbread/matbot-plugin-api';
+import type { ProviderAdmin, AvailableProvider } from '@matatbread/matbot-core';
 
 const DOC_ID = 'manifest';
 
@@ -44,62 +43,25 @@ function bakedAvailableProviders(): AvailableProvider[] {
   return mb?.config?.availableProviders ?? [];
 }
 
-function credentialVar(name: string): string {
-  return `MATBOT_API_KEY_${name.toUpperCase().replace(/[^A-Z0-9]+/g, '_')}`;
-}
-
-function toRow(p: ProviderConfig): ProviderSummary {
-  return {
-    name:   p.name,
-    module: p.module,
-    model:  p.model,
-    ...(p.endpoint   !== undefined ? { endpoint:   p.endpoint   } : {}),
-    ...(p.parameters !== undefined ? { parameters: p.parameters } : {}),
-    ...(p.maxRounds  !== undefined ? { maxRounds:  p.maxRounds  } : {}),
-    hasCredentials: p.credentials?.['apiKey'] !== undefined,
-  };
-}
-
 /**
- * A {@link ProviderAdmin} backed by Drive, so core's `provider` tool ({@link createProviderTool})
- * syncs profiles across machines. `add` stores the API key in the (already Drive-swapped) vault, persists
- * the profile — with a `${NAME}` placeholder, never the secret — to the Drive manifest, and registers it
- * live; `update` patches a stored profile (never its credentials — see `ProviderPatch`); `remove` drops it
- * from both the manifest and the live registry; `list` reports the live set. The adapter catalogue comes
- * from the baked `__MB__.config`, exactly as the browser plugin tool reads its own.
+ * A {@link ProviderAdmin} backed by Drive, so core's `provider` tool ({@link createProviderTool}) syncs
+ * profiles across machines: each change is written to the Drive manifest — a profile's credential as the
+ * `${NAME}` placeholder core stored the secret under, in the (already Drive-swapped) vault — and registered
+ * live. The adapter catalogue comes from the baked `__MB__.config`, exactly as the browser plugin tool reads
+ * its own.
  */
 export function driveProviderAdmin(driveSet: DriveProviderSet, services: MatbotMachine): ProviderAdmin {
   return {
+    providers: services.providers,
     available: bakedAvailableProviders(),
-    list: () => providerRows(services.providers, toRow),
-    async add(draft: ProviderDraft): Promise<string> {
-      let credentials: Record<string, string> | undefined;
-      if (draft.apiKey) {
-        const stored = await services.Vault.createSecret(credentialVar(draft.name), draft.apiKey);
-        credentials = { apiKey: `\${${stored}}` };
-      }
-      const config: ProviderConfig = {
-        name:   draft.name,
-        module: draft.module,
-        model:  draft.model,
-        ...(draft.endpoint   ? { endpoint: draft.endpoint }     : {}),
-        ...(credentials !== undefined ? { credentials }         : {}),
-        ...(draft.parameters !== undefined ? { parameters: draft.parameters } : {}),
-      };
+    async add(config: ProviderConfig): Promise<void> {
       await driveSet.add(config);
       services.providers.register(config);
-      return config.name;
     },
-    // `driveSet.add` is an upsert keyed on name, so persisting a patched profile is the same write as
-    // adding one. The credential placeholder rides through untouched with everything else the patch
-    // does not name — unless the endpoint moves origin, when the vault is asked only for a fresh key name.
-    async update(name: string, patch: ProviderPatch): Promise<readonly string[] | undefined> {
-      const cur = services.providers.get(name);
-      if (cur === undefined || isProviderAlias(cur)) return undefined;
-      const next = applyProviderPatch(cur, patch, services.Vault);
+    // `driveSet.add` is an upsert keyed on name, so persisting a changed profile is the same write as adding one.
+    async update(next: ProviderConfig): Promise<void> {
       await driveSet.add(next);
       services.providers.register(next);
-      return movedCredentialKeys(cur, next);
     },
     // The registry first: it refuses a profile an alias points at, and the manifest must not lose what
     // the live set kept.
@@ -112,6 +74,6 @@ export function driveProviderAdmin(driveSet: DriveProviderSet, services: MatbotM
       services.providers.register({ name, alias: target });
       await driveSet.add({ name, alias: target });
     },
-    get: name => { const e = services.providers.get(name); return e === undefined || isProviderAlias(e) ? undefined : e; },
+    description: 'Profiles are kept in the Google Drive manifest, so every browser signed in to it has them, and the key in the Drive-synced vault.',
   };
 }

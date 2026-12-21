@@ -174,7 +174,7 @@ override them. Their *implementation* lives in the app entry, not core
 But that openness is not a hole, because **`services.loadPlugin` is not reachable by the model** — it
 is plugin-code-facing. The model reaches it only *through a registered tool*
 ([runner.ts](../core/src/runner.ts) wraps it onto `ToolContext`; the built-in `plugin`
-tool calls `ctx.loadPlugin` in [apps/cli/src/plugins/tools/plugin.ts](../apps/cli/src/plugins/tools/plugin.ts)).
+tool calls `ctx.loadPlugin` in [core/src/plugin-tool.ts](../core/src/plugin-tool.ts)).
 So the real question is not "is the seam open?" but **"which registered tools reach it?"** In a stock
 config that is the always-present built-in `plugin` tool — which is exactly why Step 1 shadows it. The
 closure rests on one auditable assumption you now control: no manifest-listed plugin re-exposes

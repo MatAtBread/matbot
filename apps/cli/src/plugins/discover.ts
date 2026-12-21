@@ -1,26 +1,25 @@
-import type { DiscoveredPlugin, PluginSource, MatbotPlugin, ToolEvent, ToolResultOf } from '@matatbread/matbot-core';
+import type { DiscoveredPlugin, PluginSource, MatbotPlugin } from '@matatbread/matbot-core';
 import { readFile, access, readdir }      from 'node:fs/promises';
 import { pathToFileURL, fileURLToPath }  from 'node:url';
 import path                              from 'node:path';
-import { readPluginsList, readProviderModules } from '../../config-entries.js';
+import { readPluginsList, readProviderModules } from './config-entries.js';
 import { normalizeRuntimes }             from './identity.js';
 import { exportsEntry }                  from '@matatbread/matbot-host-node/fetch';
 import { canonicalLocalSpecifier }       from '@matatbread/matbot-host-node/fetch';
 
-export async function* discoverPlugins(configPath: string): AsyncIterable<ToolEvent<ToolResultOf<'plugin'>>> {
+/** What this project offers to add: plugins under its `plugins/`, and those cached in `.plugins/`, each
+ *  marked with the config section that already names it. */
+export async function discoverPlugins(configPath: string): Promise<DiscoveredPlugin[]> {
   const projectDir = path.dirname(configPath);
   const found           = await discoverLocalPlugins(projectDir);
   const pluginEntries   = new Set(await readPluginsList(configPath));
   const providerModules = new Set(await readProviderModules(configPath));
-  yield {
-    type:  'result',
-    value: found.map(p => ({
-      ...p,
-      configuredVia: configuredIn(pluginEntries, p, projectDir) ? 'plugins'
-                   : configuredIn(providerModules, p, projectDir) ? 'providers'
-                   : null,
-    })),
-  };
+  return found.map(p => ({
+    ...p,
+    configuredVia: configuredIn(pluginEntries, p, projectDir) ? 'plugins'
+                 : configuredIn(providerModules, p, projectDir) ? 'providers'
+                 : null,
+  }));
 }
 
 // What `discoverLocalPlugins` builds, before the caller stamps `configuredVia` from the config it read.

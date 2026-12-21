@@ -29,6 +29,25 @@ churn and less likely to affect a consumer who doesn't use them.
 - **`discover_local` asks the host.** Core's `plugin` tool no longer reads the web bundle's baked list off a
   global: `ExtraPlugins` gains an optional `discover()`, which the web bundle supplies, and without which the
   action says the host has nothing to offer. Where plugins can be found is the host's to know.
+- **The CLI's own `plugin` and `provider` tools are gone: it runs core's, over `matbot.yaml`.** One tool of
+  each, whose only writer is the host's storage (the CLI's `matbot.yaml`, the web bundle's own). The CLI's
+  `discover_local` is its `ExtraPlugins.discover`, over its own layout (`plugins/`, `.plugins/`): discovery
+  stays the application's, not a `host-*` function. A provider `add` naming a module that is not loaded still
+  loads it, without adding it to `plugins:`.
+- **`plugin refresh` is its own action.** `reload` runs a plugin again from the copy here; `refresh` fetches
+  it again first, and asks before loading changed upstream code or installing a dependency the new copy
+  declares. `reload` no longer refreshes by default.
+- **`ExtraPlugins` describes the host's whole install**, for core's `plugin` tool: optional `install`
+  (a plan made before the approval, whose packages the approval lists, applied after it, and undone if the
+  plugin can never load), `uninstall` on remove, `refetch` for `refresh`, `codeChanged` for reload's
+  question, `explain` for a load failure, `listDetails`, and a `description` added to the tool's.
+- **`ProviderAdmin` is where profiles are kept, and core's `provider` tool decides the rest.** It takes
+  `providers` (the live set) and stores what it is given: `add(cfg)` and `update(next)` take the finished
+  profile, its credential a `${NAME}` reference the tool has stored in the vault, and `list` and `get` are
+  gone. Optional `adapter` (an adapter by any spelling the host knows), `probe` (an endpoint's
+  reachability), `unstorable`, `updateNote` and `description`. `ProviderDraft` leaves core for the web bundle's
+  setup wizard. Every host now asks before a profile is added, updated, removed or aliased, and takes
+  `credentialEnvVar` and `credentialKey` on `add`.
 
 ### API gaps filled
 
@@ -61,6 +80,9 @@ churn and less likely to affect a consumer who doesn't use them.
 - **A plugin load the user asked for, in a browser, reports why it failed.** `loadPlugins(…, 'throw')` skipped a
   browser import that rejected, as it does in a startup batch, so `plugin add` reported only "No plugin loaded
   for specifier". It now throws with the reason, as on Node.
+- **The web bundle loads a bundled plugin the user added by name.** One added by its package name was
+  persisted under that name, which `host-web` did not know, so it failed at the next start as declaring no
+  `matbotRuntime`.
 
 ### Optional
 

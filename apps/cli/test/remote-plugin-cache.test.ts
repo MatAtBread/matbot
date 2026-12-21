@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import http from 'node:http';
 import { materializeRemote, remoteDependencyNotes, restoreRemote, discardRestore } from '../../../host-node/src/fetch/remote-cache.js';
-import { missingPackageOf } from '../src/plugins/tools/plugin/add.js';
+import { missingPackageOf } from '../src/plugins/cli-plugins.js';
 import { planProvision, applyProvision } from '../../../host-node/src/fetch/provision.js';
 import { mirrorPath, hostDirName } from '../../../host-node/src/fetch/cache-layout.js';
 

@@ -4,8 +4,9 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { createPluginTool } from '../src/plugins/tools/plugin.js';
+import { createPluginTool } from '@matatbread/matbot-core';
 import type { ToolContext } from '@matatbread/matbot-plugin-api';
+import { cliPlugins } from '../src/plugins/cli-plugins.js';
 
 // `discover_local` answers "is this already configured?", and it used to answer it by string-matching the
 // path form it had just built (`./plugins/foo`) against the `plugins:` list. Once `plugin add` began
@@ -39,7 +40,7 @@ async function project(entry: string): Promise<{ configPath: string; dir: string
 /** Drive the real tool — the config file is all `discover_local` needs, and it is handed over at build. */
 async function discover(configPath: string): Promise<Array<{ name: string; specifier: string; configuredVia: string | null }>> {
   const ctx = {} as unknown as ToolContext;
-  for await (const ev of createPluginTool(configPath).executor.execute({ action: 'discover_local' }, ctx)) {
+  for await (const ev of createPluginTool(cliPlugins(configPath)).executor.execute({ action: 'discover_local' }, ctx)) {
     if (ev.type === 'result') return ev.value as never;
     if (ev.type === 'error') throw new Error(ev.message);
   }

@@ -1,10 +1,10 @@
 import {
   getPluginNameForSpecifier, isMissingSecretError, loadPlugins,
-  ProviderRegistryImpl, applyProviderPatch, movedCredentialKeys, assembleMachine, preScanStorage,
-  aliasProblem, isProviderAlias, providerRows, createPluginTool, createProviderTool,
+  ProviderRegistryImpl, assembleMachine, preScanStorage,
+  aliasProblem, isProviderAlias, createPluginTool, createProviderTool,
 } from '@matatbread/matbot-core';
 import type {
-  ProviderAlias, ProviderConfig, ProviderEntry, Vault, Principal, Runtime, ProviderPatch,
+  ProviderAlias, ProviderConfig, ProviderEntry, Vault, Principal, Runtime,
 } from '@matatbread/matbot-plugin-api';
 import { BrowserStorageBackend } from '@matatbread/matbot-browser';
 import { createHost, installCarriers, createBrowserToolTypeIndex, extractToolContracts, collectContractAliases } from '@matatbread/matbot-host-web';
@@ -113,7 +113,7 @@ export async function boot(env: BootEnv): Promise<void> {
       // createSecret, not writeSecret: the entered value may already be a key name (a vault
       // substitution the user typed instead of the secret) or a value already stored under another
       // name — reference whatever name it canonicalises to, only minting APIKEY_<NAME> for a genuinely
-      // new value. Mirrors the node `provider` tool.
+      // new value. Mirrors core's `provider` tool.
       const keyName = await vault.createSecret(varName, draft.apiKey);
       credentials = { apiKey: '${' + keyName + '}' };
     }
@@ -175,11 +175,12 @@ export async function boot(env: BootEnv): Promise<void> {
   const providerSpecs = [...new Set([...providers.values()].flatMap(p => isProviderAlias(p) ? [] : [p.module]))];
   const preScanned = await preScanStorage([...providerSpecs, ...config.plugins].map(spec => ({ spec, importSpec: spec })), '');
 
-  // What the bundle was built with: its plugins by their synthetic ids and their package names.
+  // What the bundle was built with: its plugins by their synthetic ids and by their package names, the form a
+  // plugin the user added is recorded in.
   const known: Record<string, KnownPlugin> = {};
   for (const [spec, name] of Object.entries(specNames)) {
     const runtimes = specRuntimes[spec], version = specVersions[spec];
-    known[spec] = { name, ...(runtimes !== undefined ? { runtimes } : {}), ...(version !== undefined ? { version } : {}) };
+    known[spec] = known[name] = { name, ...(runtimes !== undefined ? { runtimes } : {}), ...(version !== undefined ? { version } : {}) };
   }
   // Read when a plugin is fetched, which is after the index exists.
   let toolTypeIndex: BrowserToolTypeIndexHandle | undefined;
@@ -197,7 +198,7 @@ export async function boot(env: BootEnv): Promise<void> {
   // pinned to it, so a backend a plugin swaps in (Google Drive) cannot take the list somewhere the next
   // boot does not look.
   // What the bundle offers to add is what it was built with, idle until asked for.
-  const extras = localExtraPlugins(bootBackend, async () => (config.availablePlugins ?? []).map(p => ({
+  const extras = localExtraPlugins(bootBackend, spec => specNames[spec], async () => (config.availablePlugins ?? []).map(p => ({
     specifier:     p.specifier,
     name:          p.name,
     description:   p.description ?? '',
@@ -225,64 +226,43 @@ export async function boot(env: BootEnv): Promise<void> {
   toolTypeIndex = createBrowserToolTypeIndex(services, env.toolContracts);
   void services.register('ToolTypeIndex', toolTypeIndex);
 
-  // Apply a provider draft: persist it (config → localStorage, key → vault), load the adapter plugin
-  // if new, canonicalise its module to the plugin name, and register it in the live providers map.
-  // Shared by the wizard (UI), the runtime "+ Add provider" bridge, and the `provider` tool (LLM).
-  const applyDraft = async (draft: ProviderDraft): Promise<string> => {
-    const cfg = await persistDraft(draft, services.Vault);
+  // Add a profile: persist it (the key is already a vault reference), load the adapter plugin if new,
+  // canonicalise its module to the plugin name, and register it in the live providers map. Shared by the
+  // wizard (UI), the runtime "+ Add provider" bridge, and the `provider` tool (LLM).
+  const addProvider = async (cfg: ProviderConfig): Promise<void> => {
+    savePersistedProvider(cfg);
     let name = getPluginNameForSpecifier(cfg.module);
     if (name === undefined) {
       await loadPlugins([cfg.module], services);
       name = getPluginNameForSpecifier(cfg.module);
     }
     providers.register(name !== undefined ? { ...cfg, module: name } : cfg);
-    return cfg.name;
   };
-  // Patch an existing profile: merge, persist, re-register. `update` carries no credential, so the stored
-  // `${ref}` (or its absence) rides through untouched — unless the endpoint moves origin, when the vault is
-  // asked only for a fresh key name (see applyProviderPatch). The adapter cannot change, so nothing needs
-  // loading. A *baked* provider gets persisted to localStorage
-  // by this, which is right: the seed overlay reads persisted profiles over baked ones, so the edit is
-  // an override that survives a reload rather than one the next boot silently discards.
-  const updateProvider = async (name: string, patch: ProviderPatch): Promise<readonly string[] | undefined> => {
-    const cur = providers.get(name);
-    if (cur === undefined || isProviderAlias(cur)) return undefined;
-    const next = applyProviderPatch(cur, patch, services.Vault);
-    savePersistedProvider(next);
-    providers.register(next);
-    return movedCredentialKeys(cur, next);
+  const applyDraft = async (draft: ProviderDraft): Promise<string> => {
+    await addProvider(await persistDraft(draft, services.Vault));
+    return draft.name;
   };
 
-  const removeProvider = async (name: string): Promise<boolean> => {
-    if (!providers.has(name)) return false;
-    providers.remove(name);
-    removePersistedProvider(name);
-    return true;
-  };
-
-  // Registered first, so a target the registry refuses is never persisted.
-  const aliasProvider = async (name: string, target: string): Promise<void> => {
-    providers.register({ name, alias: target });
-    savePersistedProvider({ name, alias: target });
-  };
-
-  // The portable `provider` tool — list/add/remove over the same persistence the wizard uses.
+  // The portable `provider` tool over the same persistence the wizard uses. A *baked* provider an update
+  // changes is persisted to localStorage by this, which is right: the seed overlay reads persisted profiles
+  // over baked ones, so the edit is an override that survives a reload rather than one the next boot discards.
   services.tools.register(createProviderTool({
+    providers,
     available: config.availableProviders,
-    list: () => providerRows(providers, p => ({
-      name: p.name, module: p.module, model: p.model,
-      ...(p.endpoint   !== undefined ? { endpoint:   p.endpoint   } : {}),
-      ...(p.parameters !== undefined ? { parameters: p.parameters } : {}),
-      // Reported because `update` can set it: a field a caller can change but not read back is one it
-      // cannot reason about, which is the whole reason `update` refuses to touch credentials.
-      ...(p.maxRounds  !== undefined ? { maxRounds:  p.maxRounds  } : {}),
-      hasCredentials: p.credentials?.['apiKey'] !== undefined,
-    })),
-    add:    applyDraft,
-    update: updateProvider,
-    remove: removeProvider,
-    alias:  aliasProvider,
-    get:    name => { const e = providers.get(name); return e === undefined || isProviderAlias(e) ? undefined : e; },
+    add:    addProvider,
+    update: async next => { savePersistedProvider(next); providers.register(next); },
+    remove: async name => {
+      if (!providers.has(name)) return false;
+      providers.remove(name);
+      removePersistedProvider(name);
+      return true;
+    },
+    // Registered first, so a target the registry refuses is never persisted.
+    alias:  async (name, target) => {
+      providers.register({ name, alias: target });
+      savePersistedProvider({ name, alias: target });
+    },
+    description: 'Profiles are kept in this browser\'s storage, and the key in its vault.',
   }));
 
   // Let the frontend offer "add another provider" from the UI (runs the wizard form).

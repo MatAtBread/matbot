@@ -4,8 +4,8 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import http from 'node:http';
-import type { ToolContext, ToolEvent } from '@matatbread/matbot-core';
-import { createPluginTool } from '../src/plugins/tools/plugin.js';
+import { createPluginTool, type ToolContext, type ToolEvent } from '@matatbread/matbot-core';
+import { cliPlugins } from '../src/plugins/cli-plugins.js';
 import { pluginFingerprint, recordLoaded } from '../src/plugins/fingerprint.js';
 import { hostDirName } from '../../../host-node/src/fetch/cache-layout.js';
 
@@ -37,7 +37,7 @@ function host(configPath: string, allow: boolean) {
   } as unknown as ToolContext;
   const call = async (input: Record<string, unknown>): Promise<string> => {
     const events: ToolEvent[] = [];
-    for await (const e of createPluginTool(configPath).executor.execute(input, ctx)) events.push(e as ToolEvent);
+    for await (const e of createPluginTool(cliPlugins(configPath)).executor.execute(input, ctx)) events.push(e as ToolEvent);
     return events.map(e => e.type === 'result' ? (e.value as { message?: string }).message ?? '' : e.type === 'error' ? e.message : '').join('');
   };
   return { asked, did, call };
@@ -99,7 +99,7 @@ test('a refreshed upstream copy that changed is asked about, and refused restore
 
     files['/p/index.ts'] = 'export const plugin = { v: 2 };\n';
     const refused = host(p.configPath, false);
-    assert.match(await refused.call({ action: 'reload', specifier: spec }), /restored and is active again/);
+    assert.match(await refused.call({ action: 'refresh', specifier: spec }), /restored and is active again/);
     assert.deepEqual(refused.asked, [`reload ${spec}`]);
     assert.match(await import('node:fs/promises').then(fs => fs.readFile(join(p.dir, '.plugins', hostDirName(new URL(spec).host), 'p', 'index.ts'), 'utf8')), /v: 1/);
   } finally { await p.cleanup(); await new Promise<void>(r => server.close(() => r())); }

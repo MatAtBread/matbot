@@ -3,18 +3,10 @@ import type { ModelParameters } from './provider.js';
 import type { ToolContract } from './tools.js';
 
 /*
- * Call contracts for the two builtin admin tools that have BOTH a node and a browser implementation —
- * `plugin` (@matatbread/matbot-cli, @matatbread/matbot-browser) and `provider` (likewise).
+ * Call contracts for the two builtin admin tools, `plugin` and `provider`: core's, each over storage its
+ * host supplies.
  *
- * They live here, rather than beside either implementation, for three reasons.
- *
- * ONE DECLARATION, NOT TWO IDENTICAL ONES. A `ToolContracts` key is registered by declaration merging,
- * which requires every declaration of it to have the same type. Two implementations of one tool name
- * therefore cannot each describe themselves: the moment their shapes differ it is a TS2717, and since
- * the dts scan reads the checker rather than the Program's diagnostics, that error was invisible — one
- * declaration won on file order and its shape was emitted as the contract for whichever implementation
- * was actually loaded. Both tools now name the alias below, so the two declarations are the same
- * symbol and cannot drift; `buildMatbotToolsDts` reports it loudly if any pair ever does again.
+ * They live here, rather than beside the implementation, for two reasons.
  *
  * NAMED SHAPES ARE AUGMENTABLE. These were inline object literals, which closed the one extension point
  * the rest of the API leans on: a host that overrides a builtin tool and returns a superset had no way
@@ -32,10 +24,8 @@ import type { ToolContract } from './tools.js';
  * source checkout's `plugins/` tree. In an installed matbot there is no such tree, and the two tools a
  * model most needs to drive correctly were the two it was shown no contract for.
  *
- * Where the two runtimes genuinely differ, the shared shape carries the superset and the divergent
- * member is optional — absence is the honest encoding of "this runtime has nothing to report". Each
- * implementation's `inputSchema` is unchanged and still the enforcement point, per the multi-action
- * tool rule: loose schema, executor enforces.
+ * Where hosts differ, the shape carries the superset and the member one host has nothing for is optional:
+ * absence is the honest encoding of "this host has nothing to report".
  */
 
 /** A tool as reported by `plugin`'s `list`/`builtinTools` — the name and blurb, not the schema. */
@@ -135,17 +125,18 @@ export interface PluginActionResult {
 }
 
 /**
- * The `plugin` tool's contract. Both implementations declare `plugin: PluginToolContract`.
+ * The `plugin` tool's contract (core's `createPluginTool`, over each host's `ExtraPlugins`).
  *
- * `reload`'s `refresh` is node-only in effect (it re-downloads a remote plugin's upstream source);
- * the browser resolves every specifier through its import map and ignores the flag.
+ * `reload` runs a plugin again from the copy already here; `refresh` fetches it again first, ignoring any
+ * cached copy. For a plugin nothing is cached of (a path, an installed package), refresh is a reload.
  */
 export type PluginToolContract =
   | ToolContract<PluginListResult,    { action: 'list' }>
   | ToolContract<DiscoveredPlugin[],  { action: 'discover_local' }>
   | ToolContract<PluginActionResult,  { action: 'add';       specifier: string }>
   | ToolContract<PluginActionResult,  { action: 'remove';    specifier: string }>
-  | ToolContract<PluginActionResult,  { action: 'reload';    specifier: string; refresh?: boolean }>
+  | ToolContract<PluginActionResult,  { action: 'reload';    specifier: string }>
+  | ToolContract<PluginActionResult,  { action: 'refresh';   specifier: string }>
   | ToolContract<PluginActionResult,  { action: 'store-key'; key: string }>;
 
 /** One configured provider profile as reported by `provider list`. */
@@ -217,12 +208,10 @@ export interface ProviderPatch {
 }
 
 /**
- * The `provider` tool's contract. Both implementations declare `provider: ProviderToolContract`.
+ * The `provider` tool's contract: core's, over the profiles each host keeps.
  *
- * `add` is the superset of the two: `model` is optional because a self-contained browser adapter
- * supplies its own, while node's executor requires one; `credentialKey`/`credentialEnvVar` name where
- * node's vault should hold the secret, and the browser (which prompts and stores under its own key)
- * ignores them.
+ * `model` is optional on `add` because a self-contained adapter supplies its own. `credentialKey` names the
+ * credential field, and `credentialEnvVar` a secret the vault already holds, to use instead of asking.
  *
  * `update` carries no credential of any kind — see {@link ProviderPatch}. It refuses an alias, whose one
  * field is its target and is set by `alias`; `remove` takes either.
@@ -252,8 +241,8 @@ declare module './tools.js' {
   }
 }
 
-// Declared here rather than by either implementation, for the reason the contracts are: node's `plugin` and
-// `provider` tools and the browser's raise the same gates, and one policy answers both.
+// Declared here, for the reason the contracts are: a host builds these tools, so no loaded plugin's import
+// graph reaches core's declaration of them.
 declare module './permission.js' {
   interface PermissionGates {
     /** Install a plugin, by the specifier as typed. */
