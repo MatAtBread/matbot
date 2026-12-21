@@ -172,6 +172,12 @@ importers:
         specifier: 'catalog:'
         version: 7.1.2
 
+  examples/web-embed:
+    dependencies:
+      '@matatbread/matbot-host-web':
+        specifier: workspace:^
+        version: link:../../host-web
+
   host-node:
     devDependencies:
       '@matatbread/matbot-core':
