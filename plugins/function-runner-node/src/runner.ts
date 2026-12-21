@@ -252,7 +252,13 @@ class Host {
       transferList: [port2],
       // Not the host's: a test runner's or an inspector's flags are about the main thread.
       execArgv: [],
-      ...(memoryMb > 0 ? { resourceLimits: { maxOldGenerationSizeMb: memoryMb } } : {}),
+      // The young generation is set as well as the old. Left to V8 to derive, a body allocating fast could
+      // outrun the worker's out-of-memory stop and abort the whole process (measured: 7 in 120 runs at 64MB;
+      // 0 in 480 with it set).
+      ...(memoryMb > 0 ? { resourceLimits: {
+        maxOldGenerationSizeMb:   memoryMb,
+        maxYoungGenerationSizeMb: Math.min(32, Math.max(4, Math.ceil(memoryMb / 4))),
+      } } : {}),
     });
     this.sync.on('message', (m: SyncRequest) => this.answer(m));
     this.worker.on('message', (m: FromWorker) => this.receive(m));
