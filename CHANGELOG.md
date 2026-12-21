@@ -56,8 +56,17 @@ churn and less likely to affect a consumer who doesn't use them.
 - **`unloadPluginBySpecifier(specifier, machine)` in `core`**: a host's `unloadPlugin`, by the specifier a
   plugin was loaded with or by its name.
 
+### Bug fixes
+
+- **A plugin load the user asked for, in a browser, reports why it failed.** `loadPlugins(…, 'throw')` skipped a
+  browser import that rejected, as it does in a startup batch, so `plugin add` reported only "No plugin loaded
+  for specifier". It now throws with the reason, as on Node.
+
 ### Optional
 
+- **`host-node`'s resolver reads a package's `exports` as Node does**, with the matcher its fetching already
+  used: conditions in the package's own order, arrays, and `null` excluding an entry. No first-party
+  package resolves differently.
 - **`function-runner-node`: a body outgrowing its memory bound no longer takes the process with it.** The
   worker's young generation is now bounded too (a quarter of `memoryMb`, 4–32MB). Left to V8, a body
   allocating fast could outrun the worker's out-of-memory stop, and V8 aborted the whole process instead

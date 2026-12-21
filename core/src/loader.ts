@@ -238,8 +238,9 @@ export async function loadPlugins(
 
     if (result.status === 'rejected') {
       const reason = result.reason instanceof Error ? result.reason.message : String(result.reason);
-      if (CURRENT_RUNTIME === 'browser') {
-        // Browser: warn and skip — browser environments have no node_modules fallback.
+      if (CURRENT_RUNTIME === 'browser' && onLoadError === 'skip') {
+        // Browser: warn and skip — browser environments have no node_modules fallback. A load the user
+        // asked for throws with its reason, as on node, rather than surfacing as no plugin at all.
         console.warn(`[matbot] Could not load plugin "${spec}" (browser: use a URL path or configure an import map): ${reason}`);
         recordFailedPlugin({ specifier: spec, error: reason });
         continue;

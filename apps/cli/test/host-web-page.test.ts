@@ -44,7 +44,9 @@ try {
   await services.loadPlugin(location.origin + '/plugin/');
   loaded();
   const answer = await toolResult(invokeTool(services, 'page_echo', { text: 'hi' }, { session: createSession(), signal: AbortSignal.timeout(5000) }));
-  document.body.dataset.result = JSON.stringify(answer);
+  // A plugin that fails as it loads: a load the page asked for says why, not that nothing loaded.
+  const broken = await services.loadPlugin(location.origin + '/broken/').then(() => 'loaded', e => String(e && e.message || e));
+  document.body.dataset.result = JSON.stringify({ ...answer, broken });
 } catch (e) {
   document.body.dataset.result = 'error: ' + (e && e.stack || e);
 }
@@ -54,6 +56,8 @@ const plugin: Record<string, string> = {
   '/plugin/package.json': JSON.stringify({ name: 'page-echo', version: '1.0.0', matbotRuntime: ['browser'], exports: './index.js' }),
   '/plugin/index.js': `import { PLUGIN_API_VERSION } from '@matatbread/matbot-plugin-api';\nimport { echo } from './echo.js';\n` +
                       `export const plugin = { apiVersion: PLUGIN_API_VERSION, tools: [echo] };\n`,
+  '/broken/package.json': JSON.stringify({ name: 'page-broken', version: '1.0.0', matbotRuntime: ['browser'], exports: './index.js' }),
+  '/broken/index.js':     `throw new Error('broken as it loads');\n`,
   '/plugin/echo.js':  `export const echo = { name: 'page_echo', description: 'echo', inputSchema: { type: 'object' },\n` +
                       `  executor: { async *execute(input) { yield { type: 'result', value: { echoed: input.text, from: import.meta.url } }; } } };\n`,
 };
@@ -91,6 +95,8 @@ test('a page loads host-web\'s script, assembles a machine and loads a plugin fe
 
   const result = /data-result="([^"]*)"/.exec(stdout)?.[1]?.replaceAll('&quot;', '"').replaceAll('&amp;', '&');
   assert.ok(result !== undefined, `the page reported nothing:\n${stdout.slice(0, 2000)}`);
-  assert.deepEqual(JSON.parse(result.startsWith('error') ? JSON.stringify(result) : result),
-                   { echoed: 'hi', from: `http://127.0.0.1:${port}/plugin/echo.js` });
+  const parsed = JSON.parse(result.startsWith('error') ? JSON.stringify(result) : result) as { broken?: string };
+  assert.match(parsed.broken ?? '', /broken as it loads/, 'a failed load reports its reason');
+  delete parsed.broken;
+  assert.deepEqual(parsed, { echoed: 'hi', from: `http://127.0.0.1:${port}/plugin/echo.js` });
 });
