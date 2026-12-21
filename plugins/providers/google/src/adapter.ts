@@ -1,6 +1,6 @@
 import type { ProviderAdapter, ProviderConfig, Message, Tool, CompletionEvent, HealthStatus } from '@matatbread/matbot-plugin-api';
-import { parseSSE, responseError } from '@matatbread/matbot-core/providers-base';
 import { failureForStatus, withFailure, type FailureClass } from '@matatbread/matbot-plugin-api';
+import { parseSSE, responseError } from '@matatbread/matbot-plugin-api/providers-base';
 import { toGeminiContents, toGeminiSystem, toGeminiTools, type GeminiPart } from './convert.js';
 
 const DEFAULT_ENDPOINT   = 'https://generativelanguage.googleapis.com/v1beta';

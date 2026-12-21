@@ -1,16 +1,18 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createSessionRunner, createSession, installPrincipalCarrier, installUsageCarrier, runAs } from '@matatbread/matbot-core';
-import type {
-  AppendMessage, CompletionEvent, MatbotMachine, Message, ProviderAdapter, ProviderConfig, Session,
-  SessionAppender, Store, Tool, ToolContext, ToolRegistry,
-} from '@matatbread/matbot-core';
-import { MemoryStore } from '@matatbread/matbot-core/storage-base';
+import { installUsageCarrier } from '@matatbread/matbot-core';
+import { createSessionRunner } from '../../../core/src/session-runner.js';
+import {
+  createSession, installPrincipalCarrier, runAs, type AppendMessage, type CompletionEvent, type MatbotMachine,
+  type Message, type ProviderAdapter, type ProviderConfig, type Session, type SessionAppender, type Store, type Tool,
+  type ToolContext, type ToolRegistry,
+} from '@matatbread/matbot-plugin-api';
+import { MemoryStore } from '@matatbread/matbot-plugin-api/storage-base';
 import { makeSessionTools } from '@matatbread/matbot-sessions';
 import { inProcessRunner, createBackgroundJobsPlugin } from '../../../plugins/background-jobs/src/index.ts';
-import { createAlsPrincipalCarrier } from '@matatbread/matbot-host-node';
+import { createAlsPrincipalCarrier } from '../../../host-node/src/principal-als.js';
+import { createAlsUsageCarrier } from '../../../host-node/src/usage-als.js';
 import type { Trigger, TriggerFilter, TriggerSurface } from '../../../plugins/triggers/src/index.ts';
-import { createAlsUsageCarrier } from '@matatbread/matbot-host-node';
 
 installPrincipalCarrier(createAlsPrincipalCarrier());
 installUsageCarrier(createAlsUsageCarrier());

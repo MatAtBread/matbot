@@ -1,7 +1,9 @@
 import type { Tool, ToolContract, ToolResultOf, ToolContext, Session, Store, Filter, StoreQuery, FieldPath, SessionAppender, SessionRunner, ResultDetail } from '@matatbread/matbot-plugin-api';
 import { lastActivityAt, StoreQueryError, HTTP_TOOL_SESSION } from '@matatbread/matbot-plugin-api';
 import { sessionIndicator, type SessionIndicator } from './read-state.js';
-import { compileFilter, applySort, validateQuery, decodeCursor, encodeCursor, type PageState } from '@matatbread/matbot-core/storage-base';
+import {
+  compileFilter, applySort, encodeCursor, resolvePage, type PageState,
+} from '@matatbread/matbot-plugin-api/storage-base';
 
 declare module '@matatbread/matbot-plugin-api' {
   interface ToolContracts {
@@ -282,13 +284,13 @@ function makeSessionActionTool(store: Store<Session>, env: SessionToolEnv): Tool
           }
 
           case 'query': {
-            const { where, sort, limit, cursor } = args as Extract<SessionInput, { action: 'query' }>;
+            const { where, cursor } = args as Extract<SessionInput, { action: 'query' }>;
 
             // A cursor fully determines its page (its `where` was already normalized when encoded);
             // otherwise take the caller's clauses, lowercasing synth-field operands for case-insensitivity.
             let page: PageState;
             try {
-              // Validate what the CALLER passed, before the destructure above discards the rest of it.
+              // Resolve from what the CALLER passed, which resolvePage validates whole.
               // This grammar is flat — every key beside `action` is a query key — so an unknown one
               // (`filter`, the SQL-ism LLMs reach for) was simply dropped: the query degraded to
               // match-everything and the caller got every session back with no error. That silent miss is
@@ -296,29 +298,8 @@ function makeSessionActionTool(store: Store<Session>, env: SessionToolEnv): Tool
               // exactly what hid them from it. The store tools avoid this by handing the caller's `query`
               // object straight to the store; the flat grammar has to do it here.
               const { action: _action, ...envelope } = args as Record<string, unknown>;
-              validateQuery(envelope as unknown as StoreQuery);
-
-              if (cursor !== undefined) {
-                page = decodeCursor(cursor);
-                validateQuery({
-                  ...(page.where !== undefined ? { where: page.where } : {}),
-                  ...(page.sort  !== undefined ? { sort:  page.sort  } : {}),
-                  ...(page.limit !== undefined ? { limit: page.limit } : {}),
-                });
-              } else {
-                const q: StoreQuery = {
-                  ...(where !== undefined ? { where: lowerSynthOperands(where) } : {}),
-                  ...(sort  !== undefined ? { sort  } : {}),
-                  ...(limit !== undefined ? { limit } : {}),
-                };
-                validateQuery(q);
-                page = {
-                  offset: 0,
-                  ...(q.where !== undefined ? { where: q.where } : {}),
-                  ...(q.sort  !== undefined ? { sort:  q.sort  } : {}),
-                  ...(q.limit !== undefined ? { limit: q.limit } : {}),
-                };
-              }
+              page = resolvePage(envelope as unknown as StoreQuery);
+              if (cursor === undefined && where !== undefined) page = { ...page, where: lowerSynthOperands(where) };
             } catch (e) {
               if (e instanceof StoreQueryError) { yield { type: 'error', message: `${e.message} (at ${e.pointer})` }; return; }
               throw e;

@@ -61,7 +61,7 @@ frontend inherits it; the web composer posts inline base64 in the submit body fo
 also dodges the pre-session draft-key problem (the client creates its session lazily on first send).
 
 **An attachment is a file in the `FileStore`, under the namespace `session-media`.** There is no media
-service: `FileMetaData` already carries `sessionId`/`messageId`/`namespace`/`allowed` and `FileFilter`
+service: `FileMetaData` already carries `sessionId`/`messageId`/`namespace`/`allowed` and `query`
 already filters on `sessionId`, so session-scoped lifetime, per-message attribution and a servable flag are
 in the shape already, and every backend (filesystem, SQLite, OPFS, Drive) holds attachments unchanged.
 The namespace is a name by convention, like a store's: a reader outside core writes `'session-media'`

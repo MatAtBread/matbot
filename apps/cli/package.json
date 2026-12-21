@@ -42,17 +42,19 @@
     "@matatbread/matbot-core": "workspace:^",
     "@matatbread/matbot-host-node": "workspace:^",
     "@matatbread/matbot-host-web": "workspace:^",
-    "@matatbread/matbot-storage-filesystem": "workspace:^",
+    "@matatbread/matbot-plugin-api": "workspace:^",
     "@matatbread/matbot-provider-anthropic": "workspace:^",
-    "@matatbread/matbot-provider-openai-compat": "workspace:^",
-    "@matatbread/matbot-provider-google": "workspace:^",
+    "@matatbread/matbot-provider-chatjimmy": "workspace:^",
     "@matatbread/matbot-provider-customer-services": "workspace:^",
-    "@matatbread/matbot-provider-chatjimmy": "workspace:^"
+    "@matatbread/matbot-provider-google": "workspace:^",
+    "@matatbread/matbot-provider-openai-compat": "workspace:^",
+    "@matatbread/matbot-storage-filesystem": "workspace:^"
   },
   "devDependencies": {
     "@types/node": "catalog:",
     "@matatbread/matbot-caching-tool-types": "workspace:^",
     "@matatbread/matbot-control-ui": "workspace:^",
+    "@matatbread/matbot-control-ui-types": "workspace:^",
     "@matatbread/matbot-function-runner-node": "workspace:^",
     "@matatbread/matbot-gate-fs-node": "workspace:^",
     "@matatbread/matbot-function-tools": "workspace:^",

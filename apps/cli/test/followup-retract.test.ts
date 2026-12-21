@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { HookRegistry, createSession } from '@matatbread/matbot-core';
-import type { MessageContent } from '@matatbread/matbot-core';
+import { HookRegistry } from '../../../core/src/hooks.js';
+import { createSession, type MessageContent } from '@matatbread/matbot-plugin-api';
 
 // `retractAndRerun` has two optional fields, so `{}` is type-legal — and the registry decided whether a
 // retract had been requested by measuring the PAYLOAD (`context.length || durable.length`). A hook asking

@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { RegistryChangeKind } from '@matatbread/matbot-core';
-import type { MatbotMachine, Notification, QueryResult, Store, StoreQuery, Tool } from '@matatbread/matbot-core';
-import { MemoryStore } from '@matatbread/matbot-core/storage-base';
+import {
+  RegistryChangeKind, type MatbotMachine, type Notification, type QueryResult, type Store, type StoreQuery, type Tool,
+} from '@matatbread/matbot-plugin-api';
+import { MemoryStore } from '@matatbread/matbot-plugin-api/storage-base';
 import { plugin } from '../../../plugins/tool-router/src/index.ts';
 
 // tool-router warms its noun/width cache by enqueuing every registered tool. It used to read the cache with

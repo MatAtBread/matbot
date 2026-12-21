@@ -1,20 +1,22 @@
-import type {
-  Session, Message, MessageContent, Principal, PromptFn, PipelineEvent,
-  Store, ToolRegistry, SystemContextRegistry, Vault, FileStore, UserContent, Tool,
-  ProviderAdapter, ProviderConfig, SessionRunner, SessionView, SubmittedView, OpenOpts, SubmitOpenOpts,
-  SteeringPolicy, SteeringDecision, PermissionGate, FormField, SessionStatusReport, TurnEntry,
-  ResultDetail, DetachOpts, DetachRequest, Notifier,
-} from './types.js';
-import type { MatbotPlugin } from './plugin.js';
+import {
+  type Session, type Message, type MessageContent, type Principal, type PromptFn, type PipelineEvent, type Store,
+  type ToolRegistry, type SystemContextRegistry, type Vault, type FileStore, type UserContent, type Tool,
+  type ProviderAdapter, type ProviderConfig, type SessionRunner, type SessionView, type SubmittedView, type OpenOpts,
+  type SubmitOpenOpts, type SteeringPolicy, type SteeringDecision, type PermissionGate, type FormField,
+  type SessionStatusReport, type TurnEntry, type ResultDetail, type DetachOpts, type DetachRequest, type Notifier,
+  type MatbotPlugin, askPermissionGate, type ToolTypeIndex, type ToolPresenter, type SessionAppender,
+  type SessionWrite, failureOf, withFailure, foldOntoUserTurn, lastUserIndex, runAs, tryCurrentPrincipal, isRequest,
+  isRoboSubmit, SessionBusyKind, appendMessage, createMessage,
+} from '@matatbread/matbot-plugin-api';
+import { machineBusy } from './machine/context-switch.js';
+import { withUsageScope } from './machine/usage-context.js';
 import type { HookRegistry } from './hooks.js';
-import type { ToolTypeIndex, ToolPresenter, SessionAppender, SessionWrite } from '@matatbread/matbot-plugin-api';
-import { appendMessage, createMessage } from './session.js';
-import { failureOf, withFailure, foldOntoUserTurn, lastUserIndex, runAs, tryCurrentPrincipal, isRequest, isRoboSubmit, SessionBusyKind } from '@matatbread/matbot-plugin-api';
-import { machineBusy, withUsageScope, askPermissionGate } from '@matatbread/matbot-plugin-api/host';
 import { runSession, errorText, type TurnCarry } from './runner.js';
 import { ingestMedia } from './media.js';
-import { MemoryStore } from './storage-base/memory-store.js';
-import { createSink, emit, notify, aheadOf, isBusy, type ParallelReply, type ParallelRun, type QueuedItem, type SessionState } from './session-state.js';
+import { MemoryStore } from '@matatbread/matbot-plugin-api/storage-base';
+import {
+  createSink, emit, notify, aheadOf, isBusy, type ParallelReply, type ParallelRun, type QueuedItem, type SessionState,
+} from './session-state.js';
 import {
   WRITE_ATTEMPTS, LATE_USAGE_FLUSH_MS, forwardingEntries, parallelFraming, closedSpan, concluded, replyAt, flushUsage, drainMerges, drainWrites, interjectInto, rewrite, placeNow,
 } from './session-merges.js';

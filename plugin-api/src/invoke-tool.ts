@@ -175,7 +175,7 @@ export function invokeTool<K extends string, const P>(
     ...(opts.turnTools     !== undefined ? { turnTools:  opts.turnTools     } : {}),
     ...(opts.appender      !== undefined ? { appender:   opts.appender      } : {}),
     ...(machine.workdir    !== undefined ? { workdir:    machine.workdir    } : {}),
-    ...(machine.files      !== undefined ? { files:      machine.files      } : {}),
+    ...(machine.FileStore !== undefined ? { files:      machine.FileStore } : {}),
   };
 
   // The registry is name-keyed and untyped (`ToolExecutor.execute` yields `ToolEvent<unknown>`); the

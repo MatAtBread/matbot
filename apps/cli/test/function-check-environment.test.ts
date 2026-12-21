@@ -2,8 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { stripTypeScriptTypes } from 'node:module';
 import { join } from 'node:path';
-import { HookRegistry } from '@matatbread/matbot-core';
-import type { MatbotMachine, PermissionRequest, Tool, ToolContext, ToolEvent, ToolTypeIndex } from '@matatbread/matbot-core';
+import { HookRegistry } from '../../../core/src/hooks.js';
+import type {
+  MatbotMachine, PermissionRequest, Tool, ToolContext, ToolEvent, ToolTypeIndex,
+} from '@matatbread/matbot-plugin-api';
 import { createFunctionToolsPlugin } from '@matatbread/matbot-function-tools';
 import { createToolTypesPlugin } from '@matatbread/matbot-tool-types';
 import { createVmFunctionRunner } from '@matatbread/matbot-function-runner-node';
@@ -16,6 +18,7 @@ function machineWith(extra: Record<string, unknown>): MatbotMachine {
   const reg = new Map<string, Tool>();
   const data = new Map<string, Map<string, never>>();
   return Object.assign({
+    plugins: () => [],
     tools: {
       list: () => [...reg.values()],
       resolve: (n: string) => reg.get(n) ?? null,

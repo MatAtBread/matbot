@@ -1,4 +1,6 @@
-import type { Principal, Session, MessageContent, UserContent, Usage, SessionRunner, PromptFn } from '@matatbread/matbot-core';
+import type {
+  Principal, Session, MessageContent, UserContent, Usage, SessionRunner, PromptFn,
+} from '@matatbread/matbot-plugin-api';
 import { usageByProvider } from '@matatbread/matbot-core';
 import process             from 'node:process';
 import { cyanErr, cyanOut, dim, write, yellow } from './terminal.js';

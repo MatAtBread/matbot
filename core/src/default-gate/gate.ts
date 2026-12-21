@@ -64,12 +64,8 @@ export function toStandingAnswer(value: unknown): StandingAnswer | undefined {
   return undefined;
 }
 
-/** The format before scopes: a list, or `true`, straight under the gate id. Its migration and its warning
- *  are removed in 0.6.0, when it is simply not an answer. */
-export const isUnscoped = (value: unknown): boolean => value === true || Array.isArray(value);
-
 /** A gate key's value as {@link ScopedAnswers}, or `undefined` when it is not one — absent, malformed, or in
- *  the unscoped format, which is not read as an answer: see {@link warnUnscoped}. */
+ *  the format before scopes (a list or `true` straight under the gate id), which is not an answer. */
 export function toScopedAnswers(value: unknown): ScopedAnswers | undefined {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined;
   const out = new Map<string, StandingAnswer>();
@@ -81,18 +77,6 @@ export function toScopedAnswers(value: unknown): ScopedAnswers | undefined {
 }
 
 const warned = new Set<string>();
-/**
- * An unscoped value is ignored, and said so once per key. A stored one is migrated before anything reads it,
- * so one that reaches here was configured (`default_settings:`) — where a denial ignored in silence would be
- * an installation's refusal quietly no longer applying.
- */
-function warnUnscoped(key: string, value: unknown): void {
-  if (!isUnscoped(value) || warned.has(key)) return;
-  warned.add(key);
-  console.warn(`[matbot] Permission answer "${key}" is in the unscoped format (a list or true) and is ignored. ` +
-               `Write it as { "${EVERYWHERE}": ${JSON.stringify(value)} } — in the installation's default settings for '${DEFAULT_GATE_SETTINGS_NS}' (the CLI's default_settings:) if it is configured there.`);
-}
-
 /**
  * A subject still a string matches nothing until the gate's owner rewrites it — which it does for what is
  * STORED, once, when it loads. One that stays was configured (`default_settings:`), which no owner can
@@ -109,9 +93,8 @@ function warnLegacy(key: string, answers: ScopedAnswers | undefined): void {
                `in the installation's default settings for '${DEFAULT_GATE_SETTINGS_NS}' must be written as the gate's parts, e.g. { "origin": "https://x" }.`);
 }
 
-/** A gate key's value read for a decision: scoped, or warned about and treated as absent. */
+/** A gate key's value read for a decision, a subject still a string warned about. */
 function scopedOf(key: string, value: unknown): ScopedAnswers | undefined {
-  warnUnscoped(key, value);
   const answers = toScopedAnswers(value);
   warnLegacy(key, answers);
   return answers;
@@ -613,12 +596,6 @@ function decode(answer: string, subjects: readonly GateParts[], lifetimes: reado
 
 // ── The policy ────────────────────────────────────────────────────────────────
 
-// Each policy's migration, by the settings it was built over, so `gate_action` — built separately, over the
-// same settings — reads nothing still in the old format either: the first thing asked after an upgrade may
-// well be what the policy remembers.
-const migrations = new WeakMap<PluginSettings, () => Promise<void>>();
-export const migratedFor = (settings: PluginSettings): Promise<void> => migrations.get(settings)?.() ?? Promise.resolve();
-
 /**
  * Rewrite `gate`'s answers in `held` — the STORED document only: a configured string is the installation's to
  * rewrite, and copying it into what is stored would be the seeding *Default plugin settings* rejects — from
@@ -651,28 +628,6 @@ async function rewriteIn(settings: PluginSettings, held: Record<string, unknown>
   return rewritten;
 }
 
-const single = (part: string) => (legacy: string): GateParts => ({ [part]: legacy });
-
-/**
- * The gates core and plugin-api declare, rewritten by the policy core ships with when it first reads its
- * document — their tools are the host's built-ins (`plugin`, `provider`), seeded rather than set up as plugins,
- * so there is no plugin to do it. `tools.overwrite` remembered a tool's name, or `<plugin> *` for any tool from
- * that plugin; every other one, its one part.
- */
-const CORE_GATES: Readonly<Record<string, (legacy: string) => GateParts | undefined>> = {
-  'tools.overwrite':           legacy => legacy.endsWith(' *') ? { plugin: legacy.slice(0, -2) } : { tool: legacy },
-  'tools.robo-submit':         single('session'),
-  'plugin.add':                single('specifier'),
-  'plugin.load':               single('plugin'),
-  'plugin.reload':             single('plugin'),
-  'plugin.remove':             single('plugin'),
-  'plugin.provision-deps':     single('specifier'),
-  'plugin.npm-uninstall':      single('package'),
-  'plugin.remove-provisioned': single('directory'),
-  ...Object.fromEntries(['add', 'add-unverified', 'add-unlisted', 'update', 'update-unverified', 'update-unlisted', 'remove', 'alias']
-    .map(g => [`provider.${g}`, single('profile')])),
-};
-
 /**
  * The policy that reproduces matbot's historical behaviour, generalised from tool names to
  * `(gate, subject)` and given lifetimes: ask, offer standing answers for this turn, this session or always, remember
@@ -690,9 +645,8 @@ const CORE_GATES: Readonly<Record<string, (legacy: string) => GateParts | undefi
  * is delegated to when there is nobody to ask — the one case this policy has nothing to add to, and
  * the capture-and-delegate idiom that makes two gates compose in either load order.
  *
- * `stored` reads the namespace's stored document alone, for the one-off migration of answers written in the
- * unscoped format: read from the stored document, so a configured default is never copied into it. Without
- * it nothing is migrated, and an unscoped stored answer is ignored and warned about like a configured one.
+ * `stored` reads the namespace's stored document alone, so an owner's {@link PermissionGate.migrate} rewrites
+ * what is stored and never copies a configured default into it.
  *
  * `configured` reads the installation's configured answers alone. With both readers, answers are combined
  * scope by scope ({@link AnswerStore}); without either, a stored key replaces the configured one whole.
@@ -705,30 +659,6 @@ export function createDefaultGate(
 ): PermissionGate {
   const standing = answerStore(settings, stored, configured);
   if (stored !== undefined && configured !== undefined) answerStores.set(settings, standing);
-  // Once per principal, settings being partitioned by principal where a backend does that. Awaited by every
-  // read, so nothing decides on a document still in the old format. Removed in 0.6.0. A failure is reported and not retried
-  // per call — the unscoped answers then fall to the warning, which says what to do.
-  const migratedBy = new Map<string, Promise<void>>();
-  const migrated = (): Promise<void> => {
-    if (stored === undefined) return Promise.resolve();
-    const who = principalKey();
-    let done = migratedBy.get(who);
-    if (done === undefined) {
-      done = serialised(async () => {
-        for (const [key, value] of Object.entries(await stored())) {
-          if (!isPolicyOption(key) && isUnscoped(value)) await settings.set(key, { [EVERYWHERE]: value });
-        }
-        // One read: each gate rewrites only its own two keys.
-        const held = await stored();
-        if (Object.values(held).some(v => isScopeMap(v) && Object.values(v).some(a => Array.isArray(a) && a.some(s => typeof s === 'string')))) {
-          for (const [gate, convert] of Object.entries(CORE_GATES)) await rewriteIn(settings, held, gate, convert);
-        }
-      }).catch(e => { console.warn(`[matbot] Could not migrate standing permission answers: ${e instanceof Error ? e.message : String(e)}`); });
-      migratedBy.set(who, done);
-    }
-    return done;
-  };
-  if (stored !== undefined) migrations.set(settings, migrated);
 
   const fallback = (req: PermissionAct): PermissionDecision =>
     req.fallback ? permitted('fallback') : refused('fallback');
@@ -738,7 +668,6 @@ export function createDefaultGate(
     // memory as it stands, so the returned function consults only what was read. The displaced gate's
     // snapshot is taken beside it, so a nothing-stored answer delegates exactly as `decide` does.
     async snapshot(context) {
-      await migrated();
       const [entries, before] = await Promise.all([standing.entries(), previous?.snapshot(context)]);
       const held = new Map([...sessionMemory()].map(([s, keys]) => [s, new Map(keys)]));
       const turn = new Map(turnAnswers(context.turn));
@@ -750,7 +679,6 @@ export function createDefaultGate(
     },
 
     async decide(site, ask, context) {
-      await migrated();
       const req = asked(site, context);
       const keys = [req.gate, denyKey(req.gate)];
       const values = await Promise.all(keys.map(k => standing.get(k)));
@@ -797,7 +725,6 @@ export function createDefaultGate(
       if (named.length === 0) return;
       const names = (s: GateParts | string): boolean => typeof s !== 'string' && named.every(([k, v]) => s[k] === v);
       const without = (answer: StandingAnswer): StandingAnswer => answer.filter(s => !names(s));
-      await migrated();
       await serialised(async () => {
         for (const [key, value] of Object.entries(await standing.entries())) {
           if (!ofGate(key)) continue;
@@ -816,7 +743,6 @@ export function createDefaultGate(
     },
 
     async migrate(gate, convert) {
-      await migrated();
       return serialised(async () => rewriteIn(settings, stored !== undefined ? await stored() : await settings.entries(), gate, convert));
     },
   };

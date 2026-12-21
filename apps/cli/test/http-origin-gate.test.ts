@@ -2,8 +2,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import type { PermissionDecision, PermissionRequest, Session, ToolContext, ToolEvent } from '@matatbread/matbot-core';
-import { VaultImpl, createSession, permitted, refused } from '@matatbread/matbot-core';
+import {
+  type PermissionDecision, type PermissionRequest, type Session, type ToolContext, type ToolEvent, permitted, refused,
+  createSession,
+} from '@matatbread/matbot-plugin-api';
+import { VaultImpl } from '@matatbread/matbot-core';
 import { httpTool } from '../../../plugins/http/src/index.ts';
 
 // A request can carry whatever the conversation holds, so the `http` tool asks before it reaches an origin

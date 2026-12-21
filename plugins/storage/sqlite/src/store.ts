@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import type { Store, StoreQuery, QueryResult, CASResult } from '@matatbread/matbot-plugin-api';
-import { validateQuery, encodeCursor, decodeCursor, type PageState } from '@matatbread/matbot-core/storage-base';
+import { encodeCursor, resolvePage } from '@matatbread/matbot-plugin-api/storage-base';
 import { compileFilter, compileOrderBy, withPatterns, type Sql, type SqlParam } from './query-sql.js';
 
 // A namespace's table is its name verbatim, quoted. Every statement here already wraps the table in
@@ -36,22 +36,7 @@ export function quoteIdent(name: string): string {
  * untrusted input it is — and diverges only where the reference would filter and slice an array.
  */
 export function queryDocs<T>(db: DatabaseSync, source: Sql, q: StoreQuery): QueryResult<T> {
-  validateQuery(q);
-
-  const page: PageState = q.cursor !== undefined
-    ? decodeCursor(q.cursor)
-    : {
-        offset: 0,
-        ...(q.where !== undefined ? { where: q.where } : {}),
-        ...(q.sort  !== undefined ? { sort:  q.sort  } : {}),
-        ...(q.limit !== undefined ? { limit: q.limit } : {}),
-      };
-
-  if (q.cursor !== undefined) validateQuery({
-    ...(page.where !== undefined ? { where: page.where } : {}),
-    ...(page.sort  !== undefined ? { sort:  page.sort  } : {}),
-    ...(page.limit !== undefined ? { limit: page.limit } : {}),
-  });
+  const page = resolvePage(q);
 
   withPatterns(db);
   const where = page.where !== undefined ? compileFilter(page.where, 'v.doc') : { text: '1', params: [] as SqlParam[] };

@@ -3,7 +3,7 @@ import type {
   ProviderAdapter, ProviderConfig, ProviderRegistry, Tool, ToolRegistry, FrontendInfo,
   Store, Session, SystemContextRegistry, KnowledgeIndex, PromptFn, SessionRunner, Usage, HookRegistrar,
   TypeScriptStripper, FunctionRunner, ToolTypeIndex, ToolPresenter, SteeringPolicy, UserContent, PermissionGate,
-  SessionAppender, SessionPrompter, EphemeralRun,
+  SessionAppender, SessionPrompter, EphemeralRun, ExtraPlugins, ProviderAdmin, ToolResultOf,
 } from './types.js';
 import type { Notifications, Notifier } from './notify.js';
 import type { StorageLocation } from './storage-location.js';
@@ -24,10 +24,10 @@ export const PLUGIN_API_VERSION = '0.5';
 
 // ── Sub-runner types ──────────────────────────────────────────────────────────
 
-export interface CompletionRequest {
-  provider:    string;
-  messages:    Message[];
-  system?:     string;
+/** One call to a provider, out of band: no session, no tools, no turn. */
+export type SingleTurnRequest = {
+  provider: string;
+  system?:  string;
   /**
    * Per-call parameter overrides, shallow-merged over the named provider's own `parameters` (request
    * wins). For *transient* model behaviour — a lower `temperature` to classify, `thinking` off for a
@@ -39,29 +39,24 @@ export interface CompletionRequest {
    * the provider profile; a single call's behaviour belongs here.** If the same override appears at
    * every call site of a provider, that is the signal it was a profile all along.
    *
-   * Honoured by both hosts (CLI + web-bundle), which resolve the merge before handing the config to
-   * the adapter; an unrecognised key is the adapter's business, exactly as in a profile.
+   * The machine merges it before handing the config to the adapter; an unrecognised key is the
+   * adapter's business, exactly as in a profile.
    */
   parameters?: Partial<ModelParameters>;
-  signal?:     AbortSignal;
-}
+  signal?:  AbortSignal;
+} & (
+  /** The one user message. A plain string is the common case; a {@link UserContent}[] carries media
+   *  alongside the text, for a one-shot that has to *look* at something. Any `file-ref` arm is passed
+   *  through as-is — a one-shot has no session and no residency window, so the caller resolves bytes
+   *  itself (as the `single_turn` tool's `attach` does) rather than guessing a store. */
+  | { prompt: string | UserContent[]; messages?: never }
+  /** A conversation to answer, as it stands. */
+  | { messages: Message[]; prompt?: never }
+);
 
 export interface CompletionResponse {
   text:  string;
   usage: Usage;
-}
-
-export interface SingleTurnRequest {
-  provider: string;
-  /** The one user message. A plain string is the common case; a {@link UserContent}[] carries media
-   *  alongside the text, for a one-shot that has to *look* at something. Any `file-ref` arm is passed
-   *  through as-is — a one-shot has no session and no residency window, so the caller resolves bytes
-   *  itself (as the `single_turn` tool's `attach` does) rather than the builder guessing a store. */
-  prompt:   string | UserContent[];
-  system?:  string;
-  /** Forwarded verbatim to {@link CompletionRequest.parameters} — same merge, same guidance. */
-  parameters?: Partial<ModelParameters>;
-  signal?:  AbortSignal;
 }
 
 // ── Plugin settings ───────────────────────────────────────────────────────────
@@ -173,8 +168,7 @@ export interface PluginSelf {
  */
 export interface MatbotServices {
   readonly StorageBackend?: StorageBackend | undefined;
-  /** The file area of the `StorageBackend` in force — the same object as {@link MatbotRuntime.files}, which
-   *  core keeps so. Derived: it changes when the backend does, and is never registered on its own, since
+  /** The file area of the `StorageBackend` in force. Derived: it changes when the backend does, and is never registered on its own, since
    *  files and documents are one system of record. Name a file store's implementation
    *  `ImplementationOf<'FileStore'>`. */
   readonly FileStore: FileStore;
@@ -264,18 +258,12 @@ export type ImplementationOf<K extends keyof MatbotServices> = K extends keyof C
 export type MatbotMachine = MatbotServices & MatbotRuntime;
 
 /**
- * The fixed runtime — microcode, not a service: the agentic loop's primitives (`complete`,
+ * The fixed runtime — microcode, not a service: the agentic loop's primitives (`singleTurn`,
  * `createStore`), the registries you mutate but never swap wholesale (`hooks`, `tools`,
  * `systemContext`, `providers`), plugin lifecycle, and the registry API itself. Not augmentable, not registerable.
  */
 export interface MatbotRuntime {
-  complete(req: CompletionRequest): Promise<CompletionResponse>;
-
-  /**
-   * Thin convenience over {@link complete}: send a single `prompt` (and optional `system`) to a
-   * named provider and get the response, hiding the otherwise-mandatory and meaningless `Message`
-   * fields (id/traceId/createdAt) that an out-of-band one-shot call has no use for.
-   */
+  /** Send a `prompt`, or `messages`, to a named provider and get its answer: no session, no tools. */
   singleTurn(req: SingleTurnRequest): Promise<CompletionResponse>;
 
   /** The calling plugin's own settings store. Scoped to the plugin — it cannot reach another's. */
@@ -301,6 +289,15 @@ export interface MatbotRuntime {
    * Resolves `true` if a plugin was resident and unloaded, `false` if there was nothing to unload.
    */
   unloadPlugin(specifier: string): Promise<boolean>;
+
+  /** The plugins loaded now, in load order. */
+  plugins(): readonly MatbotPlugin[];
+
+  /** Core's `plugin` tool over `extras`, the host's list of plugins added at run time. A plugin keeping that
+   *  list somewhere of its own (google-drive) registers one over it, in place of the host's. */
+  createPluginTool(extras: ExtraPlugins): Tool<ToolResultOf<'plugin'>>;
+  /** Core's `provider` tool over `admin`, where a host keeps its provider profiles; as for the plugin tool. */
+  createProviderTool(admin: ProviderAdmin): Tool<ToolResultOf<'provider'>>;
 
   /**
    * Create (or retrieve a cached) typed store for the given namespace.
@@ -335,22 +332,19 @@ export interface MatbotRuntime {
    *   'KnowledgeIndex' — replaces the active KnowledgeIndex, draining entries from the old one.
    *   'Vault' — replaces the active vault backend and re-points the capture-safe vault proxy, so
    *             references to `services.Vault` / `ctx.vault` keep resolving to the live impl.
-   * All other keys store the value in a per-plugin service registry accessible via get().
+   * All other keys store the value in a per-plugin service registry, read back as a member.
    *
    * Third-party plugins advertise novel services by augmenting MatbotServices:
    *
    *   declare module '@matatbread/matbot-plugin-api' {
-   *     interface MatbotServices { memory?: MemoryManager; }
+   *     interface MatbotServices { MemoryManager?: MemoryManager; }
    *   }
    *
-   * Then register and retrieve with full type safety:
-   *   await services.register('memory', new MemoryManagerImpl(store));
-   *   const mem = services.get('memory'); // MemoryManager | undefined
+   * Then register and read it as a member, with full type safety:
+   *   await services.register('MemoryManager', new MemoryManagerImpl(store));
+   *   const mem = services.MemoryManager; // MemoryManager | undefined
    */
   register<K extends RegistrableKey>(key: K, value: ImplementationOf<K>): Promise<void>;
-
-  /** Look up a service registered under a MatbotServices key via register(). */
-  get<K extends keyof MatbotServices>(key: K): MatbotServices[K] | undefined;
 
   /**
    * Declare the calling plugin as a frontend. Being a frontend is an action taken in setup(),
@@ -393,8 +387,12 @@ export interface MatbotRuntime {
   // permission policy (`PermissionContext.transient`), which offers no session lifetime there. Leave it off for a
   // run that works under a session id that does come back (a sub-turn runs under its caller's).
   ephemeral?(opts?: { appender?: SessionAppender; transient?: true }): EphemeralRun;
-  /** The same object as {@link MatbotServices.FileStore}, by its earlier role name. */
-  readonly files?:          FileStore;
+  /**
+   * Run `flush` at the next quiescent edge: the next moment nothing holds the machine. A plugin that has
+   * something to do after the current operation (a store edit the running turn would otherwise write
+   * over) wants this. Returns an unregister fn, which `flush` is also passed.
+   */
+  onContextQuiesce(flush: Quiescer): () => void;
   readonly hooks:           HookRegistrar;
   readonly tools:           ToolRegistry;
   readonly systemContext:   SystemContextRegistry;
@@ -689,4 +687,17 @@ export interface MatbotPlugin extends MatbotPluginSpec {
   // in the browser). Absent ⇒ couldn't be read (no package.json, or a remote whose version isn't baked).
   // Loader-established provenance, like `name`/`matbotRuntime` — not the author's to declare.
   readonly version?: string;
+  /** Each tool contract this plugin's source declares, by tool name, where the host has no compiler to
+   *  read them with: a browser host reads them as it strips a fetched plugin, or a bundle's build bakes
+   *  them. A browser ToolTypeIndex reads them here. Host-stamped, like `resolvedUrl`. */
+  readonly toolContracts?: Readonly<Record<string, { params: string; result: string }>>;
 }
+
+/**
+ * A machine-update flush. Returning a promise makes the edge *wait*: the deferred work is no longer
+ * merely started at the edge but finished before the machine is handed to whoever asked to be
+ * quiesced first. That matters for work that reads and rewrites a document the
+ * next operation is about to read — a store edge deferred out of a turn lands in the window before
+ * the next turn takes its copy, or not at all.
+ */
+export type Quiescer = (unregister: () => void) => void | Promise<void>;

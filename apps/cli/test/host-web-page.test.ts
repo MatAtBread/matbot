@@ -29,8 +29,9 @@ const sucraseRoot = dirname(createRequire(import.meta.resolve('@matatbread/matbo
 const page = `<!doctype html><html><head>
 <script src="/matbot-host-web.js"></script>
 <script type="module">
-import { assembleMachine, ProviderRegistryImpl, VaultImpl, invokeTool, toolResult, createSession } from '@matatbread/matbot-core';
-import { MemoryStorageBackend } from '@matatbread/matbot-core/storage-base';
+import { assembleMachine, ProviderRegistryImpl, VaultImpl } from '@matatbread/matbot-core';
+import { createSession, invokeTool, toolResult } from '@matatbread/matbot-plugin-api';
+import { MemoryStorageBackend } from '@matatbread/matbot-plugin-api/storage-base';
 import { createHost, installCarriers } from '@matatbread/matbot-host-web';
 try {
   installCarriers();

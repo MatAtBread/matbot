@@ -1,10 +1,14 @@
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { makePluginSettings, installSettingsNotifier, installSettingsDefaults, createNotifier,
-         slugSettingsNamespace, ItemChangeKind, runAs, installPrincipalCarrier,
-         SETTINGS_NAMESPACE } from '@matatbread/matbot-core';
-import type { CASResult, Notification, Notifier, Store, SettingsDoc } from '@matatbread/matbot-core';
-import { createAlsPrincipalCarrier } from '@matatbread/matbot-host-node';
+import { makePluginSettings, type SettingsDoc } from '@matatbread/matbot-core';
+import {
+  installSettingsNotifier, installSettingsDefaults, slugSettingsNamespace, SETTINGS_NAMESPACE,
+} from '../../../core/src/settings.js';
+import {
+  createNotifier, ItemChangeKind, runAs, installPrincipalCarrier, type CASResult, type Notification, type Notifier,
+  type Store,
+} from '@matatbread/matbot-plugin-api';
+import { createAlsPrincipalCarrier } from '../../../host-node/src/principal-als.js';
 
 installPrincipalCarrier(createAlsPrincipalCarrier());
 

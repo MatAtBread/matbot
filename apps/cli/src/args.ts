@@ -1,9 +1,9 @@
-import type { Principal }   from '@matatbread/matbot-core';
+import type { Principal } from '@matatbread/matbot-plugin-api';
 import { systemPrincipal } from '@matatbread/matbot-core';
 import process             from 'node:process';
 import type { MatbotConfig } from './config.js';
 import { versionBanner }   from './banner.js';
-import { findDuplicateSingletons, describeDuplicateSingleton } from './plugins/singletons.js';
+import { findDuplicateSingletons, describeDuplicateSingleton } from '@matatbread/matbot-host-node';
 
 export interface CliOpts {
   provider?:   string;

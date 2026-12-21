@@ -1,15 +1,13 @@
-import type {
-  Session, Message, MessageContent, ModelContent, Usage, UsageSite, ProviderMeta, TruncatedToolResult,
-  TurnEvent, RunConfig, ProviderAdapter, ProviderConfig,
-  Tool, ToolRegistry, ToolContext, Store, FileStore, SystemContextRegistry, Vault, PromptFn,
-  PermissionGate, FailureClass,
-} from './types.js';
-import type { MatbotPlugin } from './plugin.js';
-import type { ToolPresenter, SessionAppender, TurnToolSource, DeferredScreen } from '@matatbread/matbot-plugin-api';
-import { recordSpan, recordUsage, withUsageSite, scopeIterable, callFrame, callFramesOf } from '@matatbread/matbot-plugin-api/host';
+import {
+  type Session, type Message, type MessageContent, type ModelContent, type Usage, type UsageSite, type ProviderMeta,
+  type TruncatedToolResult, type TurnEvent, type RunConfig, type ProviderAdapter, type ProviderConfig, type Tool,
+  type ToolRegistry, type ToolContext, type Store, type FileStore, type SystemContextRegistry, type Vault,
+  type PromptFn, type PermissionGate, type FailureClass, type MatbotPlugin, callFrame, callFramesOf, scopeIterator,
+  type ToolPresenter, type SessionAppender, type TurnToolSource, type DeferredScreen, foldOntoUserTurn, bindPluginOps,
+  bindGate, defaultingPrompt, failureOf, isRoboSubmit, withSenderShown, appendMessage, createMessage,
+} from '@matatbread/matbot-plugin-api';
+import { recordSpan, recordUsage, withUsageSite } from './machine/usage-context.js';
 import { HookRegistry } from './hooks.js';
-import { appendMessage, createMessage } from './session.js';
-import { foldOntoUserTurn, bindPluginOps, bindGate, defaultingPrompt, failureOf, isRoboSubmit, withSenderShown } from '@matatbread/matbot-plugin-api';
 import { addUsage } from './usage.js';
 import { promptRecorder } from './prompt-record.js';
 import { MEDIA_RESIDENCY_BYTES, resolveSessionMedia, withAttachmentsShown, withdrawMedia } from './media.js';
@@ -19,10 +17,10 @@ import { MEDIA_RESIDENCY_BYTES, resolveSessionMedia, withAttachmentsShown, withd
 // context, losing any scope entered around the loop body. Scoping each `next()` instead means the
 // tool's body — and anything it kicks off while running — always resumes under its own site.
 //
-// `scopeIterable` is the per-pull wrap `runAs` also uses for the principal. It wraps the iterator rather
+// `scopeIterator` is the per-pull wrap `runAs` also uses for the principal. It wraps the iterator rather
 // than replacing it, so a class-based tool iterator keeps its own members, prototype and `instanceof`.
 const siteScoped = <T>(site: UsageSite, src: AsyncIterable<T>): AsyncIterable<T> =>
-  scopeIterable(src, f => withUsageSite(site, f));
+  ({ [Symbol.asyncIterator]: () => scopeIterator(src[Symbol.asyncIterator](), f => withUsageSite(site, f)) });
 
 // Creator of the marker recording that a provider cut a response short. Marker-role, so it is durable
 // and visible to a reader while elided from every submission: the model's own text is already truncated
@@ -51,19 +49,6 @@ export const errorText = (e: unknown): string => {
   return `${String(e)} (${why})`;
 };
 const safeJson = (v: unknown): string => { try { return JSON.stringify(v); } catch { return String(v); } };
-
-// A failure's class in words, for a reader that gets only the text — a model that delegated the work. It
-// says what happened and leaves the decision to that reader; unclassified is said too, since silence would
-// read as "nothing to add" rather than "nobody said".
-export function withFailureNote(text: string, failure: FailureClass | undefined): string {
-  switch (failure) {
-    case 'unavailable': return `${text} [temporary: the same request may work if tried again later]`;
-    case 'denied':      return `${text} [refused: trying again will not change this]`;
-    case 'invalid':     return `${text} [the request itself is wrong: trying it again unchanged will not help]`;
-    case undefined:     return `${text} [not classified: nothing said whether trying again could help]`;
-    default:            return text;
-  }
-}
 
 /** How long a tool executor may keep the turn alive AFTER the turn was aborted, before the runner stops
  *  reading it. An abort must abort: any executor can fail to end — a child process whose stdout was

@@ -1,6 +1,6 @@
-import { assembleMachine, ProviderRegistryImpl, VaultImpl, createSession } from '@matatbread/matbot-core';
-import type { Principal } from '@matatbread/matbot-core';
-import { MemoryStorageBackend } from '@matatbread/matbot-core/storage-base';
+import { assembleMachine, ProviderRegistryImpl, VaultImpl } from '@matatbread/matbot-core';
+import { createSession, type Principal } from '@matatbread/matbot-plugin-api';
+import { MemoryStorageBackend } from '@matatbread/matbot-plugin-api/storage-base';
 import { createHost, installCarriers } from '@matatbread/matbot-host-node';
 
 const me: Principal = { id: 'me', type: 'user' };

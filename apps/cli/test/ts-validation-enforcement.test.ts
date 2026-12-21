@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import type { MatbotMachine, Hook } from '@matatbread/matbot-plugin-api';
-import { ItemChangeKind, runAs, installPrincipalCarrier } from '@matatbread/matbot-core';
-import { createAlsPrincipalCarrier } from '@matatbread/matbot-host-node';
+import {
+  type MatbotMachine, type Hook, ItemChangeKind, runAs, installPrincipalCarrier,
+} from '@matatbread/matbot-plugin-api';
+import { createAlsPrincipalCarrier } from '../../../host-node/src/principal-als.js';
 
 installPrincipalCarrier(createAlsPrincipalCarrier());
 import type { ToolValidator } from '@matatbread/matbot-tool-types';
@@ -56,6 +57,7 @@ function harness(opts: {
   };
 
   const services = {
+    plugins: () => [],
     // The plugin compares an announcement's `key` against its own name, so the harness must have one.
     self: { name: PLUGIN_NAME, specifier: PLUGIN_NAME },
     settings: () => ({

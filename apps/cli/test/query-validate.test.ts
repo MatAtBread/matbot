@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { validateQuery, executeQuery } from '@matatbread/matbot-core/storage-base';
-import { StoreQueryError } from '@matatbread/matbot-core';
+import { validateQuery, executeQuery } from '@matatbread/matbot-plugin-api/storage-base';
+import { StoreQueryError } from '@matatbread/matbot-plugin-api';
 
 // Regression guard for the silently-permissive query envelope. The store query grammar puts the
 // filter clause under `where`; LLMs (fed the grammar in every tool-store description) still reach

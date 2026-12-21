@@ -1,13 +1,18 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createSessionRunner, createSession, installPrincipalCarrier, installUsageCarrier, HookRegistry, onContextQuiesce, quiesced } from '@matatbread/matbot-core';
-import type {
-  Session, Store, Tool, ToolRegistry, ProviderAdapter, ProviderConfig, CompletionEvent,
-  Message, PipelineEvent, Principal, MessageContent, FileStore, FileFilter, FileHandle, MimeType,
-} from '@matatbread/matbot-core';
-import { MemoryFileStore, queryByListing } from '@matatbread/matbot-core/storage-base';
-import { createAlsPrincipalCarrier } from '@matatbread/matbot-host-node';
-import { createAlsUsageCarrier } from '@matatbread/matbot-host-node';
+import { installUsageCarrier } from '@matatbread/matbot-core';
+import { createSessionRunner } from '../../../core/src/session-runner.js';
+import { HookRegistry } from '../../../core/src/hooks.js';
+import { onContextQuiesce, quiesced } from '../../../core/src/machine/context-switch.js';
+import {
+  createSession, installPrincipalCarrier, type Session, type Store, type Tool, type ToolRegistry, type ProviderAdapter,
+  type ProviderConfig, type CompletionEvent, type Message, type PipelineEvent, type Principal, type MessageContent,
+  type FileStore, type FileHandle, type MimeType,
+} from '@matatbread/matbot-plugin-api';
+import { MemoryFileStore } from '@matatbread/matbot-plugin-api/storage-base';
+import { queryByListing } from '../../../core/src/storage/query-by-listing.js';
+import { createAlsPrincipalCarrier } from '../../../host-node/src/principal-als.js';
+import { createAlsUsageCarrier } from '../../../host-node/src/usage-als.js';
 
 installPrincipalCarrier(createAlsPrincipalCarrier());
 installUsageCarrier(createAlsUsageCarrier());
@@ -490,9 +495,9 @@ test('a stop that lands while a parallel turn is being submitted stops it', { ti
   // a parallel turn already registered is its nested submission's.
   class StoppingAtSubmission extends MemoryFileStore implements FileStore {
     query: FileStore['query'] = q => queryByListing(this, q);
-    override list(filter?: FileFilter): AsyncIterable<FileHandle> {
+    override list(): AsyncIterable<FileHandle> {
       if (!fired && runner.status(sid).parallel > 0) { fired = true; runner.abort(sid); }
-      return super.list(filter);
+      return super.list();
     }
   }
   const t = setup(Promise.resolve(), undefined, undefined, new StoppingAtSubmission());

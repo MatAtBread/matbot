@@ -1,8 +1,9 @@
-import type {
-  MatbotPluginSpec, MatbotMachine, Principal, Session, FileHandle, Message, Marker, SessionRunner, SessionWrite,
-  ToolExecutor, ToolContract, ToolContext, NoParams, ToolResultOf, UserContent, MimeType,
+import {
+  type MatbotPluginSpec, type MatbotMachine, type Principal, type Session, type FileHandle, type Message, type Marker,
+  type SessionRunner, type SessionWrite, type ToolExecutor, type ToolContract, type ToolContext, type NoParams,
+  type ToolResultOf, type UserContent, type MimeType, PLUGIN_API_VERSION, isMediaRejectedError, encodeBase64,
+  SessionAppendKind, lastActivityAt, refusalMessage, describeProviders, isProviderAlias, runAs, createSession,
 } from '@matatbread/matbot-plugin-api';
-import { PLUGIN_API_VERSION, isMediaRejectedError, encodeBase64, SessionAppendKind, lastActivityAt, refusalMessage, migrateGateSubjects, describeProviders, isProviderAlias } from '@matatbread/matbot-plugin-api';
 
 declare module '@matatbread/matbot-plugin-api' {
   interface ToolContracts {
@@ -23,9 +24,6 @@ declare module '@matatbread/matbot-plugin-api' {
     'telegram_open_door.open': { door: string };
   }
 }
-import {
-  createSession, runAs,
-} from '@matatbread/matbot-core';
 import { downloadFile, getUpdates, sendChatAction, sendFile, sendMessage, TELEGRAM_UPLOAD_LIMIT } from './bot.js';
 import type { TelegramMessage } from './bot.js';
 import { createPrompter } from './prompt.js';
@@ -381,7 +379,7 @@ export const plugin: MatbotPluginSpec = {
           // Resolved BEFORE anything is sent, and by id or name because the model holds whichever the
           // tool that produced the file handed back. A name that resolves to nothing is an error, not a
           // silent text-only send: the attachment is usually the point of the notification.
-          const store   = servicesRef?.files;
+          const store   = servicesRef?.FileStore;
           const handles: FileHandle[] = [];
           for (const ref of files ?? []) {
             const handle = store === undefined ? null : (await store.get(ref) ?? await store.getByName(ref));
@@ -459,7 +457,6 @@ export const plugin: MatbotPluginSpec = {
   ],
 
   async setup(services: MatbotMachine) {
-    await migrateGateSubjects(services.PermissionGate, services.settings(), { 'telegram_open_door.open': legacy => ({ door: legacy }) });
     let botToken: string;
     try {
       botToken = await services.Vault.resolve('${TELEGRAM_API_KEY}');

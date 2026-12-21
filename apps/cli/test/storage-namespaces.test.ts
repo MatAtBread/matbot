@@ -3,13 +3,12 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm, mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { CachingStorageBackend } from '@matatbread/matbot-core/storage-base';
-import { installPrincipalCarrier, runAs } from '@matatbread/matbot-core';
-import type { StorageBackend } from '@matatbread/matbot-plugin-api';
+import { CachingStorageBackend } from '@matatbread/matbot-plugin-api/storage-base';
+import { installPrincipalCarrier, runAs, type StorageBackend } from '@matatbread/matbot-plugin-api';
 import { FilesystemStorageBackend } from '../../../plugins/storage/filesystem/src/backend.ts';
 import { SQLiteStorageBackend }     from '../../../plugins/storage/sqlite/src/backend.ts';
 import { ProfilesStorageBackend }   from '../../../plugins/storage/profiles/src/backend.ts';
-import { createAlsPrincipalCarrier } from '@matatbread/matbot-host-node';
+import { createAlsPrincipalCarrier } from '../../../host-node/src/principal-als.js';
 
 // `StorageBackend.createStore` is addressed BY name, so a backend could only ever be read by a caller
 // that already knew what to ask for. `namespaces()` is what makes one traversable — copying a backend

@@ -199,7 +199,7 @@ interface Link {
   panel:  string;
   text?:  string;
   id?:    string;                // a placeholder: select this item in the target
-  where?: Record<Path, string>;  // target path → placeholder: show the target filtered
+  where?: Cond;                  // show the target's rows this holds of
 }
 ```
 
@@ -236,8 +236,8 @@ expressions. A missing key resolves to undefined. Arrays appear only at `rows`.
 
 ### Cond
 
-A condition is a store query's `Filter` (plugin-api's `store-query.ts`), tested against the row by core's
-own evaluator, with the same meaning it has in a `where`. Comparisons are type-strict, null and a missing
+A condition is a store query's `Filter` (plugin-api's `store-query.ts`), tested against the row by plugin-api's
+own evaluator, with the same meaning it has in a store query's `where`. Comparisons are type-strict, null and a missing
 value are one state that only `exists` tests, and a `field` is one key, or an array of keys for a nested one.
 
 | Wanted | Condition |
@@ -273,7 +273,10 @@ depends on the row is two fields with opposite conditions, one with the style an
   element, is replaced, keeping the value's type (`$visible` and `$rows` become arrays). Nothing is interpolated into a longer string.
 - **In a prompt** tokens are interpolated, each value inserted as a JSON string literal: a stored name is
   data from storage that others may have written, and quoting keeps it from reading as an instruction.
-- **In `Link`** placeholders resolve against the source row; `where` keys are paths in the target's rows.
+- **In `Link`** placeholders resolve against the source row, and a `where`'s fields are paths in the target's
+  rows: `{ op: 'eq', field: 'gate', value: '$row.gate' }` shows the target's rows with this row's gate. A row
+  with no value for a placeholder its `where` uses has no link. The `where` a view carries back to `view` and
+  `run` is resolved: its values are values, and a `$` in one is not a placeholder.
 - **In `choices: { call }`** the call is made when the verb is shown, before any input is answered, so its
   params may use the verb's placeholders but `$input`. One call per distinct params, however many rows ask it.
 

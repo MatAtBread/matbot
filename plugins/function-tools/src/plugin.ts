@@ -8,7 +8,6 @@ import { DEFINITION_INVALID, DefinitionError, parseSignature, paramsSchema, unwr
 import { parsePackage, buildPackageFn, exportFn, type ParsedPackage } from './package.js';
 import { MARKER_CREATOR, sessionFunctions, turnContracts, sessionTypes, shadowMessage, type SessionFunctionMarker, type SessionFunctionRecord, type SessionFunctionRow } from './session.js';
 import { Grants, carriedNote, sessionGrants } from './grants.js';
-import { definitionsOf, migrateGrants } from './migrate.js';
 
 const PLUGIN_NAME       = 'function-tools';
 const NAMESPACE         = 'functions';
@@ -1222,8 +1221,6 @@ export function createFunctionToolsPlugin(): MatbotPluginSpec {
     async setup(services) {
       const functionDocs = services.createStore<FunctionDoc>(NAMESPACE);
       const packageDocs  = services.createStore<PackageDoc>(PACKAGE_NAMESPACE);
-      await migrateGrants(services, services.settings(), async () =>
-        definitionsOf((await functionDocs.query({ immutable: true })).items, (await packageDocs.query({ immutable: true })).items));
       const grants = new Grants(services);
       const fns = new FunctionStore(services, functionDocs, grants);
       store = fns;

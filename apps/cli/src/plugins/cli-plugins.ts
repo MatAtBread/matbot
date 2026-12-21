@@ -1,4 +1,4 @@
-import type { ExtraPlugins, PluginInstall, PluginRefetch, ToolContext } from '@matatbread/matbot-core';
+import type { ExtraPlugins, PluginInstall, PluginRefetch, ToolContext } from '@matatbread/matbot-plugin-api';
 import { readFile, access } from 'node:fs/promises';
 import { fileURLToPath }    from 'node:url';
 import path                 from 'node:path';
@@ -10,9 +10,8 @@ import { planProvision, applyProvision, discardProvision, removeProvisioned, loc
 import { writeInstallRecord, readInstallRecord, dropInstallRecord, declaredDependencies, isPackageName,
          type InstallRecord } from './install-record.js';
 import { readPluginsList, addPluginEntry, removePluginEntry, otherRemotes } from './config-entries.js';
-import { fingerprintDir, loadedFingerprint, pluginFingerprint, forgetLoaded } from './fingerprint.js';
-import { findDuplicateSingletons } from './singletons.js';
-import { nameFromSpecifier, normalizeRuntimes } from './identity.js';
+import { fingerprintDir, loadedFingerprint, pluginFingerprint, forgetLoaded } from '@matatbread/matbot-host-node/fetch';
+import { findDuplicateSingletons, normalizeRuntimes, readPluginMeta } from '@matatbread/matbot-host-node';
 import { discoverPlugins } from './discover.js';
 
 /**
@@ -188,7 +187,7 @@ async function prepareInstall(specifier: string, configPath: string): Promise<Pl
       }
       packageManager = await detectPackageManager(projectDir);
     }
-    const refusal = runtimeRefusal(pkg, normalizeRuntimes(manifest['matbotRuntime']));
+    const refusal = runtimeRefusal(pkg, normalizeRuntimes(manifest['matbotRuntime'], pkg));
     if (refusal !== undefined) return { refused: refusal };
     const d = manifest['description'];
     if (typeof d === 'string') description = d;
@@ -201,7 +200,7 @@ async function prepareInstall(specifier: string, configPath: string): Promise<Pl
   // the directory approved.
   if (classified.kind === 'local') {
     description = await pkgDescriptionFromSpecifier(classified.dir, projectDir);
-    name = await nameFromSpecifier(classified.dir, projectDir);
+    name = (await readPluginMeta(classified.dir, projectDir)).name;
     const named = await canonicalLocalSpecifier(classified.dir, projectDir);
     if (named !== undefined) entry = named;
   }
@@ -359,7 +358,7 @@ async function* uninstall(entry: string, configPath: string, ctx: ToolContext): 
       }
     }
   } else {
-    const pkgName = await nameFromSpecifier(entry, projectDir);
+    const pkgName = (await readPluginMeta(entry, projectDir)).name;
     if (pkgName !== undefined && (await declaredDependencies(projectDir))?.has(pkgName) === true) {
       yield `"${pkgName}" stays in package.json: no record says \`plugin add\` installed it, so it is the project's to ` +
             `remove (\`${await detectPackageManager(projectDir)} remove ${pkgName}\`).`;

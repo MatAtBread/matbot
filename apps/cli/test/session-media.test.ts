@@ -1,16 +1,19 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { installUsageCarrier } from '@matatbread/matbot-core';
+import { createSessionRunner } from '../../../core/src/session-runner.js';
+import { HookRegistry } from '../../../core/src/hooks.js';
 import {
-  createSessionRunner, createSession, installPrincipalCarrier, installUsageCarrier, HookRegistry,
-  isMediaRejectedError, MEDIA_NAMESPACE, MAX_MEDIA_BYTES_PER_FILE, MEDIA_RESIDENCY_BYTES,
-  MAX_MEDIA_BYTES_PER_SESSION, TEXT_INLINE_BYTES, withFailure,
-} from '@matatbread/matbot-core';
-import type {
-  Session, Store, FileStore, FileHandle, FileFilter, ProviderAdapter, ProviderConfig,
-  CompletionEvent, PipelineEvent, Principal, Message, MessageContent, MimeType, UserContent,
-} from '@matatbread/matbot-core';
-import { createAlsPrincipalCarrier } from '@matatbread/matbot-host-node';
-import { createAlsUsageCarrier } from '@matatbread/matbot-host-node';
+  MEDIA_NAMESPACE, MAX_MEDIA_BYTES_PER_FILE, MEDIA_RESIDENCY_BYTES, MAX_MEDIA_BYTES_PER_SESSION, TEXT_INLINE_BYTES,
+} from '../../../core/src/media.js';
+import {
+  createSession, installPrincipalCarrier, isMediaRejectedError, withFailure, type Session, type Store, type FileStore,
+  type FileHandle, type ProviderAdapter, type ProviderConfig, type CompletionEvent,
+  type PipelineEvent, type Principal, type Message, type MessageContent, type MimeType, type UserContent,
+} from '@matatbread/matbot-plugin-api';
+import { queryByListing } from '../../../core/src/storage/query-by-listing.js';
+import { createAlsPrincipalCarrier } from '../../../host-node/src/principal-als.js';
+import { createAlsUsageCarrier } from '../../../host-node/src/usage-als.js';
 
 installPrincipalCarrier(createAlsPrincipalCarrier());
 installUsageCarrier(createAlsUsageCarrier());
@@ -62,15 +65,10 @@ function memFileStore(): FileStore & { held: Map<string, Held> } {
     async get(id)  { const h = held.get(id); return h ? handle(h) : null; },
     async getByName(name) { const h = held.get(name); return h ? handle(h) : null; },
     async delete(id) { held.delete(id); },
-    async *list(filter?: FileFilter) {
-      for (const h of held.values()) {
-        if (filter?.sessionId && h.meta.sessionId !== filter.sessionId) continue;
-        // Honoured as every real store honours it. The fixture used to ignore `namespace`, which is why
-        // the quota reading below could count a workspace file and nothing noticed.
-        if (filter?.namespace && h.meta.namespace !== filter.namespace) continue;
-        yield handle(h);
-      }
+    async *list() {
+      for (const h of held.values()) yield handle(h);
     },
+    query(q) { return queryByListing(this, q); },
     async putTemp() { throw new Error('putTemp unused'); },
   };
 }

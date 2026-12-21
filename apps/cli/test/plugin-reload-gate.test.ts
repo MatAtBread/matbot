@@ -4,9 +4,10 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import http from 'node:http';
-import { createPluginTool, type ToolContext, type ToolEvent } from '@matatbread/matbot-core';
+import { createPluginTool } from '@matatbread/matbot-core';
+import type { ToolContext, ToolEvent } from '@matatbread/matbot-plugin-api';
 import { cliPlugins } from '../src/plugins/cli-plugins.js';
-import { pluginFingerprint, recordLoaded } from '../src/plugins/fingerprint.js';
+import { pluginFingerprint, recordLoaded } from '@matatbread/matbot-host-node/fetch';
 import { hostDirName } from '../../../host-node/src/fetch/cache-layout.js';
 
 // A reload imports whatever is on disk now, or freshly fetched upstream — and the model can change both. So

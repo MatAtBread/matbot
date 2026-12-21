@@ -1,8 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { stripTypeScriptTypes } from 'node:module';
-import { HookRegistry, readOnlyError } from '@matatbread/matbot-core';
-import type { MatbotMachine, Tool, ToolContext, ToolEvent, ToolTypeIndex } from '@matatbread/matbot-core';
+import { HookRegistry } from '../../../core/src/hooks.js';
+import {
+  readOnlyError, type MatbotMachine, type Tool, type ToolContext, type ToolEvent, type ToolTypeIndex,
+} from '@matatbread/matbot-plugin-api';
 import { createFunctionToolsPlugin } from '@matatbread/matbot-function-tools';
 
 // What function-tools may do to the tool registry: only ever replace or remove a tool it put there, and

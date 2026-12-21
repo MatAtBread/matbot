@@ -150,12 +150,14 @@ test('an origin that never answers fails the import instead of freezing the proc
     writeFileSync(join(hostDir, '.origin'), 'http:');
     writeFileSync(join(hostDir, 'p', 'index.ts'), `export * from './stalled.js';\n`);
     const layout = pathToFileURL(join(import.meta.dirname, '..', '..', '..', 'host-node', 'src', 'fetch', 'cache-layout.js')).href;
+    const loader = pathToFileURL(join(import.meta.dirname, '..', '..', '..', 'host-node', 'src', 'fetch', 'remote-loader.js')).href;
     const importer = `(await import(${JSON.stringify(layout)})).rememberCacheRoot(${JSON.stringify(join(dir, '.plugins'))});` +
+      `(await import(${JSON.stringify(loader)})).setFetchTimeout(300);` +
       `await import(${JSON.stringify(pathToFileURL(join(hostDir, 'p', 'index.ts')).href)})` +
       `.then(() => console.log('loaded'), e => console.log(e.code, e.message));`;
     const run = await execFileP(process.execPath,
       ['--import', pathToFileURL(join(import.meta.dirname, '..', 'register.js')).href, '--input-type=module', '-e', importer],
-      { env: { ...process.env, MATBOT_FETCH_TIMEOUT_MS: '300' }, timeout: 20_000 });
+      { timeout: 20_000 });
     assert.match(run.stdout, /^ERR_MODULE_NOT_FOUND Cannot fetch "\.\/stalled\.js" .*no answer within 300 ms/);
   } finally {
     for (const res of held) res.destroy();

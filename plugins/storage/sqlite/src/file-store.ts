@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import { checkedFileId } from '@matatbread/matbot-plugin-api';
-import type { ImplementationOf, FileHandle, FileMetaData, FileFilter, FilePutOptions, MimeType, QueryResult, StoreQuery } from '@matatbread/matbot-plugin-api';
+import type { ImplementationOf, FileHandle, FileMetaData, FilePutOptions, MimeType, QueryResult, StoreQuery } from '@matatbread/matbot-plugin-api';
 import type { SqlParam } from './query-sql.js';
 import { queryDocs } from './store.js';
 
@@ -120,15 +120,10 @@ export class SQLiteFileStore implements ImplementationOf<'FileStore'> {
     this.db.prepare(`DELETE FROM ${this.tbl} WHERE ${this.scope} AND id = ?`).run(...this.scoped, id);
   }
 
-  async *list(filter?: FileFilter): AsyncIterable<FileHandle> {
+  async *list(): AsyncIterable<FileHandle> {
     const rows = this.db.prepare(this.select()).all(...this.scoped) as unknown as MetaRow[];
     for (const row of rows) {
       const h = this.buildHandle(row);
-      if (filter?.namespace     !== undefined && h.namespace  !== filter.namespace)       continue;
-      if (filter?.sessionId     !== undefined && h.sessionId  !== filter.sessionId)       continue;
-      if (filter?.mimeType      !== undefined && !h.mimeType.startsWith(filter.mimeType)) continue;
-      if (filter?.createdAfter  !== undefined && h.createdAt  <  filter.createdAfter)     continue;
-      if (filter?.createdBefore !== undefined && h.createdAt  >  filter.createdBefore)    continue;
       yield h;
     }
   }

@@ -1,8 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createSession, installPrincipalCarrier, SessionAppendKind } from '@matatbread/matbot-core';
-import type { MatbotMachine, Message, Notification, PluginSettings, Session, Store, Tool, ToolContext } from '@matatbread/matbot-plugin-api';
-import { createAlsPrincipalCarrier } from '@matatbread/matbot-host-node';
+import {
+  createSession, installPrincipalCarrier, SessionAppendKind, type MatbotMachine, type Message, type Notification,
+  type PluginSettings, type Session, type Store, type Tool, type ToolContext,
+} from '@matatbread/matbot-plugin-api';
+import { createAlsPrincipalCarrier } from '../../../host-node/src/principal-als.js';
 import { plugin as telegram } from '../../../plugins/frontend/telegram/src/plugin.ts';
 
 installPrincipalCarrier(createAlsPrincipalCarrier());

@@ -1,9 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { runAs, installPrincipalCarrier } from '@matatbread/matbot-core';
-import { executeQuery } from '@matatbread/matbot-core/storage-base';
-import type { MatbotMachine, Store, Tool, ToolContext } from '@matatbread/matbot-plugin-api';
-import { createAlsPrincipalCarrier } from '@matatbread/matbot-host-node';
+import {
+  runAs, installPrincipalCarrier, type MatbotMachine, type Store, type Tool, type ToolContext,
+} from '@matatbread/matbot-plugin-api';
+import { executeQuery } from '@matatbread/matbot-plugin-api/storage-base';
+import { createAlsPrincipalCarrier } from '../../../host-node/src/principal-als.js';
 import { createBackgroundJobsPlugin } from '../../../plugins/background-jobs/src/index.ts';
 
 // A runner that runs nothing: every job here is in the future, and teardown stops the scheduler before one is due.

@@ -2,8 +2,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type IncomingHttpHeaders, type Server } from 'node:http';
 import type { AddressInfo, Socket } from 'node:net';
-import type { MatbotMachine, PermissionDecision, PermissionRequest, Tool, ToolContext, ToolEvent } from '@matatbread/matbot-core';
-import { VaultImpl, createSession, permitted, refused } from '@matatbread/matbot-core';
+import {
+  type MatbotMachine, type PermissionDecision, type PermissionRequest, type Tool, type ToolContext, type ToolEvent,
+  permitted, refused, createSession,
+} from '@matatbread/matbot-plugin-api';
+import { VaultImpl } from '@matatbread/matbot-core';
 import { createMcpHttpPlugin, RemoteMcpManager } from '../../../plugins/mcp-http/src/index.ts';
 
 // A remote MCP server's header may name a vault key, in the `http` tool's grammar, so a keyed server needs

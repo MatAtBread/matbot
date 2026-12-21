@@ -1,9 +1,12 @@
 import {
-  createConstantPrincipalCarrier, createSerialUsageCarrier, installPrincipalCarrier, installUsageCarrier, loadPlugins,
-  unloadPluginBySpecifier,
+  createConstantPrincipalCarrier, installPrincipalCarrier, type MatbotMachine, type MatbotPlugin, type PluginResolver,
+  type Principal, type PromptFn, type Runtime,
+} from '@matatbread/matbot-plugin-api';
+import {
+  createSerialUsageCarrier, installUsageCarrier, loadPlugins, unloadPluginBySpecifier, type HostMembers, type LoadRequest,
 } from '@matatbread/matbot-core';
-import type { HostMembers, MatbotMachine, MatbotPlugin, PluginResolver, Principal, PromptFn, Runtime } from '@matatbread/matbot-core';
 import { createRemoteLoader } from './remote.js';
+import { contractsOf } from './contracts.js';
 
 const ANONYMOUS: Principal = { id: 'web-user', type: 'user' };
 const SUCRASE = 'https://esm.sh/sucrase@3.35.1';
@@ -22,6 +25,9 @@ export interface KnownPlugin {
   name:      string;
   version?:  string;
   runtimes?: readonly Runtime[];
+  /** The tool contracts its source declares (`contractsOf`), stamped on it as `toolContracts` for a
+   *  ToolTypeIndex, there being no compiler in the page: a bundle's build bakes them. */
+  toolContracts?: MatbotPlugin['toolContracts'];
 }
 
 export interface HostOptions {
@@ -31,8 +37,6 @@ export interface HostOptions {
   cdn?:      string;
   /** Where sucrase, which strips a fetched plugin's TypeScript, is imported from. */
   sucrase?:  string;
-  /** Each fetched plugin's TypeScript source, for a ToolTypeIndex to read its tool contracts from. */
-  onSources?(sources: readonly string[]): void;
   isSubAgent?(): boolean;
 }
 
@@ -73,16 +77,19 @@ export function createHost(opts: HostOptions = {}): (machine: () => MatbotMachin
 
   return machine => ({
     async loadPlugin(specifier: string, prompt?: PromptFn): Promise<MatbotPlugin> {
-      let request: string | { spec: string; importSpec: string; name?: string; runtimes?: readonly Runtime[] } = specifier;
+      let request: LoadRequest = { spec: specifier };
       if (isUrlOrPath(specifier) || (!known.has(specifier) && !mapped(specifier))) {
         const fetched = await remote.load(isUrlOrPath(specifier) ? specifier : `${cdn}${specifier}/package.json`);
+        const toolContracts = contractsOf(fetched.sources);
         // Identified by the specifier it was asked for, so unloading by that finds it.
-        known.set(specifier, { name: fetched.name, ...(fetched.runtimes !== undefined ? { runtimes: fetched.runtimes } : {}) });
-        opts.onSources?.(fetched.sources);
+        known.set(specifier, { name: fetched.name, toolContracts, ...(fetched.runtimes !== undefined ? { runtimes: fetched.runtimes } : {}) });
         request = {
-          spec: specifier, importSpec: fetched.importSpec, name: fetched.name,
+          spec: specifier, importSpec: fetched.importSpec, name: fetched.name, toolContracts,
           ...(fetched.runtimes !== undefined ? { runtimes: fetched.runtimes } : {}),
         };
+      } else {
+        const toolContracts = known.get(specifier)?.toolContracts;
+        if (toolContracts !== undefined) request = { spec: specifier, toolContracts };
       }
       // A blob URL is not stamped fresh (it would no longer name the blob); a reload fetches again instead.
       const plugin = (await loadPlugins([request], machine(), /* bustCache */ false, prompt, /* onLoadError */ 'throw'))[0];

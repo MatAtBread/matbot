@@ -1,7 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createSession } from '@matatbread/matbot-core';
-import type { FileHandle, FileFilter, FileStore, MimeType, Session, ToolContext, ToolEvent, Vault } from '@matatbread/matbot-core';
+import {
+  createSession, type FileHandle, type FileStore, type MimeType, type Session, type ToolContext,
+  type ToolEvent, type Vault,
+} from '@matatbread/matbot-plugin-api';
 import { plugin as workspacePlugin } from '../../../plugins/workspace/src/index.js';
 
 // `workspace_action show` is matbot's first real producer of `model-content` — the PULL half of the media
@@ -44,7 +46,7 @@ function memFiles(): FileStore & { seed(name: string, mimeType: string, bytes: U
     async get(id) { const h = held.get(id); return h ? handle(h) : null; },
     async getByName(n) { const h = held.get(n); return h ? handle(h) : null; },
     async delete(id) { held.delete(id); },
-    async *list(_filter?: FileFilter) { for (const h of held.values()) yield handle(h); },
+    async *list() { for (const h of held.values()) yield handle(h); },
     async putTemp() { throw new Error('putTemp unused'); },
   };
 }

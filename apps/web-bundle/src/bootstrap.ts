@@ -1,14 +1,14 @@
 import {
-  getPluginNameForSpecifier, isMissingSecretError, loadPlugins,
-  ProviderRegistryImpl, assembleMachine, preScanStorage,
-  aliasProblem, isProviderAlias, createPluginTool, createProviderTool,
+  getPluginNameForSpecifier, loadPlugins, ProviderRegistryImpl, assembleMachine, preScanStorage, createPluginTool,
+  createProviderTool,
 } from '@matatbread/matbot-core';
-import type {
-  ProviderAlias, ProviderConfig, ProviderEntry, Vault, Principal, Runtime,
+import {
+  isMissingSecretError, aliasProblem, isProviderAlias, type ProviderAlias, type ProviderConfig, type ProviderEntry,
+  type Vault, type Principal, type Runtime,
 } from '@matatbread/matbot-plugin-api';
 import { BrowserStorageBackend } from '@matatbread/matbot-browser';
-import { createHost, installCarriers, createBrowserToolTypeIndex, extractToolContracts, collectContractAliases } from '@matatbread/matbot-host-web';
-import type { BrowserToolTypeIndexHandle, KnownPlugin } from '@matatbread/matbot-host-web';
+import { createHost, installCarriers } from '@matatbread/matbot-host-web';
+import type { KnownPlugin } from '@matatbread/matbot-host-web';
 import { LocalStorageVault } from './local-vault.js';
 import { localExtraPlugins } from './extra-plugins.js';
 import { runProviderSetup, type AvailableProvider, type ProviderDraft } from './setup.js';
@@ -68,10 +68,10 @@ export interface BootEnv {
   specVersions?: Record<string, string>;
   /** The web-bundle's own package version, baked by the assembler — reported by `about_matbot`. */
   harnessVersion?: string;
-  /** Per-tool wire contracts ({ params, result }) the assembler derived with the node TypeScript compiler
-   *  at build time (the browser has no compiler/fs). Fed to the browser ToolTypeIndex so built-in tools
-   *  carry the SAME real TS contracts in their wire descriptions as on node. */
-  toolContracts?: Record<string, { params: string; result: string }>;
+  /** plugin name → its tools' wire contracts ({ params, result }), which the assembler derived with the
+   *  node TypeScript compiler (the browser has none). Stamped on each plugin as it loads, for the browser
+   *  ToolTypeIndex, so built-in tools carry the same contracts in their wire descriptions as on node. */
+  pluginContracts?: Record<string, Record<string, { params: string; result: string }>>;
 }
 
 const WEB_USER: Principal = { id: 'web-user', type: 'user' };
@@ -179,19 +179,15 @@ export async function boot(env: BootEnv): Promise<void> {
   // plugin the user added is recorded in.
   const known: Record<string, KnownPlugin> = {};
   for (const [spec, name] of Object.entries(specNames)) {
-    const runtimes = specRuntimes[spec], version = specVersions[spec];
-    known[spec] = known[name] = { name, ...(runtimes !== undefined ? { runtimes } : {}), ...(version !== undefined ? { version } : {}) };
+    const runtimes = specRuntimes[spec], version = specVersions[spec], toolContracts = env.pluginContracts?.[name];
+    known[spec] = known[name] = {
+      name,
+      ...(runtimes !== undefined ? { runtimes } : {}),
+      ...(version !== undefined ? { version } : {}),
+      ...(toolContracts !== undefined ? { toolContracts } : {}),
+    };
   }
-  // Read when a plugin is fetched, which is after the index exists.
-  let toolTypeIndex: BrowserToolTypeIndexHandle | undefined;
-  const host = createHost({
-    known,
-    onSources(sources) {
-      const aliases: Record<string, string> = {};
-      for (const s of sources) Object.assign(aliases, collectContractAliases(s));
-      for (const s of sources) toolTypeIndex?.addContracts(extractToolContracts(s, aliases));
-    },
-  });
+  const host = createHost({ known });
 
   const bootBackend = new BrowserStorageBackend();
   // The browser has no matbot.yaml, so the plugins a user adds are listed in the boot backend instead —
@@ -218,13 +214,6 @@ export async function boot(env: BootEnv): Promise<void> {
     builtinTools:    [createPluginTool(extras)],
     host,
   });
-
-  // Registry-driven ToolTypeIndex (the node tool-types plugin is node-only): derives a .d.ts from live
-  // tools' toolContract/inputSchema so function-tools' `types` action returns real declarations. Seeded with
-  // the assembler-baked contracts so built-in tools carry real params+result (not just `unknown`) — the same
-  // wire TS as node. No tsc, so check() is a no-op (guess-and-run). function-tools reads it per-call.
-  toolTypeIndex = createBrowserToolTypeIndex(services, env.toolContracts);
-  void services.register('ToolTypeIndex', toolTypeIndex);
 
   // Add a profile: persist it (the key is already a vault reference), load the adapter plugin if new,
   // canonicalise its module to the plugin name, and register it in the live providers map. Shared by the

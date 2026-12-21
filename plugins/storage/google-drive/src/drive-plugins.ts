@@ -1,6 +1,4 @@
-import type { Store, Tool, ToolEvent, ToolContext } from '@matatbread/matbot-plugin-api';
-import { getSpecifierForPlugin } from '@matatbread/matbot-core';
-import { createPluginTool } from '@matatbread/matbot-core';
+import type { MatbotMachine, Store, Tool, ToolEvent, ToolContext } from '@matatbread/matbot-plugin-api';
 
 const DOC_ID = 'manifest';
 
@@ -71,8 +69,8 @@ export class DrivePluginSet {
  *  - `discover_local` → the original's: what could be added is the host's to say.
  *  - `list` → annotates each loaded plugin with whether it's Drive-synced or local-only.
  */
-export function createSyncedPluginTool(driveSet: DrivePluginSet, original: Tool | null): Tool {
-  const driveTool = createPluginTool(driveSet);
+export function createSyncedPluginTool(services: MatbotMachine, driveSet: DrivePluginSet, original: Tool | null): Tool {
+  const driveTool = services.createPluginTool(driveSet);
   return {
     ...driveTool,
     description:
@@ -90,7 +88,7 @@ export function createSyncedPluginTool(driveSet: DrivePluginSet, original: Tool 
 
         if ((action === 'remove' || action === 'reload' || action === 'refresh') && specifier && original) {
           const drive = await driveSet.list();
-          const entry = getSpecifierForPlugin(specifier) ?? specifier;
+          const entry = services.plugins().find(p => p.name === specifier)?.specifier ?? specifier;
           const inDrive = drive.includes(specifier) || drive.includes(entry);
           if (!inDrive) { yield* original.executor.execute(input, ctx); return; }
         }

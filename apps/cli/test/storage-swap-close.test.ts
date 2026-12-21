@@ -1,9 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { assembleMachine, installPrincipalCarrier, installUsageCarrier, ProviderRegistryImpl, quiesced } from '@matatbread/matbot-core';
-import { MemoryStorageBackend } from '@matatbread/matbot-core/storage-base';
-import { createAlsPrincipalCarrier, createAlsUsageCarrier } from '@matatbread/matbot-host-node';
-import { VaultImpl } from '@matatbread/matbot-core';
+import { assembleMachine, installUsageCarrier, ProviderRegistryImpl, VaultImpl } from '@matatbread/matbot-core';
+import { quiesced } from '../../../core/src/machine/context-switch.js';
+import { installPrincipalCarrier } from '@matatbread/matbot-plugin-api';
+import { MemoryStorageBackend } from '@matatbread/matbot-plugin-api/storage-base';
+import { createAlsPrincipalCarrier } from '../../../host-node/src/principal-als.js';
+import { createAlsUsageCarrier } from '../../../host-node/src/usage-als.js';
 
 // A swap closes the backend it displaces. Two things escaped that: a backend staged and then superseded
 // before the edge never landed, so nothing closed it (an open database handle for the process's life);

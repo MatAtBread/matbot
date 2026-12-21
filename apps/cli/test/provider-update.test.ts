@@ -6,11 +6,12 @@ import { join } from 'node:path';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { parseYaml } from '../src/yaml.js';
-import { applyProviderPatch, movedCredentialKeys, patchedFields, ProviderRegistryImpl, bindGate, refused, refusalMessage,
-         CONFIRM_YES, CONFIRM_NO } from '@matatbread/matbot-core';
-import { createProviderTool } from '@matatbread/matbot-core';
+import {
+  applyProviderPatch, movedCredentialKeys, patchedFields, bindGate, refused, refusalMessage, CONFIRM_YES, CONFIRM_NO,
+  type ProviderConfig, type PromptFn, type ToolContext, type ToolEvent, type FormField,
+} from '@matatbread/matbot-plugin-api';
+import { ProviderRegistryImpl, createProviderTool } from '@matatbread/matbot-core';
 import { writeProviderBlock, cliProviders } from '../src/plugins/cli-providers.js';
-import type { ProviderConfig, PromptFn, ToolContext, ToolEvent, FormField } from '@matatbread/matbot-plugin-api';
 
 const noKeys = { hasKey: (): boolean => false };
 

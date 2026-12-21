@@ -15,6 +15,30 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 
 const guard = (s) => s.replace(/<\/(script)/gi, '<\\/$1');
 
+const TOOL_TYPE_INDEX = '@matatbread/matbot-tool-types-browser';
+
+// Module id → the name of the plugin whose package holds it, or the ToolTypeIndex plugin's for a package
+// that is not a plugin.
+async function packageOwners(ids) {
+  const byDir = new Map();
+  const ownerAt = async (dir) => {
+    if (byDir.has(dir)) return byDir.get(dir);
+    let owner;
+    try {
+      const pkg = JSON.parse(await readFile(path.join(dir, 'package.json'), 'utf8'));
+      owner = Array.isArray(pkg.matbotRuntime) ? pkg.name : TOOL_TYPE_INDEX;
+    } catch {
+      const up = path.dirname(dir);
+      owner = up === dir ? TOOL_TYPE_INDEX : await ownerAt(up);
+    }
+    byDir.set(dir, owner);
+    return owner;
+  };
+  const owners = new Map();
+  for (const id of ids) owners.set(id, await ownerAt(path.dirname(path.join(repoRoot, id))));
+  return id => owners.get(id);
+}
+
 async function main() {
   const args = process.argv.slice(2);
   const outAt = args.indexOf('--out-dir');
@@ -156,18 +180,20 @@ async function main() {
   // The web-bundle's own package version → reported by about_matbot as the harness version.
   const harnessVersion = JSON.parse(await readFile(path.join(here, 'package.json'), 'utf8')).version;
 
-  // Per-tool wire contracts ({ params, result }) baked in, because a ToolContracts augmentation is
-  // type-only and vanishes once stripped — the browser ToolTypeIndex folds these into built-in tools'
-  // wire descriptions exactly as node does.
+  // Each plugin's tool contracts ({ params, result } by tool name), baked in because a ToolContracts
+  // augmentation is type-only and vanishes once stripped. host-web stamps them on the plugin as it loads
+  // it (`MatbotPlugin.toolContracts`), where the browser ToolTypeIndex plugin reads them.
   //
-  // WHICH tools comes from the RAW source of the baked graph (the compiler-free scanner the browser also
-  // runs over http-fetched plugins at runtime), so the set matches what actually loads in this bundle.
+  // WHICH tools comes from the RAW source of the baked graph (the compiler-free scanner host-web also
+  // runs over a fetched plugin), each module's contracts going to the plugin whose package holds it. A
+  // module of a package that is not a plugin (plugin-api's declarations of core's own tools, a `-types`
+  // package) goes to the ToolTypeIndex plugin, the one plugin that reads contracts it does not own.
   // The TEXT comes from the node compiler, which is available here at build time and is what node itself
   // uses — the regex scanner cannot expand a named shape (`ProviderListResult`) to its fields, and a
   // browser that showed the model a bare name where node shows the structure would be the very
   // node/browser divergence this bake exists to remove. Regex text is the fallback for anything the
   // compiler pass didn't produce.
-  let toolContracts = {};
+  const pluginContracts = {};
   try {
     // The CLI's resolve hook, registered before anything in this pass is imported and not at the top of
     // this file: it remaps `*.js` specifiers onto the `*.ts` files matbot actually ships, which node's
@@ -176,25 +202,32 @@ async function main() {
     // tool-types.ts (`contractArms`). Reusing register.js rather than registering host-node's hooks directly
     // keeps its `exclude` plumbing in one place.
     await import('../../apps/cli/register.js');
-    const { extractToolContracts, collectContractAliases } = await import('../../host-web/src/tool-types.ts');
+    const { extractToolContracts, collectContractAliases } = await import('../../host-web/src/contracts.ts');
     // Two passes: a tool whose contract is shared between the node and browser implementations names an
     // arm-union declared in plugin-api (see plugin-api/src/types/builtin-tools.ts), so the alias must be
     // in hand before the file that uses it is scanned — and import order does not guarantee that.
     const aliases = {};
     for (const src of Object.values(rawSources)) Object.assign(aliases, collectContractAliases(src));
-    for (const src of Object.values(rawSources)) Object.assign(toolContracts, extractToolContracts(src, aliases));
+    const ownerOf = await packageOwners(Object.keys(rawSources));
+    for (const [id, src] of Object.entries(rawSources)) {
+      const found = extractToolContracts(src, aliases);
+      if (Object.keys(found).length > 0) Object.assign(pluginContracts[ownerOf(id)] ??= {}, found);
+    }
 
     const { buildMatbotToolsDts } = await import('../../plugins/tool-types/src/build-dts.ts');
     // Described for the browser: the bundle's own plugins (webllm, google-drive's `managedBy`) are in, and
     // a node-only declaration of a shared shape is out.
     const compiled = (await buildMatbotToolsDts(repoRoot, undefined, undefined, undefined, 'browser'))?.contracts ?? {};
-    let upgraded = 0;
-    for (const name of Object.keys(toolContracts)) {
-      if (compiled[name] === undefined) continue;
-      toolContracts[name] = compiled[name];
-      upgraded++;
+    let baked = 0, upgraded = 0;
+    for (const contracts of Object.values(pluginContracts)) {
+      for (const name of Object.keys(contracts)) {
+        baked++;
+        if (compiled[name] === undefined) continue;
+        contracts[name] = compiled[name];
+        upgraded++;
+      }
     }
-    console.log(`[assemble] baked ${Object.keys(toolContracts).length} tool contracts (${upgraded} from the compiler)`);
+    console.log(`[assemble] baked ${baked} tool contracts across ${Object.keys(pluginContracts).length} plugins (${upgraded} from the compiler)`);
   } catch (e) {
     // A missing TypeScript compiler is an environment this bake tolerates — the regex scanner above has
     // already produced call shapes, and an install without the compiler can still assemble. ANY OTHER
@@ -216,7 +249,7 @@ async function main() {
     specRuntimes,
     specVersions,
     ...(harnessVersion !== undefined ? { harnessVersion } : {}),
-    toolContracts,
+    pluginContracts,
     assets,
     config: {
       plugins:   pluginSpecs,

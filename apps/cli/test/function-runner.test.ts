@@ -3,9 +3,9 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import assert from 'node:assert/strict';
 import { stripTypeScriptTypes } from 'node:module';
 import { buildAsyncFn, runFunction, parsePackage, buildPackageFn, exportFn, type CompileHost } from '@matatbread/matbot-function-tools';
-import { invokeTool } from '@matatbread/matbot-core';
-import { FUNCTION_MEMORY } from '@matatbread/matbot-core';
-import type { FunctionRunner, MatbotMachine, Tool, ToolContext, ToolEvent } from '@matatbread/matbot-plugin-api';
+import {
+  invokeTool, FUNCTION_MEMORY, type FunctionRunner, type MatbotMachine, type Tool, type ToolContext, type ToolEvent,
+} from '@matatbread/matbot-plugin-api';
 import { createVmFunctionRunner } from '@matatbread/matbot-function-runner-node';
 
 // 18da1564 (2026-09-15) froze every session for 260s on a model-authored `while` whose step never advanced,

@@ -1,11 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createSessionRunner, createSession, installPrincipalCarrier, installUsageCarrier, promptCancelledError } from '@matatbread/matbot-core';
-import type {
-  Session, Store, Tool, ToolRegistry, ProviderAdapter, ProviderConfig, CompletionEvent,
-  PipelineEvent, Principal, PromptFn, FormField, PromptRecord, Message,
-} from '@matatbread/matbot-core';
-import { createAlsPrincipalCarrier, createAlsUsageCarrier } from '@matatbread/matbot-host-node';
+import { installUsageCarrier } from '@matatbread/matbot-core';
+import { createSessionRunner } from '../../../core/src/session-runner.js';
+import {
+  createSession, installPrincipalCarrier, promptCancelledError, type Session, type Store, type Tool, type ToolRegistry,
+  type ProviderAdapter, type ProviderConfig, type CompletionEvent, type PipelineEvent, type Principal, type PromptFn,
+  type FormField, type PromptRecord, type Message,
+} from '@matatbread/matbot-plugin-api';
+import { createAlsPrincipalCarrier } from '../../../host-node/src/principal-als.js';
+import { createAlsUsageCarrier } from '../../../host-node/src/usage-als.js';
 
 installPrincipalCarrier(createAlsPrincipalCarrier());
 installUsageCarrier(createAlsUsageCarrier());

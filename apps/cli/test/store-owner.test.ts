@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readOnlyError } from '@matatbread/matbot-core';
-import { executeQuery } from '@matatbread/matbot-core/storage-base';
-import type { MatbotMachine, Store, Tool, ToolEvent } from '@matatbread/matbot-core';
+import {
+  readOnlyError, type MatbotMachine, type Store, type Tool, type ToolEvent,
+} from '@matatbread/matbot-plugin-api';
+import { executeQuery } from '@matatbread/matbot-plugin-api/storage-base';
 import { defineStore, plugin } from '../../../plugins/tool-store/src/index.ts';
 
 // A plugin exposing its own store (`defineStore`, cognition's `remembered_facts`) registers its tool from

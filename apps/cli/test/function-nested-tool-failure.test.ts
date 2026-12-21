@@ -3,8 +3,10 @@ import assert from 'node:assert/strict';
 import { stripTypeScriptTypes } from 'node:module';
 import { buildAsyncFn, runFunction, type CompileHost } from '@matatbread/matbot-function-tools';
 import { makeToolBox } from '../../../plugin-api/src/index.ts';
-import type { InvokeToolOptions, MatbotMachine, Tool, ToolContext, ToolEvent } from '@matatbread/matbot-plugin-api';
-import { VaultImpl, permitted } from '@matatbread/matbot-core';
+import {
+  type InvokeToolOptions, type MatbotMachine, type Tool, type ToolContext, type ToolEvent, permitted,
+} from '@matatbread/matbot-plugin-api';
+import { VaultImpl } from '@matatbread/matbot-core';
 import { createVmFunctionRunner } from '@matatbread/matbot-function-runner-node';
 
 // A tool a body called failed, and everything it said beyond its message was dropped on the way out: the

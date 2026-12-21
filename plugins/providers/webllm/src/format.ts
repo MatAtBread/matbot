@@ -1,5 +1,5 @@
 import type { Message, Tool } from '@matatbread/matbot-plugin-api';
-import { textDocument, undeliveredDocument } from '@matatbread/matbot-core/providers-base';
+import { textDocument, undeliveredDocument } from '@matatbread/matbot-plugin-api/providers-base';
 import type { ChatMessage, ResponseFormat } from './webllm.js';
 
 // Tool calling is done here rather than through WebLLM's `tools`. That path is hard-wired to two 2024

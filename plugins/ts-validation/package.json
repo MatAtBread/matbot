@@ -40,8 +40,7 @@
     "@matatbread/matbot-tool-types": "workspace:^"
   },
   "peerDependencies": {
-    "@matatbread/matbot-plugin-api": "workspace:^",
-    "@matatbread/matbot-core": "workspace:^"
+    "@matatbread/matbot-plugin-api": "workspace:^"
   },
   "devDependencies": {
     "@types/node": "catalog:",

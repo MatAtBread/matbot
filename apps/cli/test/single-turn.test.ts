@@ -3,14 +3,15 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { assembleMachine, ProviderRegistryImpl, installUsageCarrier } from '@matatbread/matbot-core';
+import { usageEntries } from '../../../core/src/usage.js';
+import { MAX_SUB_TURN_DEPTH } from '../../../core/src/sub-turn.js';
 import {
-  assembleMachine, ProviderRegistryImpl, installPrincipalCarrier, createConstantPrincipalCarrier, installUsageCarrier,
-  createSession, invokeTool, toolResult, usageEntries, subTurnDepth, MAX_SUB_TURN_DEPTH, callFramesOf,
-} from '@matatbread/matbot-core';
-import type {
-  CompletionEvent, FormField, MatbotPlugin, Message, ProviderAdapter, PromptFn, Session, Tool, ToolContext, SubTurnResult,
-} from '@matatbread/matbot-core';
-import { createAlsUsageCarrier } from '@matatbread/matbot-host-node';
+  createSession, type SubTurnResult, installPrincipalCarrier, createConstantPrincipalCarrier, invokeTool, toolResult,
+  subTurnDepth, callFramesOf, type CompletionEvent, type FormField, type MatbotPlugin, type Message,
+  type ProviderAdapter, type PromptFn, type Session, type Tool, type ToolContext,
+} from '@matatbread/matbot-plugin-api';
+import { createAlsUsageCarrier } from '../../../host-node/src/usage-als.js';
 import { FilesystemStorageBackend } from '@matatbread/matbot-storage-filesystem';
 
 installPrincipalCarrier(createConstantPrincipalCarrier({ id: 'tester', type: 'user' }));

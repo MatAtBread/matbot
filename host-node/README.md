@@ -25,14 +25,15 @@ freshness on top.
 - `installCarriers(principal?)` — `AsyncLocalStorage` carriers, so concurrent requests and turns each keep
   their own principal and token accounting, and the process's own principal when one is given. Install
   them before anything reads one, then `runAs(principal, …)` at each entry point (a request handler, a
-  message). `createAlsPrincipalCarrier` and `createAlsUsageCarrier` are the two carriers, for a host
-  installing them itself.
+  message).
 - `createHost({ projectDir, dataDir?, workdir?, isSubAgent?, acquire?, resolver? })` — what
   `assembleMachine` takes as `host`. A plugin loads from a path (relative to `projectDir`) or a package
   installed where `projectDir` resolves; nothing is fetched or installed unless `acquire` says how. Every
   load is stamped fresh, so unloading and loading a plugin again reloads it.
-- `loadPluginsWithDescriptions`, `nodePluginResolver`, `readPluginMeta`, `resolveInstalledPlugin`,
-  `loadRequest` — the pieces `createHost` is built from, for a host loading plugins its own way.
+- `loadPluginsWithDescriptions`, `readPluginMeta` — load plugins with their package descriptions, and read
+  a package's matbot metadata, for a host loading plugins its own way.
+- `normalizeRuntimes`, `findDuplicateSingletons`, `describeDuplicateSingleton` — read a package's declared
+  runtimes, and find a second copy of a matbot singleton package.
 
 **`@matatbread/matbot-host-node/fetch`** — acquiring plugins, for a host that adds them at run time:
 
@@ -51,4 +52,4 @@ assembleMachine({ …, host: createHost({ projectDir, acquire: acquirer.acquire,
 The vault is the application's: core's `VaultImpl` holds secrets in memory, and where they come from — an
 environment, a secret store, a remote service — is the application's choice. Storage is a plugin's:
 `@matatbread/matbot-storage-filesystem` exports `FilesystemStorageBackend` for a host to boot on, and core's
-`MemoryStorageBackend` (`@matatbread/matbot-core/storage-base`) persists nothing.
+`MemoryStorageBackend` (`@matatbread/matbot-plugin-api/storage-base`) persists nothing.

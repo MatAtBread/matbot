@@ -4,12 +4,12 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import {
-  assembleMachine, ProviderRegistryImpl, VaultImpl, installPrincipalCarrier, runAs, createSession,
-} from '@matatbread/matbot-core';
-import type { Principal } from '@matatbread/matbot-core';
-import { MemoryStorageBackend } from '@matatbread/matbot-core/storage-base';
-import { createAlsPrincipalCarrier, createHost, nodePluginResolver } from '@matatbread/matbot-host-node';
+import { assembleMachine, ProviderRegistryImpl, VaultImpl } from '@matatbread/matbot-core';
+import { createSession, installPrincipalCarrier, runAs, type Principal } from '@matatbread/matbot-plugin-api';
+import { MemoryStorageBackend } from '@matatbread/matbot-plugin-api/storage-base';
+import { createHost } from '@matatbread/matbot-host-node';
+import { createAlsPrincipalCarrier } from '../../../host-node/src/principal-als.js';
+import { nodePluginResolver } from '../../../host-node/src/plugin-resolver.js';
 
 // #120: a profile whose adapter module is not installed failed its turn with `Unknown provider "p"`, which
 // sends its reader looking for a misspelt profile, and the console blamed a missing `matbotRuntime`.
@@ -66,5 +66,5 @@ test('a turn on a profile whose adapter will not load names the profile, the mod
   assert.ok(unknown);
   assert.match(unknown.error, /Unknown provider "no-such-profile"/);
 
-  await assert.rejects(services.complete({ provider: 'my-model', messages: [] }), /is configured, but its adapter/);
+  await assert.rejects(services.singleTurn({ provider: 'my-model', prompt: 'hi' }), /is configured, but its adapter/);
 });

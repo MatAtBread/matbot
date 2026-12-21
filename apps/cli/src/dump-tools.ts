@@ -1,5 +1,5 @@
-import type { MatbotMachine } from '@matatbread/matbot-core';
-import { wireDescription }    from '@matatbread/matbot-core';
+import type { MatbotMachine } from '@matatbread/matbot-plugin-api';
+import { wireDescription } from '@matatbread/matbot-core';
 import { writeFile }          from 'node:fs/promises';
 import process                from 'node:process';
 import path                   from 'node:path';

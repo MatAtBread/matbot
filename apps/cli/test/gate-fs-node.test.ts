@@ -3,9 +3,16 @@ import assert from 'node:assert/strict';
 import * as realFs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { createDefaultGate, DEFAULT_GATE_SETTINGS_NS, installSettingsDefaults, makePluginSettings, permitted, refused } from '@matatbread/matbot-core';
-import type { FormField, ImportCaller, PermissionContext, PermissionDecision, PermissionRequest, PromptFn, SettingsDoc, Store } from '@matatbread/matbot-core';
-import { LEGACY_SUBJECTS, caseInsensitiveAt, decisionsFor, fsRequest, openAccesses, realResolve, wrapFsModule } from '@matatbread/matbot-gate-fs-node';
+import { makePluginSettings, type SettingsDoc } from '@matatbread/matbot-core';
+import { createDefaultGate, DEFAULT_GATE_SETTINGS_NS } from '../../../core/src/default-gate/gate.js';
+import { installSettingsDefaults } from '../../../core/src/settings.js';
+import {
+  permitted, refused, type FormField, type ImportCaller, type PermissionContext, type PermissionDecision,
+  type PermissionRequest, type PromptFn, type Store,
+} from '@matatbread/matbot-plugin-api';
+import {
+  caseInsensitiveAt, decisionsFor, fsRequest, openAccesses, realResolve, wrapFsModule,
+} from '@matatbread/matbot-gate-fs-node';
 import { createModuleWrapperRegistry, createVmFunctionRunner } from '@matatbread/matbot-function-runner-node';
 import { NO_FILE_SYMLINKS } from './fixtures/file-symlinks.ts';
 
@@ -1085,12 +1092,3 @@ test('a runner that cannot hide anything from a body leaves node\'s classes reac
   } finally { realFs.closeSync(hostFd); }
 });
 
-test('an answer stored as a string is rewritten as parts, except one filed under a version of a function', () => {
-  const convert = LEGACY_SUBJECTS['tool_function.fs-read']!;
-  assert.deepEqual(convert('* /home/me/'), { path: '/home/me/' }, 'any function');
-  assert.deepEqual(convert('#execute /tmp/x'), { function: '#execute', path: '/tmp/x' }, 'a one-off body');
-  assert.deepEqual(convert('probe /a b/c'), { function: 'probe', path: '/a b/c' }, 'a path may hold a space');
-  assert.equal(convert(`probe@${'0'.repeat(32)} /a`), undefined, 'which version keeps its grants is function-tools\' to know');
-  assert.equal(convert('nonsense'), undefined);
-  assert.deepEqual(Object.keys(LEGACY_SUBJECTS).sort(), ['tool_function.fs-access', 'tool_function.fs-read', 'tool_function.fs-write']);
-});

@@ -1,5 +1,4 @@
 import type { MatbotMachine } from '@matatbread/matbot-plugin-api';
-import { onContextQuiesce } from '@matatbread/matbot-plugin-api';
 import { asProfileDirectory } from './directory.js';
 import { createProfileTool, createShareTool, type SkillCopier } from './tool.js';
 import { describeSharing } from './panel.js';
@@ -83,7 +82,7 @@ export async function installProfileServices(services: MatbotMachine): Promise<(
   // tools never land on the leaver's — which would be a collision put to the `tools.overwrite` gate.
   services.mounted.observe({ key: 'StorageBackend', replay: true }, () => {
     if (!inForce()) { withdraw(); return; }
-    if (!offered) onContextQuiesce(un => { un(); return offer(); });
+    if (!offered) services.onContextQuiesce(un => { un(); return offer(); });
   });
   if (services.registeredBy === undefined || self === undefined) await offer();
 

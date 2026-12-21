@@ -1,5 +1,5 @@
-import type { DiscoveredPlugin, StorageBackend } from '@matatbread/matbot-plugin-api';
-import { makePluginSettings, type ExtraPlugins, type SettingsDoc } from '@matatbread/matbot-core';
+import type { DiscoveredPlugin, StorageBackend, ExtraPlugins } from '@matatbread/matbot-plugin-api';
+import { makePluginSettings, type SettingsDoc } from '@matatbread/matbot-core';
 
 // Where the user's own `plugin add`s are kept: the browser analogue of matbot.yaml's `plugins:`. The
 // namespace is the browser plugin's package name, which held the list when the plugin kept it;

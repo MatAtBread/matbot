@@ -2,8 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { stripTypeScriptTypes } from 'node:module';
 import { buildAsyncFn, buildBodyFn, runFunction, EXECUTE_SUBJECT, type CompileHost } from '@matatbread/matbot-function-tools';
-import type { FunctionRunner, MatbotMachine, PermissionRequest, Tool, ToolContext, ToolEvent } from '@matatbread/matbot-plugin-api';
-import { permitted, refused } from '@matatbread/matbot-core';
+import {
+  type FunctionRunner, type MatbotMachine, type PermissionRequest, type Tool, type ToolContext, type ToolEvent,
+  permitted, refused,
+} from '@matatbread/matbot-plugin-api';
 import { ROUTE, createVmFunctionRunner, transformBody } from '@matatbread/matbot-function-runner-node';
 
 // A tool_function body is meant to be a constrained place to compute: an install that chose `docker-bash`

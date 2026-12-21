@@ -782,7 +782,8 @@ async function fetchDeclaredFiles(pkg: Record<string, unknown>, pkgUrl: string, 
 //     race the hook writing the same file.
 
 const PREFETCH_CONCURRENCY = 8;
-const PREFETCH_BUDGET_MS = 20_000;
+let prefetchBudgetMs = 20_000;
+export function setPrefetchBudget(ms: number): void { prefetchBudgetMs = ms; }
 
 const STATIC_FROM  = /\b(?:import|export)\s[^'"`;]*?\bfrom\s*(['"])([^'"\n]+)\1/g;
 const SIDE_EFFECT  = /\bimport\s*(['"])([^'"\n]+)\1/g;
@@ -878,7 +879,7 @@ async function prefetchModule(url: string, dotPlugins: string, limit: Limiter, s
 async function prefetchGraph(entry: { url: string; content: string }, pkg: Record<string, unknown>, pkgUrl: string,
                              dotPlugins: string, limit: Limiter): Promise<void> {
   const scope = new URL('./', pkgUrl).href;
-  const deadline = AbortSignal.timeout(Number(process.env['MATBOT_PREFETCH_BUDGET_MS']) || PREFETCH_BUDGET_MS);
+  const deadline = AbortSignal.timeout(prefetchBudgetMs);
   const seen = new Set<string>([entry.url]);
   const running = new Set<Promise<void>>();
 

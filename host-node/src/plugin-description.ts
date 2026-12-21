@@ -3,7 +3,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { loadPlugins } from '@matatbread/matbot-core';
-import type { MatbotPlugin, PluginManifest, MatbotMachine, PromptFn, Runtime } from '@matatbread/matbot-core';
+import type { MatbotPlugin, PluginManifest, MatbotMachine, PromptFn, Runtime } from '@matatbread/matbot-plugin-api';
 
 /**
  * A fully host-resolved plugin load request. The CLI resolves a config/human specifier (`spec`) to
@@ -88,7 +88,7 @@ export async function readPluginMeta(specifier: string, baseDir: string): Promis
 // already declares a description. Presence is checked with `in` so a getter (a description
 // computed at read time from some condition) counts as declared and is left untouched —
 // we never read it, only observe that it exists.
-export async function backfillPluginDescription(
+async function backfillPluginDescription(
   plugin:    MatbotPlugin,
   specifier: string,
   baseDir:   string,

@@ -1,4 +1,5 @@
 export declare function setHostAnchor(url: string | undefined): void;
+export declare function setFetchTimeout(ms: number): void;
 export declare function hostAnchor(): string | undefined;
 export declare function isFetched(url: unknown): boolean;
 export declare function cacheLocation(fileUrl: unknown): { dotPlugins: string; hostDir: string; host: string; rel: string } | undefined;

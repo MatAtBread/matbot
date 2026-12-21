@@ -1,7 +1,9 @@
-import type { Session, Store, SessionRunner, Vault } from '@matatbread/matbot-core';
-import { appendMessage, createMessage, createSession, currentPrincipal, teardownPlugins,
-         isMissingSecretError, describeProviders } from '@matatbread/matbot-core';
-import { MemoryStore }       from '@matatbread/matbot-core/storage-base';
+import {
+  type Session, type Store, type SessionRunner, type Vault, createMessage, currentPrincipal, isMissingSecretError,
+  describeProviders, appendMessage, createSession,
+} from '@matatbread/matbot-plugin-api';
+import { teardownPlugins } from '@matatbread/matbot-core';
+import { MemoryStore } from '@matatbread/matbot-plugin-api/storage-base';
 import { createInterface }   from 'node:readline/promises';
 import process               from 'node:process';
 import type { CliOpts }      from './args.js';

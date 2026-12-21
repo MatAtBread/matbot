@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { findDuplicateSingletons, describeDuplicateSingleton } from '../src/plugins/singletons.js';
+import { findDuplicateSingletons, describeDuplicateSingleton } from '@matatbread/matbot-host-node';
 import { DIR_LINK } from './fixtures/dir-link.ts';
 
 // `plugin-api` and `core` are shared across the plugin/host boundary, and a second copy is a different

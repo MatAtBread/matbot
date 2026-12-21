@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { setupPlugin, PLUGIN_API_VERSION } from '@matatbread/matbot-core';
-import type { MatbotMachine, MatbotPlugin, Tool } from '@matatbread/matbot-core';
+import { setupPlugin } from '../../../core/src/registry.js';
+import { PLUGIN_API_VERSION, type MatbotMachine, type MatbotPlugin, type Tool } from '@matatbread/matbot-plugin-api';
 
 /**
  * Two things a plugin's own machine must not reach, because a plugin that hands a model a name-driven

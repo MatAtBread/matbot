@@ -1,5 +1,6 @@
-import type { Store, Vault } from '@matatbread/matbot-core';
-import { applyResolve, applyCreateSecret, assertStorableKey, unreferenceableKey } from '@matatbread/matbot-core';
+import {
+  type Store, type Vault, applyResolve, applyCreateSecret, assertStorableKey, unreferenceableKey,
+} from '@matatbread/matbot-plugin-api';
 
 const DOC_ID  = 'secrets';
 

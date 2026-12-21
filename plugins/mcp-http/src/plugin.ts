@@ -1,6 +1,8 @@
-import type { Tool, ToolContract, ToolResultOf, ToolContext, MatbotPluginSpec } from '@matatbread/matbot-plugin-api';
-import { PLUGIN_API_VERSION, migrateGateSubjects, refusalMessage } from '@matatbread/matbot-plugin-api';
-import { headersSchema, legacySecretSubject } from '@matatbread/matbot-tool-http';
+import {
+  type Tool, type ToolContract, type ToolResultOf, type ToolContext, type MatbotPluginSpec, PLUGIN_API_VERSION,
+  refusalMessage,
+} from '@matatbread/matbot-plugin-api';
+import { headersSchema } from '@matatbread/matbot-tool-http';
 import { RemoteMcpManager } from './manager.js';
 import { gateRemoteHeaders, type RemoteHeaders } from './headers.js';
 
@@ -29,14 +31,6 @@ declare module '@matatbread/matbot-plugin-api' {
     'mcp_action.secret': { origin: string; key: string };
   }
 }
-
-/** The `mcp_action` gates' subjects as they were stored before subjects had parts. node's `mcp` migrates them
- *  too, being the other implementation of the tool; whichever loads first rewrites them. */
-export const MCP_LEGACY_SUBJECTS = {
-  'mcp_action.add':    (legacy: string) => ({ server: legacy }),
-  'mcp_action.remove': (legacy: string) => ({ server: legacy }),
-  'mcp_action.secret': legacySecretSubject,
-};
 
 type McpRemoteAction =
   | { action: 'add'; name: string; endpoint: string; headers?: RemoteHeaders; proxyToolName?: string }
@@ -123,7 +117,6 @@ export function createMcpHttpPlugin(): MatbotPluginSpec {
     manifest: { description: 'Cross-platform remote MCP client (HTTP/SSE). Registers mcp_action and the McpRemoteService delegation service.' },
 
     async setup(services) {
-      await migrateGateSubjects(services.PermissionGate, services.settings(), MCP_LEGACY_SUBJECTS);
       manager = new RemoteMcpManager(services, services.settings());
       await services.register('McpRemoteService', manager);
       services.tools.register(remoteMcpActionTool(manager));

@@ -1,7 +1,7 @@
 import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
 import type { Store, StoreQuery, QueryResult, CASResult } from '@matatbread/matbot-plugin-api';
-import { executeQuery } from '@matatbread/matbot-core/storage-base';
+import { executeQuery } from '@matatbread/matbot-plugin-api/storage-base';
 
 interface Parsed<T> { mtimeMs: number; size: number; doc: T }
 

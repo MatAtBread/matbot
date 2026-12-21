@@ -3,10 +3,12 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { runAs, installPrincipalCarrier, ItemChangeKind, RegistryChangeKind } from '@matatbread/matbot-core';
-import { executeQuery } from '@matatbread/matbot-core/storage-base';
-import type { AppendMessage, MatbotMachine, Session, Store, Tool, ToolContext } from '@matatbread/matbot-plugin-api';
-import { createAlsPrincipalCarrier } from '@matatbread/matbot-host-node';
+import {
+  runAs, installPrincipalCarrier, ItemChangeKind, RegistryChangeKind, type AppendMessage, type MatbotMachine,
+  type Session, type Store, type Tool, type ToolContext,
+} from '@matatbread/matbot-plugin-api';
+import { executeQuery } from '@matatbread/matbot-plugin-api/storage-base';
+import { createAlsPrincipalCarrier } from '../../../host-node/src/principal-als.js';
 import { connectToParent, relayable, serveJob, type Endpoint } from '../../../plugins/background-jobs-node/src/channel.ts';
 import { plugin as jobsPlugin, superviseChild } from '../../../plugins/background-jobs-node/src/index.ts';
 
@@ -86,10 +88,8 @@ function memStore<T extends { id: string; version: string }>(seed: T[] = []): { 
   return { store, docs };
 }
 
-test('it reports to the conversation it was made from, and warns of the old plugin\'s schedules', { timeout: 20000 }, async () => {
-  const hourFromNow = new Date(Date.now() + 3_600_000).toISOString();
+test('it reports to the conversation it was made from', { timeout: 20000 }, async () => {
   const jobs    = memStore<{ id: string; version: string; session?: string }>();
-  const legacy  = memStore([{ id: 'old1', version: 'v1', prompt: 'Summarise the news', nextRun: hourFromNow, intervalMs: 86_400_000, output: 'news.md' }]);
   const chat    = { id: 's1', version: 'v1', status: 'active', messages: [], createdAt: '', updatedAt: '' } as unknown as Session;
   const sessions = memStore<Session>([chat]);
 
@@ -97,7 +97,7 @@ test('it reports to the conversation it was made from, and warns of the old plug
   const services = {
     isSubAgent:  () => false,
     sessions:    sessions.store,
-    createStore: (ns: string) => (ns === 'schedules' ? legacy.store : jobs.store),
+    createStore: () => jobs.store,
     tools:       { register: (t: Tool) => { tools.set(t.name, t); } },
     Notifier:    { notify: () => {}, consume: () => {} },
   } as unknown as MatbotMachine;
@@ -115,7 +115,6 @@ test('it reports to the conversation it was made from, and warns of the old plug
   for (const t of jobsPlugin.tools ?? []) tools.set(t.name, t as Tool);
 
   try {
-    assert.ok(warnings.some(w => w.includes('1 schedule(s) left by @matatbread/matbot-tool-background')), warnings.join('\n'));
 
     const call = (name: string, input: unknown, sessionId = 's1') => runAs(PRINCIPAL, async () => {
       const ctx = { session: { id: sessionId, messages: [] }, signal: new AbortController().signal, provider: 'p' } as unknown as ToolContext;
@@ -144,7 +143,6 @@ test('it reports to the conversation it was made from, and warns of the old plug
     // The old plugin's schedule is not one of this plugin's jobs, and is left where it is.
     const listed = value(await call('background_job_action', { action: 'list' })) as unknown as Array<Record<string, unknown>>;
     assert.equal(listed.find(r => r['id'] === 'old1'), undefined);
-    assert.equal(legacy.docs.has('old1'), true);
   } finally {
     await jobsPlugin.teardown?.();
   }

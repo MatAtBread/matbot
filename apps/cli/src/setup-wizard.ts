@@ -1,5 +1,4 @@
-import type { ProviderConfig, MatbotPluginSpec } from '@matatbread/matbot-core';
-import { checkProviderModel }      from '@matatbread/matbot-core';
+import { type ProviderConfig, type MatbotPluginSpec, checkProviderModel } from '@matatbread/matbot-plugin-api';
 import { EnvFileVault }            from './env-vault.js';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createInterface }         from 'node:readline/promises';

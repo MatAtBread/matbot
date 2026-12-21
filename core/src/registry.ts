@@ -1,18 +1,16 @@
-import type { Tool, ToolRegistry, Hook, PromptFn, FrontendInfo, ProviderAdapter, ProviderConfig, FailedPlugin } from './types.js';
-import { RegistryChangeKind, failureOf, notifyingStore, withFailure } from '@matatbread/matbot-plugin-api';
-import type { ServiceOrigin, Store } from '@matatbread/matbot-plugin-api';
-import { scopedNotifier, askPermissionGate } from '@matatbread/matbot-plugin-api/host';
-import type {
-  MatbotPlugin, MatbotMachine, MatbotRuntime, MatbotServices, Mounted,
-  ProviderAdapterFactory,
-} from './plugin.js';
-import { PLUGIN_API_VERSION, unifyServices } from './plugin.js';
+import {
+  type Tool, type ToolRegistry, type Hook, type PromptFn, type FrontendInfo, type ProviderAdapter, type ProviderConfig,
+  type FailedPlugin, scopedNotifier, askPermissionGate, type MatbotPlugin, type MatbotMachine, type MatbotRuntime,
+  type MatbotServices, type Mounted, type ProviderAdapterFactory, PLUGIN_API_VERSION, RegistryChangeKind, failureOf,
+  notifyingStore, withFailure, type ServiceOrigin, type Store,
+} from '@matatbread/matbot-plugin-api';
+import { unifyServices } from './machine/host-machine.js';
 import { copyTool } from './tool-registry.js';
 import { makePluginSettings, SETTINGS_NAMESPACE } from './settings.js';
+import type { SettingsDoc } from './settings.js';
 
 /** What a plugin may name a store: see the machine's `createStore`. */
 const PLUGIN_NAMESPACE = /^[\w-]+$/;
-import type { SettingsDoc } from './settings.js';
 
 // ── Internal state ────────────────────────────────────────────────────────────
 
@@ -529,7 +527,7 @@ export async function setupPlugin(plugin: MatbotPlugin, services: MatbotMachine,
     registerFrontend(info) {
       state.frontendPlugins.set(plugin.name, info);
     },
-  });
+  }, key => (services as unknown as Record<string, unknown>)[key]);
   for (const tool of plugin.tools ?? []) {
     await registerTool(tool);
   }

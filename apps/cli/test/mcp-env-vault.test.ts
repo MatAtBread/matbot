@@ -3,8 +3,10 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { PermissionRequest, Tool, ToolContext, ToolEvent } from '@matatbread/matbot-plugin-api';
-import { VaultImpl, permitted } from '@matatbread/matbot-core';
+import {
+  type PermissionRequest, type Tool, type ToolContext, type ToolEvent, permitted,
+} from '@matatbread/matbot-plugin-api';
+import { VaultImpl } from '@matatbread/matbot-core';
 import { createMCPPlugin } from '../../../plugins/mcp/src/plugin.ts';
 
 // `.env` no longer reaches a server by inheritance (#111), so a local server's token is named in its `env`

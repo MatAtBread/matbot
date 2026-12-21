@@ -1,4 +1,4 @@
-import type { Panel, SectionVerb, TypedCall } from './types.js';
+import type { Panel, SectionVerb, TypedCall } from '@matatbread/matbot-control-ui-types';
 
 // The panels of what every machine has: plugins, providers, the permission gate, and the panels themselves. A plugin's own panel is
 // that plugin's (triggers, workspace and media-query describe theirs). `plugin` and `provider` are in

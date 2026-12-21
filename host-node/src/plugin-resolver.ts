@@ -1,14 +1,14 @@
 import { access, readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import type { PluginResolver, Runtime } from '@matatbread/matbot-core';
-import { startDir } from './plugin-description.js';
+import type { PluginResolver, Runtime } from '@matatbread/matbot-plugin-api';
+import { readPluginMeta, startDir } from './plugin-description.js';
 import { installedEntry, packageEntry } from './package-entry.js';
 
 const VALID_RUNTIMES: readonly Runtime[] = ['node', 'browser'];
 
 /** Coerce a raw package.json `matbotRuntime` value into a runtime list, or undefined if absent/malformed. */
-function normalizeRuntimes(raw: unknown, pkgName: string): readonly Runtime[] | undefined {
+export function normalizeRuntimes(raw: unknown, pkgName: string): readonly Runtime[] | undefined {
   if (raw === undefined) return undefined;
   if (!Array.isArray(raw)) {
     console.warn(`[matbot] Ignoring matbotRuntime in "${pkgName}": expected an array of ${VALID_RUNTIMES.join('/')}, got ${typeof raw}.`);
@@ -63,19 +63,10 @@ export function nodePluginResolver(baseDir: string): PluginResolver {
                          bare.startsWith('../')     || path.isAbsolute(bare);
       if (!isPathLike) return specifier; // bare npm name — already the package name
 
-      let dir = startDir(specifier, baseDir);
+      const dir = startDir(specifier, baseDir);
       if (dir === undefined) return specifier;
-      const fallback = path.basename(dir);
-
-      while (true) {
-        try {
-          const pkg = JSON.parse(await readFile(path.join(dir, 'package.json'), 'utf8')) as { name?: string };
-          if (pkg.name) return pkg.name;
-        } catch { /* no package.json here, keep walking up */ }
-        const parent = path.dirname(dir);
-        if (parent === dir) return fallback; // filesystem root reached without a named package.json
-        dir = parent;
-      }
+      // No named package.json up to the filesystem root: the directory's own name.
+      return (await readPluginMeta(specifier, baseDir)).name ?? path.basename(dir);
     },
 
     // Read `version` off the plugin's package.json — the nearest named one, the same boundary

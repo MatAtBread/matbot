@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { addUsage, usageByProvider } from '@matatbread/matbot-core';
-import type { Message, Usage } from '@matatbread/matbot-core';
+import { usageByProvider } from '@matatbread/matbot-core';
+import { addUsage } from '../../../core/src/usage.js';
+import type { Message, Usage } from '@matatbread/matbot-plugin-api';
 
 // An adapter normalises for COMPARABILITY — every protocol has input and output tokens, and something
 // must be common or a turn spanning three providers cannot be totalled at all. It retains for FIDELITY:

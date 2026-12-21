@@ -7,7 +7,7 @@ import type { ToolEvent } from './types/tools.js';
  * A symbol rather than a field of the `marker` event, because the event is the tool's to write and the
  * frames must not be: anything a tool yields that names where it came from is a claim, and the point of
  * `by` is that it is not one. JSON cannot carry a symbol, so model-authored data never can; a plugin that
- * imports this from `/host` is host code by its own choice, which no in-process boundary stops anyway.
+ * calls `withCallFrames` is host code by its own choice, which no in-process boundary stops anyway.
  *
  * It rides on the event OBJECT, so a box owner that yields the event it was handed (function-tools' queue)
  * passes the frames on with no knowledge of them. Spreading the event keeps it too (own symbol properties

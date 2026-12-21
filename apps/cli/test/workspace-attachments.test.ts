@@ -1,8 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { attachmentId, createMessage, createSession } from '@matatbread/matbot-core';
-import { MemoryFileStore } from '@matatbread/matbot-core/storage-base';
-import type { FileStore, MatbotMachine, MimeType, Session, ToolContext, ToolEvent } from '@matatbread/matbot-core';
+import {
+  attachmentId, createMessage, type FileStore, type MatbotMachine, type MimeType, type Session, type ToolContext,
+  type ToolEvent, createSession,
+} from '@matatbread/matbot-plugin-api';
+import { MemoryFileStore } from '@matatbread/matbot-plugin-api/storage-base';
 import { plugin as workspacePlugin } from '../../../plugins/workspace/src/index.js';
 
 // A person's attachment is in the file store but not the workspace namespace, and no tool could open one: a

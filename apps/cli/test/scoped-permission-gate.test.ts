@@ -1,8 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { setupPlugin, PLUGIN_API_VERSION } from '@matatbread/matbot-core';
-import type { MatbotMachine, MatbotPlugin, PermissionGate, PermissionRequest } from '@matatbread/matbot-core';
-import { permitted, refused } from '@matatbread/matbot-core';
+import { setupPlugin } from '../../../core/src/registry.js';
+import {
+  PLUGIN_API_VERSION, type MatbotMachine, type MatbotPlugin, type PermissionGate, type PermissionRequest, permitted,
+  refused,
+} from '@matatbread/matbot-plugin-api';
 
 const NOWHERE = {};
 

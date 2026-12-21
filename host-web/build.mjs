@@ -37,7 +37,7 @@ export function resolveExportsEntry(value) {
 }
 
 // Every package in the checkout a page might import, by each name it exports (`@matatbread/matbot-core`,
-// `@matatbread/matbot-core/storage-base`, …) → the module id of its source.
+// `@matatbread/matbot-plugin-api/storage-base`, …) → the module id of its source.
 export async function buildNameMap() {
   const dirsAt = async (rel) => {
     try { return (await readdir(path.join(repoRoot, rel), { withFileTypes: true }))

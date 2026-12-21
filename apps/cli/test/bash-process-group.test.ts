@@ -5,8 +5,9 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import process from 'node:process';
-import type { Session, ToolContext, ToolEvent, Vault } from '@matatbread/matbot-core';
-import { createSession } from '@matatbread/matbot-core';
+import {
+  type Session, type ToolContext, type ToolEvent, type Vault, createSession,
+} from '@matatbread/matbot-plugin-api';
 import { bashTool } from '../../../plugins/bash/src/index.js';
 
 // `bash -c` forks every pipeline stage as its own process, which made two invariants fail together:

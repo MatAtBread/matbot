@@ -6,8 +6,7 @@
 
 These rules say where every piece of code belongs. Code drifted between `plugin-api`, `core` and the
 hosts while no written rule said where it should go and nothing checked. `scripts/check-placement.mjs`
-(`pnpm check:placement`) checks them. A rule the code does not meet yet is reported as `pending`, and
-fails only under `--strict`; the change that makes it true removes its `pending` flag.
+(`pnpm check:placement`) checks them, and a rule the code breaks fails it.
 
 #### The packages
 
@@ -18,7 +17,8 @@ fails only under `--strict`; the change that makes it true removes its `pending`
    It has one entry point plus subpaths for one kind of plugin (provider and storage helpers).
 3. **A host-support package holds platform-specific code that any embedder on that platform may want,
    and nothing else.** `host-node`: the AsyncLocalStorage carriers, the TypeScript module hooks, plugin
-   loading and fetching from disk. `host-web`: the in-page loader and stripping. Platform-neutral code
+   loading and fetching from disk. `host-web`: the in-page loader and stripping, and reading a stripped
+   plugin's tool contracts. Platform-neutral code
    belongs in `core`, and environmental choices belong in the app. Everything a host package offers is
    optional: a standard implementation forces nothing on an embedder. It is not an app, not `core` and
    not a plugin, and no plugin imports it.
@@ -39,7 +39,7 @@ fails only under `--strict`; the change that makes it true removes its `pending`
 - `core` and `plugin-api` are platform-neutral and fully available to embedders. Neither uses a Node or
   browser API; `import.meta.resolve` in `core`'s loader exists on both platforms.
 - `plugin-api` declares the machine and `core` implements it; they meet at `assembleMachine`. A plugin's
-  calls that drive a model (`complete`, `singleTurn`, `ephemeral()`) reach `core` through the machine
+  calls that drive a model (`singleTurn`, `ephemeral()`) reach `core` through the machine
   object `core` builds.
 - What a host supplies is a contract in `core`: `AssembleOptions` (boot storage, vault, providers, gate,
   secret resolution, built-in tools, version) and `HostMembers` (plugin load and unload, resolver,
@@ -70,22 +70,21 @@ Ask in order, and stop at the first yes:
 
 #### What the check enforces
 
-It fails when `plugin-api` imports `core`; when a plugin imports `plugin-api/host` or a `host-*` package;
-when a `host-*` package imports `plugin-api/host`; when an author-facing subpath (`providers-base`,
-`storage-base`) imports the runtime; when a `standard` plugin depends on an `optional` or `example` one;
-and when `matbotDisposition` is not one of those three or is on a package that is not a plugin. Pending
-until the 1.0.0 restructuring: a plugin declaring `core` as a dependency or peer (a devDependency, for
-tests that assemble a machine, is allowed), a plugin importing `core`, and a package re-exporting
-another's names. It reports, and never fails on, the `core` and `host-*` root exports that nothing
-outside their package uses except tests. `plugin-api`'s root is left out of that report: its audience is
-every plugin author, so what this repository leaves unused says nothing about it.
+It fails when `plugin-api` imports `core`; when a plugin depends on `core` (a devDependency, for tests that
+assemble a machine, is allowed) or imports it; when a plugin imports a `host-*` package; when a package
+re-exports another's names; when a `standard` plugin depends on an `optional` or `example` one; and when
+`matbotDisposition` is not one of those three or is on a package that is not a plugin. It reports, and
+never fails on, the `core` and `host-*` root exports that nothing outside their package uses except tests.
+`plugin-api`'s root is left out of that report: its audience is every plugin author, so what this
+repository leaves unused says nothing about it.
 
 #### Why `plugin-api`, and not `core` or a utilities package
 
 - **`core` as the plugin's API.** A plugin importing `core`'s root loads the runtime, so the helpers need
   their own subpath and a script to keep it from reaching the runtime. `providers-base` and
-  `storage-base` were separate packages until 2026-06-23, were merged into `core`, and needed a check to
-  restore their boundary.
+  `storage-base` were separate packages until 2026-06-23 and were merged into `core`, where a check had
+  to keep them from the runtime. Since 1.0.0 they are `plugin-api`'s subpaths, which have no runtime to
+  reach.
 - **`plugin-api` as types and constants only.** About half its lines are runtime code that some 50
   plugins call. Moved to `core`, they would put a `core` dependency back on nearly every plugin, and
   separate each type from its own functions (`StoreQuery` from its evaluator, `XError` from `isXError`).
@@ -121,26 +120,29 @@ specifier's entry module is, by the host's own rules (the CLI's includes a check
 own install and a remote plugin already mirrored in its cache), for a plugin that takes a specifier as data.
 A specifier that would have to be fetched or installed locates nothing.
 
-### The `/host` boundary
+### What a host uses
 
-`plugin-api`'s root answers exactly one question: **what does a plugin need in order to be a plugin?** Anything whose audience is an *embedder standing a machine up* lives behind `@matatbread/matbot-plugin-api/host` — carrier installers (`installPrincipalCarrier`, `installUsageCarrier` and the platform carrier factories), the capture-safe swap proxies (`forwardingProxy`, `makeSwappable`), the mount table's producer half (`createMountTable`, `MountTable`), the quiescent-edge machinery a host needs (`machineBusy`, `contextSwitch`, `quiesced`, `scheduleAtEdge`), `unifyServices`, `singleTurnRequest`, `HookRegistry`, `createNotifier`/`scopedNotifier`, and the `Broadcaster` primitive. `core` re-exports all of it, so an app depending on core needs no direct `/host` import — and no plugin in this repo imports any of it.
+Until 1.0.0 `plugin-api` had a `/host` subpath for embedders. It is gone, its contents placed by the rules:
+what holds machine state or assembles a machine is `core`'s (`core/src/machine/`: the swap proxies, the
+mount table, `unifyServices`, the usage carrier, the quiescent edge), and the stateless pieces a host also
+calls are `plugin-api`'s root, like any other helper (`installPrincipalCarrier`,
+`createConstantPrincipalCarrier`, `createNotifier`, `scopedNotifier`, `broadcast`).
 
-**It is a file boundary, not an export list**, so it cannot quietly erode: host assembly lives in `host-machine.ts`, and `index.ts` uses `export type *` plus a named value list for the two files that are deliberately split down the middle. Four subsystems are split rather than moved whole, because each has a real author-facing half:
+`core`'s root exports what a host stands a machine up with — `assembleMachine` and its option types,
+`preScanStorage`, the plugin loader and registry lookups, `createPluginTool` and `createProviderTool`, the
+provider registry, `VaultImpl`, the usage carrier — and nothing else.
 
-| Subsystem | Root (plugin) | `/host` (embedder) |
-|---|---|---|
-| principal  | `runAs`, `currentPrincipal`, `tryCurrentPrincipal` | `installPrincipalCarrier`, `enterPrincipal`, `createConstantPrincipalCarrier` |
-| notifications | `Notifier` type, `notifyingStore`, `ItemChangeKind`/`RegistryChangeKind` | `createNotifier`, `scopedNotifier`, `Broadcaster` |
-| mount table | `Mounted`, `MountConsumeOptions`, `MountedMachine` (the contract of `services.mounted`) | `MountTable`, `createMountTable` (driven by register + the quiescent edge) |
-| quiescent edge | `onContextQuiesce`, `Quiescer` — defer work to the next safe moment | `machineBusy`, `contextSwitch`, `quiesced`, `scheduleAtEdge` |
-
-Fan-out is the one place the split implies a rule rather than just a location: a plugin that wants to publish an event uses the **`Notifier`**, which is why the raw broadcaster is host-side.
+A plugin reaches the machine through what `setup()` is handed, never by importing `core`: `onContextQuiesce`
+defers work to the next quiescent edge, `plugins()` lists what is loaded, and `createPluginTool` and
+`createProviderTool` are members, so a plugin offering its own `plugin` or `provider` tool (google-drive)
+builds it from core's. A plugin publishes an event through the `Notifier`; the raw broadcaster is a
+stateless helper for whoever wires one.
 
 ### Boot assembly
 
 **`assembleMachine` (core) is the one expression of the boot graph**: the swap-members and their boot
 defaults, the guarded store proxies, the deferred `StorageBackend` swap and the mount table,
-`register`/`unregister`, `complete`, the session runner, and the core tools (`gate_action`,
+`register`/`unregister`, `singleTurn`, the session runner, and the core tools (`gate_action`,
 `single_turn`, `about_matbot`). Both apps call it. It was two hand-kept copies, and a step added to one
 was simply absent from the other with nothing to fail.
 

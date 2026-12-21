@@ -1,9 +1,10 @@
 import { loadPluginsWithDescriptions, createHost, installCarriers } from '@matatbread/matbot-host-node';
 import { EnvFileVault }               from './env-vault.js';
-import type { PromptFn, AssembledMachine } from '@matatbread/matbot-core';
-import { ProviderRegistryImpl,
-         getFailedPlugins, getPluginNameForSpecifier, getRegisteredPlugins,
-         assembleMachine, preScanStorage, isProviderAlias } from '@matatbread/matbot-core';
+import { type PromptFn, isProviderAlias } from '@matatbread/matbot-plugin-api';
+import {
+  type AssembledMachine, ProviderRegistryImpl, getFailedPlugins, getPluginNameForSpecifier, getRegisteredPlugins,
+  assembleMachine, preScanStorage, createPluginTool, createProviderTool,
+} from '@matatbread/matbot-core';
 import { FilesystemStorageBackend } from '@matatbread/matbot-storage-filesystem';
 import process                      from 'node:process';
 import path                         from 'node:path';
@@ -16,11 +17,10 @@ import { runSetupWizard }           from './setup-wizard.js';
 import { createAcquirer }           from '@matatbread/matbot-host-node/fetch';
 import { fileURLToPath }            from 'node:url';
 import { isBackground, stamp, yellow } from './terminal.js';
-import { createPluginTool, createProviderTool } from '@matatbread/matbot-core';
 import { cliPlugins }               from './plugins/cli-plugins.js';
 import { cliProviders }             from './plugins/cli-providers.js';
-import { findDuplicateSingletons, describeDuplicateSingleton } from './plugins/singletons.js';
-import { pluginFingerprint, recordLoaded } from './plugins/fingerprint.js';
+import { findDuplicateSingletons, describeDuplicateSingleton } from '@matatbread/matbot-host-node';
+import { pluginFingerprint, recordLoaded } from '@matatbread/matbot-host-node/fetch';
 
 /**
  * Find and read the configuration, running the setup wizard when there is none, and move into its project:
@@ -99,6 +99,8 @@ export async function bootMachine(opts: CliOpts, config: MatbotConfig, configPat
     projectDir: configDir,
     cacheDir:   path.join(configDir, '.plugins'),
     appDir:     fileURLToPath(new URL('..', import.meta.url)),
+    ...envMs('MATBOT_FETCH_TIMEOUT_MS', 'fetchTimeoutMs'),
+    ...envMs('MATBOT_PREFETCH_BUDGET_MS', 'prefetchBudgetMs'),
   });
 
   // Resolve plugin specifiers here so we can pre-scan for a storage backend before any store exists.
@@ -216,4 +218,9 @@ export async function bootMachine(opts: CliOpts, config: MatbotConfig, configPat
   recordOrigPaths(config.plugins);
 
   return { services, makeRunner, providers };
+}
+
+function envMs<K extends string>(name: string, key: K): { [k in K]?: number } {
+  const ms = Number(process.env[name]);
+  return ms > 0 ? { [key]: ms } as { [k in K]: number } : {};
 }

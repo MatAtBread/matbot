@@ -3,11 +3,10 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { executeQuery } from '@matatbread/matbot-core/storage-base';
-import { StoreQueryError } from '@matatbread/matbot-core';
+import { executeQuery } from '@matatbread/matbot-plugin-api/storage-base';
+import { StoreQueryError, type StoreQuery, type Store } from '@matatbread/matbot-plugin-api';
 import { SQLiteStorageBackend } from '../../../plugins/storage/sqlite/src/backend.ts';
 import { SQLiteStore } from '../../../plugins/storage/sqlite/src/store.ts';
-import type { StoreQuery, Store } from '@matatbread/matbot-plugin-api';
 
 // The StoreQuery grammar claims to be a translation target rather than an engine: the SQLite backend
 // compiles it to SQL instead of loading the namespace into memory. That claim is only worth anything

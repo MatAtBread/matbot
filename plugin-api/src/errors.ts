@@ -78,6 +78,19 @@ export function failureForStatus(status: number): FailureClass | undefined {
   return undefined;
 }
 
+// A failure's class in words, for a reader that gets only the text — a model that delegated the work. It
+// says what happened and leaves the decision to that reader; unclassified is said too, since silence would
+// read as "nothing to add" rather than "nobody said".
+export function withFailureNote(text: string, failure: FailureClass | undefined): string {
+  switch (failure) {
+    case 'unavailable': return `${text} [temporary: the same request may work if tried again later]`;
+    case 'denied':      return `${text} [refused: trying again will not change this]`;
+    case 'invalid':     return `${text} [the request itself is wrong: trying it again unchanged will not help]`;
+    case undefined:     return `${text} [not classified: nothing said whether trying again could help]`;
+    default:            return text;
+  }
+}
+
 /**
  * Thrown by Vault.resolve() when one or more ${NAME} placeholders cannot be resolved.
  * `missingKeys` carries the unresolved key names (e.g. `ANTHROPIC_API_KEY`) so callers

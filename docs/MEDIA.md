@@ -162,7 +162,7 @@ a counter — a counter is wrong after a restart, a swap, or anything deleting a
 There is no media service and no interface to implement. Attachments are files in the `FileStore` — the
 file area of the `StorageBackend` in force — under the namespace `session-media`, which is what tells them
 apart from workspace files and anything else in the store. `FileMetaData` already carries `sessionId` /
-`messageId` / `namespace` / `allowed`, and `FileFilter` already filters on `sessionId`, so session-scoped
+`messageId` / `namespace` / `allowed`, and `query` already filters on `sessionId`, so session-scoped
 lifetime, per-message attribution and a servable flag are in the shape already. **Every `FileStore` holds
 attachments, unchanged**, and attachments work wherever files do, with no configuration.
 
@@ -185,7 +185,7 @@ object.)
 | per-principal partitions | `@matatbread/matbot-storage-profiles` | `plugins/storage/profiles/src/file-store.ts` |
 
 None of these was changed to support media. If yours implements `FileStore` honestly — in particular
-persisting the `opts` it is handed, and honouring `FileFilter.sessionId` in `list()` — it already holds
+persisting the `opts` it is handed and reporting them, so `query` finds a session's files — it already holds
 attachments.
 
 One thing to get right that is easy to miss: `put(name, …)` with a **name** and with **`undefined`** are

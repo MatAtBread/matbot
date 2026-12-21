@@ -1,17 +1,21 @@
-import type {
-  MatbotMachine, MatbotServices, MatbotPlugin, Store, Session, StorageBackend, Vault, Notifier,
-  KnowledgeIndex, PermissionGate, PluginSettings, ProviderConfig, ProviderAdapter, SessionRunner, SessionAppender, ServiceOrigin, Tool, Usage,
+import {
+  type MatbotMachine, type MatbotServices, type MatbotPlugin, type Store, type Session, type StorageBackend,
+  type Vault, type Notifier, type KnowledgeIndex, type PermissionGate, type PluginSettings, type ProviderConfig,
+  type ProviderAdapter, type SessionRunner, type SessionAppender, type ServiceOrigin, type Tool, type Usage,
+  createNotifier, notifyingStore, createMessage, describeProviders,
 } from '@matatbread/matbot-plugin-api';
 import {
-  forwardingProxy, makeSwappable, supplyingProxy, createMountTable, scheduleAtEdge, createNotifier, recordUsage, singleTurnRequest,
-  HookRegistry, DERIVED_KEYS, isDerivedKey,
-} from '@matatbread/matbot-plugin-api/host';
-import type { CoreSupplies, SwapFn } from '@matatbread/matbot-plugin-api/host';
-import { notifyingStore, createMessage, describeProviders } from '@matatbread/matbot-plugin-api';
-import { mediumGuard } from './storage-base/medium-guard.js';
-import { MemoryStore } from './storage-base/memory-store.js';
-import { queryByListing } from './storage-base/query-by-listing.js';
-import { unifyServices } from './plugin.js';
+  forwardingProxy, makeSwappable, supplyingProxy, createMountTable, DERIVED_KEYS, isDerivedKey,
+  type CoreSupplies, type SwapFn, unifyServices,
+} from './machine/host-machine.js';
+import { onContextQuiesce, scheduleAtEdge } from './machine/context-switch.js';
+import { recordUsage } from './machine/usage-context.js';
+import { HookRegistry } from './hooks.js';
+import { createPluginTool } from './plugin-tool.js';
+import { createProviderTool } from './provider-tool.js';
+import { mediumGuard } from './storage/medium-guard.js';
+import { MemoryStore } from '@matatbread/matbot-plugin-api/storage-base';
+import { queryByListing } from './storage/query-by-listing.js';
 import {
   loadProviderAdapter, recordServiceKey, getPluginNameForSpecifier, getRegisteredPlugins, unloadPlugin, registrantOf, installServiceOrigins,
 } from './registry.js';
@@ -346,7 +350,10 @@ export function assembleMachine(opts: AssembleOptions): AssembledMachine {
       throw new Error('settings() is only available within a plugin scope (use the services passed to setup()).');
     },
     createStore,
-    get(key) { return serviceRegistry.get(key as string) as never; },
+    onContextQuiesce,
+    plugins: getRegisteredPlugins,
+    createPluginTool,
+    createProviderTool,
     // StorageBackend is staged for the quiescent edge, which marks its mount dirty once the swap lands;
     // the other swap-keys repoint at once and mark dirty for the edge to multicast.
     async register(key, value) {
@@ -378,19 +385,22 @@ export function assembleMachine(opts: AssembleOptions): AssembledMachine {
     },
     registerFrontend() { /* bound per plugin in setupPlugin's scope */ },
 
-    async complete(req) {
+    async singleTurn(req) {
       // An alias is resolved here, where the call is made, and nowhere above.
       const raw = providers.resolve(req.provider);
-      if (raw === undefined) throw new Error(`complete(): unknown provider "${req.provider}". Available: ${describeProviders(providers)}`);
+      if (raw === undefined) throw new Error(`singleTurn(): unknown provider "${req.provider}". Available: ${describeProviders(providers)}`);
       const resolved = await resolveConfig({
         ...raw,
         // Per-call overrides shallow-merged over the config's own parameters (request wins).
         ...(req.parameters !== undefined ? { parameters: { ...raw.parameters, ...req.parameters } } : {}),
       });
       const adapter = await loadProviderAdapter(services, resolved);
+      const asked = req.messages ?? [createMessage({
+        role: 'user', traceId: '', content: typeof req.prompt === 'string' ? [{ type: 'text', text: req.prompt }] : req.prompt,
+      })];
       const messages = req.system !== undefined
-        ? [createMessage({ role: 'system', content: [{ type: 'text', text: req.system }], traceId: crypto.randomUUID() }), ...req.messages]
-        : req.messages;
+        ? [createMessage({ role: 'system', content: [{ type: 'text', text: req.system }], traceId: crypto.randomUUID() }), ...asked]
+        : asked;
       let text = '';
       // Folded as the runner folds a turn's usage, because an adapter may report one call in several
       // parts: anthropic sends input + cache counts on `message_start` and output on `message_delta`.
@@ -406,15 +416,11 @@ export function assembleMachine(opts: AssembleOptions): AssembledMachine {
       recordUsage(raw.name, usage, { startedAt: new Date(startedAt).toISOString(), durationMs: Date.now() - startedAt });
       return { text, usage };
     },
-    async singleTurn(req) {
-      return this.complete(singleTurnRequest(req));
-    },
 
     ...opts.host(() => services),
     providers,
     mounted:  mountTable.mounted,
     sessions,
-    files:    fileStore,
     get run() { return runner; },
     ephemeral(opts) {
       const store = new MemoryStore<Session>();
@@ -430,7 +436,7 @@ export function assembleMachine(opts: AssembleOptions): AssembledMachine {
     get PermissionGate() { return activeGate; },
     get KnowledgeIndex() { return knowledge; },
   };
-  const services: MatbotMachine = unifyServices(baseServices);
+  const services: MatbotMachine = unifyServices(baseServices, key => serviceRegistry.get(key));
 
   // Resolved per turn, so it sees live `provider` edits, and an alias here, where the turn calls it: the
   // runner keeps the name it was given, which is what a message records. `null` is a name nothing

@@ -13,3 +13,4 @@ export type { ProvisionPlan } from './provision.js';
 export { mirrorPath } from './cache-layout.js';
 export { exportsEntry } from './package-exports.js';
 export { detectPackageManager, addFlags } from './package-manager.js';
+export { pluginRoot, fingerprintDir, pluginFingerprint, recordLoaded, loadedFingerprint, forgetLoaded } from './fingerprint.js';

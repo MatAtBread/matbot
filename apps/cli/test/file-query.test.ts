@@ -1,10 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { queryByListing } from '@matatbread/matbot-core/storage-base';
-import { StoreQueryError } from '@matatbread/matbot-core';
-import type { FilePutOptions, MimeType, StoreQuery } from '@matatbread/matbot-plugin-api';
-import { SQLiteFileStore } from '../../../plugins/storage/sqlite/src/file-store.ts';
+import { queryByListing } from '../../../core/src/storage/query-by-listing.js';
+import { StoreQueryError, type FilePutOptions, type MimeType, type StoreQuery } from '@matatbread/matbot-plugin-api';
+import { SQLiteFileStore } from '../../../plugins/storage/sqlite/src/file-store.js';
 
 // SQLite answers `FileStore.query` itself, by making each row's metadata the document its query compiler
 // already queries. What it answers must be what core's fallback answers over the same store's listing, so

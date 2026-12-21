@@ -9,6 +9,81 @@ filled**, and **Bug fixes** cover `core` (the contract consumers depend on);
 **Optional** covers new or updated plugins, frontends, and apps — more likely to
 churn and less likely to affect a consumer who doesn't use them.
 
+## Unreleased
+
+### Breaking changes
+
+- **No plugin depends on `core`.** What a plugin needs of the machine is on what `setup()` is handed:
+  `plugins()` (every plugin loaded now), `createPluginTool(extras)` and `createProviderTool(admin)` (core's
+  `plugin` and `provider` tools, for a plugin offering its own over them) and `onContextQuiesce(flush)`.
+  Their types (`ExtraPlugins`, `PluginInstall`, `PluginInstallPlan`, `PluginRefetch`, `ProviderAdmin`,
+  `ProviderFactory`, `ResolvedAdapter`) and the built-in tools' contracts are `plugin-api`'s.
+- **`@matatbread/matbot-plugin-api/host` is gone.** What holds machine state or assembles a machine (the swap
+  proxies, the mount table, `unifyServices`, the usage carrier, the quiescent edge, `HookRegistry`) is core's
+  own; the stateless pieces are on `plugin-api`'s root (`installPrincipalCarrier`, `enterPrincipal`,
+  `createConstantPrincipalCarrier`, `createNotifier`, `scopedNotifier`, `broadcast`, `scopeIterator`,
+  `callFrame`, `callFramesOf`, `withCallFrames`, `askPermissionGate`).
+- **`providers-base` and `storage-base` are `plugin-api`'s subpaths**, `@matatbread/matbot-plugin-api/providers-base`
+  and `/storage-base` (were core's). `MemoryStore`, `MemoryStorageBackend` and `MemoryFileStore` are in
+  `/storage-base`. `createSession`, `appendMessage`, ephemeral turns, `humanBytes` and `withFailureNote` are
+  on `plugin-api`'s root.
+- **`core`'s root exports what a host stands a machine up with**, and nothing else: `assembleMachine` and
+  its option types, `preScanStorage`, `loadPlugins`, the registry lookups, `teardownPlugins`,
+  `createPluginTool`, `createProviderTool`, `ProviderRegistryImpl`, `VaultImpl`, `systemPrincipal`, the usage
+  carrier, `usageByProvider`, `makePluginSettings` and `wireDescription`. It no longer re-exports
+  `plugin-api`'s names: import each from `plugin-api`.
+- **`MatbotRuntime` loses `get`, `files` and `complete`.** Read a service as a member (`services.<Key>`) and
+  the file store as `services.FileStore`. `singleTurn` takes `messages` in place of `prompt` for what
+  `complete` did, and `CompletionRequest` is gone.
+- **`FileFilter` is gone: `FileStore.list()` takes no filter.** It enumerates; `query` filters, as for any
+  store.
+- **Stored answers in a 0.6.x format are no longer converted.** The gate-subject converters (core's, http's,
+  mcp's, mcp-http's, function-runner-node's, gate-fs-node's, telegram's), function-tools' grant migration and
+  background-jobs' warning about legacy schedules are removed. A store last written by 0.6.x is upgraded by
+  running 0.7.x on it once.
+- **A permission answer in the format before scopes (a list or `true` straight under the gate id) is no
+  longer migrated or warned about: it is not an answer.** Before moving to 1.0.0, run the installation once
+  on 0.6.2 or later, which migrates the stored ones and warns about any in `default_settings:`.
+- **`host-node`'s root exports what an embedder uses**: `createHost`, `installCarriers`,
+  `loadPluginsWithDescriptions`, `readPluginMeta`, `normalizeRuntimes` and the duplicate-singleton check.
+  `createAlsPrincipalCarrier`, `createAlsUsageCarrier`, `nodePluginResolver`, `loadRequest`,
+  `resolveInstalledPlugin`, `typeScriptStripper` and `backfillPluginDescription` go: `installCarriers` installs
+  the carriers, and `createHost` does the rest.
+- **`host-node` reads no environment variable.** `createAcquirer` takes `fetchTimeoutMs` and
+  `prefetchBudgetMs`; the CLI still reads them from `MATBOT_FETCH_TIMEOUT_MS` and `MATBOT_PREFETCH_BUDGET_MS`.
+- **The browser `ToolTypeIndex` is a plugin**, `@matatbread/matbot-tool-types-browser`, and leaves `host-web`
+  (`createBrowserToolTypeIndex`, `extractToolContracts` and `collectContractAliases` go). `createHost`'s
+  `onSources` goes too: host-web reads a fetched plugin's tool contracts itself and stamps them on it.
+- **control-ui: a `Link`'s `where`, and the `where` of `view` and `run`, is a `Cond`** (a store-query
+  `Filter`), not a map of paths to strings. Values compare type-strictly, so `"5"` no longer matches `5`.
+
+### API gaps filled
+
+- **`MatbotPlugin.toolContracts`**, host-stamped like `resolvedUrl`: the tool contracts a plugin's source
+  declares, for a host with no compiler. `loadPlugins` takes it on a request.
+- **`queryFileNamespace(files, namespace, query)`** in `plugin-api`: a model's query over one namespace of the
+  file store, as `workspace_action` and `media_action` answer it, with `FILTER_GRAMMAR` and
+  `SCOPED_QUERY_PAGING`, the text a description states the grammar with.
+- **`resolvePage(query)`** in `/storage-base`: the page a query or its cursor asks for, validated, for a
+  backend answering `query` itself.
+- **`host-node` has what the CLI kept of plugin identity**: `findDuplicateSingletons`,
+  `describeDuplicateSingleton` and `normalizeRuntimes` on its root, and the plugin fingerprints on `./fetch`.
+
+### Bug fixes
+
+- **A trigger's params match whatever order their keys are in.** They were compared as JSON text, so a
+  stored trigger whose keys came back in another order was a different one, and importing a seed again
+  added it a second time.
+
+### Optional
+
+- **tool-types-browser** — new: the browser's `ToolTypeIndex`, from the contracts stamped on each plugin. The
+  web bundle loads it, and bakes each built-in plugin's contracts into its entry.
+- **workspace, media-query, tool-store** — one statement of the query grammar in their descriptions, which
+  gives workspace and media `arrayContains`.
+- **control-ui** — `view` and `run` refuse a `where` that is not a condition, naming where in it; a row with
+  no value for a placeholder its link's `where` uses has no link.
+
 ## 0.7.0
 
 ### Breaking changes

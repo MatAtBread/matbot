@@ -133,7 +133,7 @@ export type Marker<K extends string = string> = {
  * "was this written by a call `my-plugin` made?" looks at the frames, not at anything in `data`, which is the
  * writer's to say. So the host builds every frame and a tool cannot supply one — a `by` on the event a tool
  * yields is not read (the runner builds the stored block from `creator` and `data` alone), and the frames a
- * nested call carries up travel on a symbol only the host writes (`/host`'s `withCallFrames`).
+ * nested call carries up travel on a symbol only the host writes (`withCallFrames`).
  *
  * - `tool` is the name the call was made by. A name is a weak identity — a tool can be wrapped, and a
  *   reload may register another under it — so read it as what was called, never as who answered.
@@ -264,13 +264,6 @@ export type SessionStatus = 'active' | 'archived' | 'pinned';
 export interface Session {
   id:                    string;
   version:               string;
-  // Legacy: persisted sessions may still carry `ownerPrincipalId` / `actorPrincipalId` / `persona`, and
-  // `contexts` (a required-but-never-read `string[]`, dropped at 0.4.0 — system context is contributed by
-  // SystemContextContributor, not carried on the session). Never read — ownership-at-rest is structural
-  // (the storage partition), resolved via the backend, not a field. Likewise `parentSessionId` /
-  // `branchPointMessageId` (dropped at 0.4.18): a fork or split records its relation as a marker in the
-  // session (`peerSessionId` + `targetMsg`), which is what a frontend reads. Left undeclared; old data
-  // keeps them harmlessly as excess properties.
   title?:    string;
   status:    SessionStatus;
   messages:  Message[];

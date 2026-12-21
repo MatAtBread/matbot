@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createAboutMatbotTool, SystemContextRegistryImpl } from '@matatbread/matbot-core';
+import { createAboutMatbotTool } from '../../../core/src/about.js';
+import { SystemContextRegistryImpl } from '../../../core/src/system-context.js';
 import type { MatbotMachine, Session, ToolContext } from '@matatbread/matbot-plugin-api';
 
 // `about_matbot` is what the model reaches for when asked "what are you running?" — and the system

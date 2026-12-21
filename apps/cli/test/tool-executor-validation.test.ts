@@ -1,7 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ToolRegistryImpl, TOOL_INPUT_INVALID } from '@matatbread/matbot-core';
-import type { ToolCallJudge } from '@matatbread/matbot-core';
+import { ToolRegistryImpl, TOOL_INPUT_INVALID, type ToolCallJudge } from '../../../core/src/tool-registry.js';
 import type { Tool, ToolContext, ToolEvent } from '@matatbread/matbot-plugin-api';
 
 // Validation sits on the EXECUTOR, not in a `toolcall` hook, because the hook is a runner channel and

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { MatbotMachine, StorageBackend, Tool, ToolTypeIndex } from '@matatbread/matbot-core';
+import type { MatbotMachine, StorageBackend, Tool, ToolTypeIndex } from '@matatbread/matbot-plugin-api';
 import { createToolTypesPlugin } from '@matatbread/matbot-tool-types';
 import { createHost } from '@matatbread/matbot-host-node';
 import { plugin as filesystemStorage } from '../../../plugins/storage/filesystem/src/index.ts';
@@ -57,6 +57,7 @@ test('with no projectDir the type check resolves from its own install, not the w
   };
   let index: ToolTypeIndex | undefined;
   await createToolTypesPlugin().setup!({
+    plugins: () => [],
     Notifier: { consume: () => {}, notify: () => {} },
     mounted: { observe() {} },
     tools: { list: () => [probe], resolve: (n: string) => n === 'probe' ? probe : null, register() {}, remove() {}, removeByPlugin() {} },

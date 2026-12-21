@@ -1,6 +1,8 @@
-import type { ProviderAdmin, ProviderRegistry, MatbotPlugin, ProviderConfig, ProviderEntry, ToolContext,
-              ResolvedAdapter } from '@matatbread/matbot-core';
-import { isProviderAlias, getRegisteredPlugins, getSpecifierForPlugin } from '@matatbread/matbot-core';
+import {
+  type ProviderAdmin, type ResolvedAdapter, type ProviderRegistry, type MatbotPlugin, type ProviderConfig,
+  type ProviderEntry, type ToolContext, isProviderAlias,
+} from '@matatbread/matbot-plugin-api';
+import { getRegisteredPlugins, getSpecifierForPlugin } from '@matatbread/matbot-core';
 import { readFile, writeFile }                               from 'node:fs/promises';
 import { fileURLToPath }                                     from 'node:url';
 import path                                                  from 'node:path';

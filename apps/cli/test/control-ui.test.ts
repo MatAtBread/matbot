@@ -1,11 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { HookRegistry } from '@matatbread/matbot-core';
-import type { MatbotMachine, Tool, ToolTypeIndex } from '@matatbread/matbot-core';
+import { HookRegistry } from '../../../core/src/hooks.js';
+import type { MatbotMachine, Tool, ToolTypeIndex } from '@matatbread/matbot-plugin-api';
 import { createToolTypesPlugin } from '@matatbread/matbot-tool-types';
-import { plugin, checkStructure, checkStoreVerbs, bindParams, bindPrompt, holds, PanelError } from '@matatbread/matbot-control-ui';
-import type { FrontendControlUI, Panel, PanelView, StoreVerbs } from '@matatbread/matbot-control-ui';
+import {
+  plugin, checkStructure, checkStoreVerbs, bindParams, bindPrompt, holds, PanelError,
+} from '@matatbread/matbot-control-ui';
+import type { FrontendControlUI, Panel, PanelView, StoreVerbs } from '@matatbread/matbot-control-ui-types';
 import { triggersPanel } from '@matatbread/matbot-triggers';
 import { filesPanel, plugin as workspacePlugin } from '@matatbread/matbot-tool-workspace';
 import { mediaPanel, plugin as mediaPlugin } from '@matatbread/matbot-media-query';
@@ -18,6 +20,7 @@ function machine(extra: Record<string, unknown> = {}): { m: MatbotMachine; notes
   const notes: unknown[] = [];
   const stored = new Map<string, unknown>();
   const m = Object.assign({
+    plugins: () => [],
     settings: () => ({
       get: async (k: string) => stored.get(k),
       set: async (k: string, v: unknown) => { stored.set(k, v); },
@@ -161,7 +164,7 @@ test('control-ui: view resolves a panel where its tools are, and run runs a verb
         { name: 'Ask', do: 'Explain $row.subject' },
         { name: 'Absent', do: { tool: 'missing' } },
       ],
-      links: [{ panel: 'things', text: 'Same gate', where: { gate: '$row.gate' } }] } }],
+      links: [{ panel: 'things', text: 'Same gate', where: { op: 'eq', field: 'gate', value: '$row.gate' } }] } }],
     verbs: [{ name: 'Choose', input: { which: { prompt: 'Which?', choices: { panel: 'things' } } }, do: 'Pick $input.which' },
       { name: 'Clear shown', do: { tool: 'act', params: { id: '$visible' } }, result: 'said' }],
   });
@@ -184,15 +187,20 @@ test('control-ui: view resolves a panel where its tools are, and run runs a verb
   assert.deepEqual(g!.sections![1]!.rows[0]!.fields.at(-1), { kind: 'badge', styles: ['strike'], value: 'gone', title: 'gone' });
   assert.deepEqual(a!.verbs.map(v => v.ref), ['groups.0.item.verbs.0', 'groups.0.item.verbs.1'], 'an unregistered tool\'s verb is not offered');
   assert.deepEqual(b!.verbs.map(v => v.ref), ['groups.0.item.verbs.1'], 'a verb\'s ref is its place in the description, not in the filtered list');
-  assert.deepEqual(a!.links, [{ panel: 'things', text: 'Same gate', where: { gate: 'fs.read' }, count: 2 }]);
+  assert.deepEqual(a!.links, [{ panel: 'things', text: 'Same gate', where: { op: 'eq', field: 'gate', value: 'fs.read' }, count: 2 }]);
   assert.deepEqual(view.verbs[0]!.input!.which!.choices, [{ value: 'a', text: '/x' }, { value: 'b', text: '/y' }, { value: 'c', text: 'h' }, { value: 'd', text: 'nameless' }]);
 
-  const filtered = await exec({ action: 'view', panel: 'things', where: { gate: 'http' } }) as PanelView;
+  const filtered = await exec({ action: 'view', panel: 'things', where: { op: 'eq', field: 'gate', value: 'http' } }) as PanelView;
   ui.register({ name: 'kept', title: 'Kept', groups: [{ list: { tool: 'things' }, rows: 'entries', when: { op: 'and', clauses: [{ op: 'exists', field: 'gate', value: true }, { op: 'not', clause: { op: 'eq', field: 'gone', value: true } }] },
     item: { id: 'id', fields: [{ path: 'subject', as: 'label' }] } }] });
   const kept = await exec({ action: 'view', panel: 'kept' }) as PanelView;
   assert.deepEqual(kept.groups[0]!.rows.map(r => r.id), ['a', 'b'], 'a group\'s when leaves out the rows it does not hold for');
   assert.deepEqual(filtered.groups[0]!.sections!.map(s => s.key), ['http']);
+  assert.deepEqual(g!.sections![2]!.rows[0]!.links, [], 'a row with nothing to filter by has no filtered link');
+  const literal = await exec({ action: 'view', panel: 'things', where: { op: 'eq', field: 'gate', value: '$row.gate' } }) as PanelView;
+  assert.deepEqual((literal.groups[0]!.sections ?? []).flatMap(s => s.rows), [], 'a filter given to view is values: a "$" in one is not a placeholder');
+  assert.match(String((await exec({ action: 'view', panel: 'things', where: { op: 'eq', field: 'gate' } }) as { message: string }).message),
+    /^where/, 'and one that is no condition is refused, naming where in it');
 
   assert.deepEqual(view.grouping, { options: [{ path: 'gate', label: 'gate', kind: 'id' }, { path: 'effect', label: 'effect', kind: 'text' },
     { path: 'n', label: 'count', kind: 'number' }], current: 'gate' },
@@ -290,7 +298,7 @@ test('control-ui: a grouping\'s verbs act on each section: by its key, its rows,
     { kind: 'file', namespace: 'logs', name: '/x' }, 'a file is opened by its namespace and name, for the frontend to open its own way');
   assert.deepEqual(await run(4, { key: 'http' }), { kind: 'file', namespace: 'logs', name: 'http' });
   assert.deepEqual(await run(1, { key: 'fs.read' }), { kind: 'done', message: 'a,b in fs.read' });
-  assert.deepEqual(await run(1, { key: 'fs.read', where: { subject: '/x' } }), { kind: 'done', message: 'a in fs.read' },
+  assert.deepEqual(await run(1, { key: 'fs.read', where: { op: 'eq', field: 'subject', value: '/x' } }), { kind: 'done', message: 'a in fs.read' },
     '$rows are the section\'s rows the view\'s where passed');
   assert.deepEqual(await run(1, { key: null }), { kind: 'done', message: 'd in null' }, 'the section without a value has the key null');
   assert.deepEqual(await run(3, { key: 'fs.read' }), { kind: 'prompt', text: 'Look at "fs.read"' });
@@ -517,7 +525,7 @@ test('control-ui: a hidden panel is not there but for list, and its tools are no
     executor: { async *execute() { listings++; yield { type: 'result', value: { rows: [{ id: 'a', name: 'A' }] } }; } } });
   ui.register(panel({ name: 'things', title: 'Things', groups: [{ list: { tool: 'things' }, rows: 'rows', item: { id: 'id', fields: [{ path: 'name', as: 'label' }] } }] }) as unknown as Panel);
   ui.register(panel({ name: 'other', groups: [{ list: { tool: 'things' }, rows: 'rows', item: { id: 'id', fields: [{ path: 'name', as: 'label' }],
-    links: [{ panel: 'things', where: { id: '$selected' } }] } }],
+    links: [{ panel: 'things', where: { op: 'eq', field: 'id', value: '$selected' } }] } }],
     verbs: [{ name: 'Pick', input: { which: { prompt: 'Which?', choices: { panel: 'things' } } }, do: 'Pick $input.which' }] }) as unknown as Panel);
   const exec = async (req: Record<string, unknown>): Promise<{ type: string; value?: unknown; message?: string }> => {
     let last: unknown;

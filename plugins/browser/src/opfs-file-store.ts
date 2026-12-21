@@ -1,5 +1,6 @@
-import { checkedFileId } from '@matatbread/matbot-core';
-import type { FileFilter, FileHandle, FilePutOptions, ImplementationOf, MimeType } from '@matatbread/matbot-core';
+import {
+  checkedFileId, type FileHandle, type FilePutOptions, type ImplementationOf, type MimeType,
+} from '@matatbread/matbot-plugin-api';
 
 interface OPFSMeta {
   id:          string;
@@ -165,8 +166,8 @@ export class OPFSFileStore implements ImplementationOf<'FileStore'> {
   }
 
   async getByName(name: string, namespace?: string): Promise<FileHandle | null> {
-    for await (const handle of this.list(namespace !== undefined ? { namespace } : {})) {
-      if (handle.name === name) return handle;
+    for await (const handle of this.list()) {
+      if (handle.name === name && (!namespace || handle.namespace === namespace)) return handle;
     }
     return null;
   }
@@ -179,7 +180,7 @@ export class OPFSFileStore implements ImplementationOf<'FileStore'> {
     ]);
   }
 
-  async *list(filter?: FileFilter): AsyncIterable<FileHandle> {
+  async *list(): AsyncIterable<FileHandle> {
     const dir = await filesDir(this.dirName);
     // TypeScript DOM lib doesn't expose the async iterator methods on
     // FileSystemDirectoryHandle yet; cast to use the runtime-available protocol.
@@ -191,11 +192,6 @@ export class OPFSFileStore implements ImplementationOf<'FileStore'> {
       try { id = decodeURIComponent(name.slice(0, -META.length)); } catch { continue; }
       const fh  = await this.get(id);
       if (!fh) continue;
-      if (filter?.namespace    && fh.namespace    !== filter.namespace)          continue;
-      if (filter?.sessionId    && fh.sessionId    !== filter.sessionId)         continue;
-      if (filter?.mimeType     && !fh.mimeType.startsWith(filter.mimeType))     continue;
-      if (filter?.createdAfter  && fh.createdAt < filter.createdAfter)          continue;
-      if (filter?.createdBefore && fh.createdAt > filter.createdBefore)         continue;
       yield fh;
     }
   }

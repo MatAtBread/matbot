@@ -153,6 +153,7 @@ test('the phantom globals node types would otherwise declare are still rejected'
 // the note and what is actually bound drifting apart — which is the failure the division exists to prevent.
 const RUNNER = createVmFunctionRunner(0);
 const indexFor = (): ToolTypeIndexImpl => new ToolTypeIndexImpl({
+  plugins: () => [],
   tools: { list: () => [], resolve: () => null },
   Notifier: { consume: () => {} },
   FunctionRunner: RUNNER,
@@ -172,6 +173,7 @@ const pathsOf = (index: ToolTypeIndexImpl, refused: string[]): Promise<Record<st
 // No runner at all — any install that did not add the plugin, and the browser. Nothing is withheld and
 // nothing is gated, so the gates fall silent and only tsc is left talking.
 const indexNoRunner = (): ToolTypeIndexImpl => new ToolTypeIndexImpl({
+  plugins: () => [],
   tools: { list: () => [], resolve: () => null },
   Notifier: { consume: () => {} },
 } as unknown as MatbotMachine, () => Promise.resolve(null));
@@ -337,7 +339,7 @@ test('a body is refused plugin-api, which resolves for types and not at run time
 
   // A subpath is the same answer, and the declarations themselves still typecheck — which is what the
   // entry is there for.
-  const sub = (await check(`async function f() { await import('@matatbread/matbot-plugin-api/host'); }`, ['node:os'], api)).join('\n');
+  const sub = (await check(`async function f() { await import('@matatbread/matbot-plugin-api/storage'); }`, ['node:os'], api)).join('\n');
   assert.match(sub, /IMPORT-GATE/);
   const clean = await check(`async function f() { const os = await import('node:os'); return os.hostname(); }`, ['node:os'], api);
   assert.deepEqual(clean, [], 'nothing collapsed to any');

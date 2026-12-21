@@ -11,8 +11,10 @@
 // The in-process transport is server.ts re-expressed without HTTP: per-session subscribe, the busy
 // push, prompt parking, and the buffered tool-call ctx, all ported faithfully.
 
-import { createSession, currentPrincipal, promptCancelledError, runEphemeralTurn } from '@matatbread/matbot-core';
-import { PLUGIN_API_VERSION, SessionBusyKind, bindGate, HTTP_TOOL_SESSION } from '@matatbread/matbot-plugin-api';
+import {
+  createSession, runEphemeralTurn, currentPrincipal, promptCancelledError, PLUGIN_API_VERSION, SessionBusyKind,
+  bindGate, HTTP_TOOL_SESSION,
+} from '@matatbread/matbot-plugin-api';
 // The SAME tool definition the Node frontend registers (server.ts/plugin.ts) — identical name,
 // description, and schema in both UIs; only the evalInBrowser transport differs (hub vs HTTP SSE).
 import { makeWebEnvTool } from '../src/web-env.js';

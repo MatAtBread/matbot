@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { loadPlugins, installSettingsDefaults, makePluginSettings, slugSettingsNamespace } from '@matatbread/matbot-core';
-import type { FormOption, PromptFn, SettingsDoc, Store } from '@matatbread/matbot-core';
-import { optionLabel, optionValue } from '@matatbread/matbot-core';
-import { createDefaultGate, DEFAULT_GATE_SETTINGS_NS } from '@matatbread/matbot-core';
+import { loadPlugins, makePluginSettings, type SettingsDoc } from '@matatbread/matbot-core';
+import { installSettingsDefaults, slugSettingsNamespace } from '../../../core/src/settings.js';
+import { createDefaultGate, DEFAULT_GATE_SETTINGS_NS } from '../../../core/src/default-gate/gate.js';
+import { type FormOption, type PromptFn, type Store, optionLabel, optionValue } from '@matatbread/matbot-plugin-api';
 import { collider, twinCollider, machine } from './fixtures/collision-harness.ts';
 
 // Own file: this is about what ANSWERING "always" writes, and a sibling test in the same file would

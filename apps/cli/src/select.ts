@@ -1,5 +1,4 @@
-import { optionLabel, optionValue } from '@matatbread/matbot-core';
-import type { FormOption } from '@matatbread/matbot-core';
+import { optionLabel, optionValue, type FormOption } from '@matatbread/matbot-plugin-api';
 
 /**
  * How a terminal renders and resolves a `select`.

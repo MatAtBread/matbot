@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import type { MatbotMachine, Message, MessageContent, Store, Tool, ToolEvent } from '@matatbread/matbot-plugin-api';
-import { SUB_TURN_CREATOR } from '@matatbread/matbot-core';
+import {
+  type MatbotMachine, type Message, type MessageContent, type Store, type Tool, type ToolEvent, SUB_TURN_CREATOR,
+} from '@matatbread/matbot-plugin-api';
 import { setupTriggers } from '../../../plugins/triggers/src/index.ts';
 import type { Trigger } from '../../../plugins/triggers/src/index.ts';
 

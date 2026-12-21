@@ -2,8 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { parseSSE } from '@matatbread/matbot-core/providers-base';
-import { failureOf } from '@matatbread/matbot-core';
+import { parseSSE } from '@matatbread/matbot-plugin-api/providers-base';
+import { failureOf } from '@matatbread/matbot-plugin-api';
 
 async function resettingServer(): Promise<{ server: Server; url: string }> {
   const server = createServer((req, res) => {

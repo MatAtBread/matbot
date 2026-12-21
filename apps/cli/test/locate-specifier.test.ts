@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import http from 'node:http';
-import { nodePluginResolver } from '@matatbread/matbot-host-node';
+import { nodePluginResolver } from '../../../host-node/src/plugin-resolver.js';
 import { createAcquirer } from '@matatbread/matbot-host-node/fetch';
 import { materializeRemote } from '../../../host-node/src/fetch/remote-cache.js';
 

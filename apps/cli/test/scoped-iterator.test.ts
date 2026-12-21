@@ -1,12 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { scopeIterable, scopeIterator } from '@matatbread/matbot-core';
+import { scopeIterator, type ScopeFn } from '@matatbread/matbot-plugin-api';
 
 // Both ambient carriers need the same thing — re-enter a scope on every pull, because an async
 // generator's body does not begin until the first one — and both had written it out. The principal's
 // copy was a Proxy that preserved the value's identity; the runner's was an object literal that
 // replaced the iterator wholesale, so a class-based tool iterator lost its own members, its prototype
 // and `instanceof`. One helper now, and these are the properties that were only true on one side.
+
+// The iterable form, as core's runner writes it for a tool returning a bare `{ [Symbol.asyncIterator]() {…} }`.
+const scopeIterable = <T,>(source: AsyncIterable<T>, inScope: ScopeFn): AsyncIterable<T> =>
+  ({ [Symbol.asyncIterator]: () => scopeIterator(source[Symbol.asyncIterator](), inScope) });
 
 class Counted implements AsyncIterableIterator<number> {
   #left: number;

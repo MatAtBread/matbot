@@ -4,10 +4,10 @@ import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { ToolTypeIndexImpl } from '@matatbread/matbot-tool-types';
 import { plugin, FUNCTION_MEMORY_MB, FUNCTION_SYNC_LIMIT_MS, createVmFunctionRunner } from '@matatbread/matbot-function-runner-node';
-import type {
-  FunctionRunner, MatbotMachine, PermissionRequest, Tool, ToolContext, ToolEvent,
+import {
+  type FunctionRunner, type MatbotMachine, type PermissionRequest, type Tool, type ToolContext, type ToolEvent,
+  permitted, refused,
 } from '@matatbread/matbot-plugin-api';
-import { permitted, refused } from '@matatbread/matbot-core';
 
 // The node runner is a PLUGIN, not part of the host: bounding a body, withholding host globals from it
 // and gating its imports are all optional, and reachable through the `FunctionRunner` seam alone. These
@@ -55,6 +55,7 @@ async function setupWith(
   console.warn = (...a: unknown[]) => { warnings.push(a.join(' ')); };
   try {
     await plugin.setup!({
+      plugins: () => [],
       settings: () => settings,
       register: (k: string, v: unknown) => {
         registered[k] = k === 'FunctionRunner' ? capturedRunner(v as FunctionRunner) : v;
@@ -138,6 +139,7 @@ test('the declarations follow the runner with nothing to invalidate', async () =
   // Asserted by building a dts BEFORE the runner exists and reading it again after, with no event fired.
   let runner: FunctionRunner | undefined;
   const machine = {
+    plugins: () => [],
     tools: { list: () => [], resolve: () => null },
     Notifier: { consume: () => {} },
     get FunctionRunner() { return runner; },
@@ -159,6 +161,7 @@ test('the declarations do not promise a prompt that nothing will raise', async (
   // will be asked the first time" discovers the contradiction the first time it imports anything.
   const dtsFor = async (runner: FunctionRunner | undefined): Promise<string> => {
     const index = new ToolTypeIndexImpl({
+      plugins: () => [],
       tools: { list: () => [], resolve: () => null },
       Notifier: { consume: () => {} },
       FunctionRunner: runner,

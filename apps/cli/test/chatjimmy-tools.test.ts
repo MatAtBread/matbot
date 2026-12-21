@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ChatJimmyAdapter } from '@matatbread/matbot-provider-chatjimmy';
-import type { CompletionEvent, ProviderConfig, Message, Tool } from '@matatbread/matbot-core';
+import type { CompletionEvent, ProviderConfig, Message, Tool } from '@matatbread/matbot-plugin-api';
 
 // The replies below are what Llama 3.1 8B on chatjimmy.ai actually wrote, given the tools prompt.
 

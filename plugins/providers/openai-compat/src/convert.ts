@@ -1,5 +1,5 @@
 import type { Message, MessageContent, Tool, JSONSchema } from '@matatbread/matbot-plugin-api';
-import { textDocument, undeliveredDocument } from '@matatbread/matbot-core/providers-base';
+import { textDocument, undeliveredDocument } from '@matatbread/matbot-plugin-api/providers-base';
 
 // Gemini 3 thought signatures ride on a tool-call's `ProviderMeta`, namespaced under `google`. Homed in
 // THIS package (not the native @matatbread/matbot-provider-google adapter) because both surfaces round-

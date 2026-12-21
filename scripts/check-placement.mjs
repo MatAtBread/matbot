@@ -1,11 +1,8 @@
 #!/usr/bin/env node
-// The package placement check (docs/design/architecture.md, "Package placement"). It replaces
-// check-base-isolation.mjs, whose two rules are the first two `held` rules below.
+// The package placement check (docs/design/architecture.md, "Package placement").
 //
-// A rule marked `pending` is one the codebase does not satisfy yet: it is reported, and fails only under
-// --strict. The 1.0.0 restructuring (A13) makes each one true; that change deletes its `pending` flag, and
-// from then on it fails the run like the rest. Root exports nothing outside their package uses (A4) are
-// reported and never fail: whether a name is for an outside audience is a judgement, not a rule.
+// A rule the code breaks fails the run. Root exports nothing outside their package uses (A4) are reported
+// and never fail: whether a name is for an outside audience is a judgement, not a rule.
 //
 // Imports are read with regular expressions, not a compiler: TypeScript 7 has no JS API, and every rule
 // here is about which package a specifier names, which a regex reads reliably.
@@ -15,14 +12,10 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const strict = process.argv.includes('--strict');
 
 const SCOPE = '@matatbread/';
 const PLUGIN_API = '@matatbread/matbot-plugin-api';
 const CORE = '@matatbread/matbot-core';
-// Subtrees published as subpaths so a plugin author can import them without loading the runtime: a file
-// in one may import only inside its subtree or plugin-api's root.
-const AUTHOR_SUBPATHS = ['core/src/providers-base', 'core/src/storage-base'];
 const DISPOSITIONS = ['standard', 'optional', 'example'];
 
 function workspaceDirs() {
@@ -210,27 +203,9 @@ const rules = [
   },
   {
     id: 'plugin-imports-embedder-package',
-    why: 'plugin-api/host and host-* are for whoever stands a machine up; a plugin needing one is doing a host\'s job',
-    check: () => edges.filter((e) => ['plugin', 'library'].includes(e.from.kind)
-      && (e.to.kind === 'host' || (e.to.kind === 'plugin-api' && e.subpath === '/host')))
+    why: 'host-* are for whoever stands a machine up; a plugin needing one is doing a host\'s job',
+    check: () => edges.filter((e) => ['plugin', 'library'].includes(e.from.kind) && e.to.kind === 'host')
       .map((e) => `${e.file}: imports '${e.spec}'`),
-  },
-  {
-    id: 'host-imports-plugin-api-host',
-    why: 'host-* import only core and the plugin-api root, so /host can move into core without touching them',
-    check: () => edges.filter((e) => e.from.kind === 'host' && e.to.kind === 'plugin-api' && e.subpath === '/host')
-      .map((e) => `${e.file}: imports '${e.spec}'`),
-  },
-  {
-    id: 'author-subpath-isolation',
-    why: 'an author-facing subpath must load without the runtime',
-    check: () => AUTHOR_SUBPATHS.flatMap((sub) => sources(sub).flatMap((file) => statements(file).flatMap((s) => {
-      if (s.spec === CORE || s.spec.startsWith(CORE + '/')) return [`${file}: imports '${s.spec}'`];
-      if (s.spec.startsWith('.') && !path.normalize(path.join(path.dirname(file), s.spec)).startsWith(sub + '/')) {
-        return [`${file}: relative import escapes ${sub} ('${s.spec}')`];
-      }
-      return [];
-    }))),
   },
   {
     id: 'invalid-disposition',
@@ -241,7 +216,6 @@ const rules = [
   },
   {
     id: 'plugin-depends-on-core',
-    pending: true,
     why: 'a plugin needs plugin-api alone; core may be a devDependency, for tests that assemble a machine',
     check: () => packages.filter((p) => p.kind === 'plugin').flatMap((p) => {
       const fields = ['dependencies', 'peerDependencies', 'optionalDependencies'].filter((f) => p.pkg[f]?.[CORE]);
@@ -250,7 +224,6 @@ const rules = [
   },
   {
     id: 'plugin-imports-core',
-    pending: true,
     why: 'no plugin imports core; what a plugin needs from it belongs in plugin-api or on the machine',
     check: () => edges.filter((e) => ['plugin', 'library'].includes(e.from.kind) && e.to.kind === 'core')
       .flatMap((e) => (e.names.length ? e.names : [{ orig: '(module)' }]).map((n) =>
@@ -258,7 +231,6 @@ const rules = [
   },
   {
     id: 'cross-package-reexport',
-    pending: true,
     why: 'one import path per name: no package re-exports another package\'s API',
     check: () => edges.filter((e) => e.verb === 'export')
       .map((e) => `${e.file}: re-exports ${e.names.map((n) => n.orig).join(', ') || '*'} from '${e.spec}'`),
@@ -278,9 +250,9 @@ const rules = [
 let failed = false;
 for (const r of rules) {
   const found = r.check();
-  const fails = found.length > 0 && (!r.pending || strict);
+  const fails = found.length > 0;
   failed ||= fails;
-  const state = found.length === 0 ? 'ok' : fails ? 'FAIL' : 'pending';
+  const state = fails ? 'FAIL' : 'ok';
   console.log(`${state.padEnd(7)} ${r.id}${found.length ? ` (${found.length})` : ''}`);
   if (found.length) {
     console.log(`        ${r.why}`);

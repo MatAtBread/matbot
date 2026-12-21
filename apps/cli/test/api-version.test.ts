@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { loadPlugins, PLUGIN_API_VERSION } from '@matatbread/matbot-core';
-import type { MatbotMachine } from '@matatbread/matbot-core';
+import { loadPlugins } from '@matatbread/matbot-core';
+import { PLUGIN_API_VERSION, type MatbotMachine } from '@matatbread/matbot-plugin-api';
 
 // PLUGIN_API_VERSION tracks the plugin-api package's major.minor. It sat at '0.1' through the whole of
 // 0.3.x, so it conveyed nothing — and it is the one string every third-party plugin hardcodes, which

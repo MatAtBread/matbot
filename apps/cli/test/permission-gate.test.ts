@@ -1,12 +1,17 @@
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { CONFIRM_NO, askPermissionGate, bindGate, createSession, HookRegistry, installSettingsDefaults, makePluginSettings,
-         optionValue, optionLabel, permitted, refused, refusalMessage, slugSettingsNamespace, HTTP_TOOL_SESSION,
-         installPrincipalCarrier, runAs, defaultingPrompt, rejectingPrompt } from '@matatbread/matbot-core';
-import { createAlsPrincipalCarrier } from '@matatbread/matbot-host-node';
-import type { FormField, PermissionAct, PermissionContext, PermissionGate, PermissionRequest, PromptFn, SettingsDoc, Store, Tool } from '@matatbread/matbot-core';
-import { createDefaultGate, makeGateActionTool, DEFAULT_GATE_SETTINGS_NS, invokeTool } from '@matatbread/matbot-core';
-import { GATE_SUBJECTS_MIGRATED, migrateGateSubjects } from '@matatbread/matbot-core';
+import {
+  CONFIRM_NO, askPermissionGate, bindGate, optionValue, optionLabel, permitted, refused, refusalMessage,
+  HTTP_TOOL_SESSION, installPrincipalCarrier, runAs, defaultingPrompt, rejectingPrompt, type FormField,
+  type PermissionAct, type PermissionContext, type PermissionGate, type PermissionRequest, type PromptFn, type Store,
+  type Tool, invokeTool, GATE_SUBJECTS_MIGRATED, migrateGateSubjects, createSession,
+} from '@matatbread/matbot-plugin-api';
+import { makePluginSettings, type SettingsDoc } from '@matatbread/matbot-core';
+import { HookRegistry } from '../../../core/src/hooks.js';
+import { installSettingsDefaults, slugSettingsNamespace } from '../../../core/src/settings.js';
+import { createDefaultGate, DEFAULT_GATE_SETTINGS_NS } from '../../../core/src/default-gate/gate.js';
+import { makeGateActionTool } from '../../../core/src/default-gate/tool.js';
+import { createAlsPrincipalCarrier } from '../../../host-node/src/principal-als.js';
 
 // No session: a plugin's registration, a hand-assembled call — the context the gate is handed when there is none.
 const NOWHERE: PermissionContext = {};
@@ -1292,35 +1297,12 @@ test('gate_action lists a session answer as such, and clear forgets it', async (
   assert.deepEqual(await gate.decide(req({ subject: listed }), undefined, { session: s }), refused('fallback'));
 });
 
-// ── The unscoped format ───────────────────────────────────────────────────────
+// ── The format before scopes ──────────────────────────────────────────────────
 
-test('stored answers in the unscoped format are migrated once; configured ones are ignored, said so, and never copied', async () => {
-  const warned: string[] = [];
-  const orig = console.warn;
-  console.warn = (m: unknown) => { warned.push(String(m)); };
-  try {
-    const { gate, settings, docs } = policy(
-      { 'deny:tools.overwrite': ['bash'] },
-      undefined,
-      { 'plugin.add': ['@x/foo'], 'deny:http.request': true, '#session-store': 'memory' },
-    );
-    assert.deepEqual(await gate.decide(req(), undefined, NOWHERE), permitted('configuration'), 'a migrated allow still applies');
-    const data = (docs.get(slugSettingsNamespace(DEFAULT_GATE_SETTINGS_NS)) as SettingsDoc).data;
-    assert.deepEqual(data, { 'plugin.add': { '*': [{ specifier: '@x/foo' }] }, 'deny:http.request': { '*': true }, '#session-store': 'memory' },
-                     'the stored document is rewritten; the configured default is not copied into it; options are left alone');
-    const overwrite: PermissionRequest = { gate: 'tools.overwrite', subject: { tool: 'bash', plugin: '@x/b' }, label: 'l', fallback: true };
-    assert.deepEqual(await gate.decide(overwrite, undefined, NOWHERE), permitted('fallback'), 'an unscoped configured denial is not read');
-    await gate.decide(overwrite, undefined, NOWHERE);
-    assert.equal(warned.filter(w => w.includes('"deny:tools.overwrite"')).length, 1, 'and is warned about once');
-    assert.equal(await settings.get('deny:tools.overwrite') !== undefined, true);
-  } finally { console.warn = orig; }
-});
-
-test('gate_action asked first after an upgrade lists what was stored in the unscoped format', async () => {
-  const { settings } = policy(undefined, undefined, { 'plugin.remove': ['@x/house'] });
-  // By gate: session answers earlier tests gave are still in this process's memory, as they would be in matbot's.
-  const { entries } = await call<{ entries: Entry[] }>(makeGateActionTool(settings), { action: 'list', gate: 'plugin.remove' });
-  assert.deepEqual(entries.map(e => [e.gate, e.subject]), [['plugin.remove', { plugin: '@x/house' }]], 'and as parts: core rewrites its own gates');
+test('an answer in the format before scopes is not an answer, stored or configured, and is left as it is', async () => {
+  const { gate, settings } = policy({ 'deny:plugin.add': true }, undefined, { 'plugin.add': [{ specifier: '@x/foo' }] });
+  assert.deepEqual(await gate.decide(req(), undefined, NOWHERE), refused('fallback'));
+  assert.deepEqual(await settings.get('plugin.add'), [{ specifier: '@x/foo' }]);
 });
 
 // ── Where session answers are kept ────────────────────────────────────────────

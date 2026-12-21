@@ -1,6 +1,7 @@
-import type { AvailableProvider } from '@matatbread/matbot-core';
-import type { MatbotPluginSpec, ModelParameters, ProviderAdapter, ProviderConfig } from '@matatbread/matbot-plugin-api';
-import { MODEL_LIST_TIMEOUT_MS, closestIds, modelListed } from '@matatbread/matbot-plugin-api';
+import {
+  type AvailableProvider, type MatbotPluginSpec, type ModelParameters, type ProviderAdapter, type ProviderConfig,
+  MODEL_LIST_TIMEOUT_MS, closestIds, modelListed,
+} from '@matatbread/matbot-plugin-api';
 export type { AvailableProvider };
 
 /** Everything the wizard collects for one provider, the key included. */

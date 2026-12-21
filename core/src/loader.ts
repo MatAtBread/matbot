@@ -1,6 +1,7 @@
-import type { MatbotPlugin, MatbotPluginSpec, MatbotMachine, PluginSource, Runtime } from './plugin.js';
-import type { PromptFn } from './types.js';
-import { CURRENT_RUNTIME, incompatibleRuntimeError, notAPluginError } from '@matatbread/matbot-plugin-api';
+import {
+  type MatbotPlugin, type MatbotPluginSpec, type MatbotMachine, type PluginSource, type Runtime, type PromptFn,
+  CURRENT_RUNTIME, incompatibleRuntimeError, notAPluginError,
+} from '@matatbread/matbot-plugin-api';
 import { registerPlugin, setupPlugin, unloadPlugin, recordFailedPlugin, clearFailedPlugin, announcePluginLoaded } from './registry.js';
 
 
@@ -41,6 +42,7 @@ export interface LoadRequest {
   version?:    string;
   runtimes?:   readonly Runtime[];
   notes?:      readonly string[];
+  toolContracts?: MatbotPlugin['toolContracts'];
 }
 
 /**
@@ -181,9 +183,10 @@ export async function loadPlugins(
   };
 
 
-  const toLoad: { spec: string; importSpec: string; resolvedUrl: string; name?: string; version?: string; runtimes?: readonly Runtime[] }[] = [];
+  const toLoad: { spec: string; importSpec: string; resolvedUrl: string; name?: string; version?: string; runtimes?: readonly Runtime[];
+                  toolContracts?: MatbotPlugin['toolContracts'] }[] = [];
   for (let i = 0; i < reqs.length; i++) {
-    const { spec, importSpec, name, version } = reqs[i]!;
+    const { spec, importSpec, name, version, toolContracts } = reqs[i]!;
     const answer = declared[i];
     if (answer !== undefined && 'missing' in answer) {
       const reason = answer.missing instanceof Error ? answer.missing.message : String(answer.missing);
@@ -219,6 +222,7 @@ export async function loadPlugins(
       ...(name     !== undefined ? { name }     : {}),
       ...(version  !== undefined ? { version }  : {}),
       ...(runtimes !== undefined ? { runtimes } : {}),
+      ...(toolContracts !== undefined ? { toolContracts } : {}),
     });
   }
 
@@ -286,6 +290,7 @@ export async function loadPlugins(
     const name     = toLoad[i]!.name ?? (services.resolver !== undefined ? await services.resolver.identify(spec) : defaultIdentify(spec));
     const source   = sourceOf(spec);
     const runtimes = toLoad[i]!.runtimes;
+    const toolContracts = toLoad[i]!.toolContracts;
     // Like `name`: the host's own reading wins, because it read the package.json it actually
     // imported. `resolver.version(spec)` cannot — `spec` may be a bare name, a URL or a version
     // range, none of which locate a manifest, so a plugin configured by name reported no version.
@@ -299,6 +304,7 @@ export async function loadPlugins(
       ...(source   !== undefined ? { source }                 : {}),
       ...(runtimes !== undefined ? { matbotRuntime: runtimes } : {}),
       ...(version  !== undefined ? { version }                 : {}),
+      ...(toolContracts !== undefined ? { toolContracts } : {}),
     };
 
     // registered gates the rollback: only an attempt that *itself* registered the

@@ -4,8 +4,12 @@ import { fileURLToPath } from 'node:url';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { VaultImpl, assembleMachine, installPrincipalCarrier, installUsageCarrier, ProviderRegistryImpl, quiesced } from '@matatbread/matbot-core';
-import { createAlsPrincipalCarrier, createAlsUsageCarrier, createHost } from '@matatbread/matbot-host-node';
+import { VaultImpl, assembleMachine, installUsageCarrier, ProviderRegistryImpl } from '@matatbread/matbot-core';
+import { quiesced } from '../../../core/src/machine/context-switch.js';
+import { installPrincipalCarrier } from '@matatbread/matbot-plugin-api';
+import { createHost } from '@matatbread/matbot-host-node';
+import { createAlsPrincipalCarrier } from '../../../host-node/src/principal-als.js';
+import { createAlsUsageCarrier } from '../../../host-node/src/usage-als.js';
 import { FilesystemStorageBackend, filesystemRoot } from '@matatbread/matbot-storage-filesystem';
 import { asProfileDirectory } from '@matatbread/matbot-storage-profiles';
 

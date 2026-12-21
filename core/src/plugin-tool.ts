@@ -1,82 +1,8 @@
-import type { Tool, ToolExecutor, ToolEvent, ToolResultOf, ToolContext, DiscoveredPlugin,
-              LoadedPluginSummary, PluginListResult } from '@matatbread/matbot-plugin-api';
+import type { Tool, ToolExecutor, ToolEvent, ToolResultOf, ToolContext, ExtraPlugins, PluginInstall,
+              PluginRefetch } from '@matatbread/matbot-plugin-api';
 import { getRegisteredPlugins, getSpecifierForPlugin, clearFailedPlugin } from './registry.js';
 import { describePlugins, storeSecret } from './plugin-report.js';
 import { isIncompatibleRuntimeError, isNotAPluginError, refusalMessage } from '@matatbread/matbot-plugin-api';
-
-/**
- * Where a host keeps the plugins added at run time, so they load again at its next start, and how it puts
- * one in place: the CLI's list is matbot.yaml's `plugins:` and it installs with npm; the web bundle's is a
- * list in its own storage and it installs nothing. `list()` is what was added; the host loads its own
- * baseline besides. The tool is the one writer of this list while the machine runs.
- *
- * Everything past `list`/`add`/`remove` is optional, for a host that has it to do.
- */
-export interface ExtraPlugins {
-  list(): Promise<string[]>;
-  add(specifier: string): Promise<void>;
-  remove(specifier: string): Promise<void>;
-  /** What could be added: the host's own answer, since where plugins are (a directory, a bundle, a registry)
-   *  is the host's. Absent, the tool says it has none to offer. */
-  discover?(): Promise<readonly DiscoveredPlugin[]>;
-  /** What adding `specifier` takes here, worked out before the user is asked: anything refused is refused
-   *  before then. Absent, the specifier is recorded and loaded as it is. */
-  install?(specifier: string): Promise<PluginInstall>;
-  /** After a remove: take back what installing put in place, asking through `ctx.gate` before anything the
-   *  user may want kept. Yields progress. */
-  uninstall?(specifier: string, ctx: ToolContext): AsyncIterable<string>;
-  /** For `refresh`: what fetching the plugin again takes, or undefined when nothing it has is cached (a path,
-   *  an installed package), and refresh is a reload. Absent, refresh loads through the host's own refresh. */
-  refetch?(specifier: string): Promise<PluginRefetch | undefined>;
-  /** Whether the code a reload would load is not the code that was approved: undefined when the plugin was
-   *  not loaded in this process. Absent, a reload of a loaded plugin is not asked about. */
-  codeChanged?(specifier: string): Promise<boolean | undefined>;
-  /** What to say about a load that failed, when the host knows more than the loader's error. */
-  explain?(specifier: string, error: unknown): string | undefined;
-  /** More for `list` to report about the plugins this host has. */
-  listDetails?(loaded: readonly LoadedPluginSummary[]): Promise<Partial<PluginListResult>>;
-  /** The host's part of the tool's description: what a specifier may be here, and what add and remove do. */
-  readonly description?: string;
-}
-
-/** What adding a plugin takes, as `ExtraPlugins.install` works it out. */
-export type PluginInstall =
-  | { readonly refused: string }
-  | { readonly configured: string }
-  | PluginInstallPlan;
-
-export interface PluginInstallPlan {
-  /** What is recorded and loaded: a host may record a package's name where it was asked for by its path. */
-  readonly specifier:    string;
-  /** The package's name, when it is known before loading: one already loaded is refused. */
-  readonly name?:        string;
-  readonly description?: string;
-  /** What else installing it installs, listed in the approval. */
-  readonly packages?:    readonly string[];
-  /** Where those go, said after the count: " into its cache directory". */
-  readonly where?:       string;
-  /** Said before the question. */
-  readonly notes?:       readonly string[];
-  /** Approved: put everything in place. Throws, with what to tell the user, having left nothing behind. */
-  apply?(): AsyncIterable<string>;
-  /** Not approved: drop what working it out left. */
-  discard?(): Promise<void>;
-  /** The plugin can never load here: take back everything `apply` did. Yields progress. */
-  undo?(): AsyncIterable<string>;
-}
-
-/** Fetching a plugin again, as `ExtraPlugins.refetch` sets it up: the cached copy is set aside first. */
-export interface PluginRefetch {
-  /** Fetch it. `changed` is whether its code is not what was approved (undefined: not loaded in this process);
-   *  `packages`, what its new copy declares that is not yet installed. */
-  fetch(): Promise<{ changed?: boolean; packages?: readonly string[] }>;
-  /** Install `packages`. Throws with the reason. */
-  apply(): AsyncIterable<string>;
-  /** The new copy loaded: drop the one set aside. */
-  keep(): Promise<void>;
-  /** Put the copy set aside back, dropping anything planned. False when there was none. */
-  restore(): Promise<boolean>;
-}
 
 type PluginInput =
   | { action: 'list' }

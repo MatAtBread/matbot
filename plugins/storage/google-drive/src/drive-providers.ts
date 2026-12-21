@@ -1,5 +1,6 @@
-import type { Store, MatbotMachine, ProviderConfig, ProviderEntry } from '@matatbread/matbot-plugin-api';
-import type { ProviderAdmin, AvailableProvider } from '@matatbread/matbot-core';
+import type {
+  Store, MatbotMachine, ProviderAdmin, AvailableProvider, ProviderConfig, ProviderEntry,
+} from '@matatbread/matbot-plugin-api';
 
 const DOC_ID = 'manifest';
 
@@ -44,7 +45,7 @@ function bakedAvailableProviders(): AvailableProvider[] {
 }
 
 /**
- * A {@link ProviderAdmin} backed by Drive, so core's `provider` tool ({@link createProviderTool}) syncs
+ * A {@link ProviderAdmin} backed by Drive, so core's `provider` tool (`services.createProviderTool`) syncs
  * profiles across machines: each change is written to the Drive manifest — a profile's credential as the
  * `${NAME}` placeholder core stored the secret under, in the (already Drive-swapped) vault — and registered
  * live. The adapter catalogue comes from the baked `__MB__.config`, exactly as the browser plugin tool reads

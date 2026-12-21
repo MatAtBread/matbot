@@ -1,9 +1,9 @@
-import type { DiscoveredPlugin, PluginSource, MatbotPlugin } from '@matatbread/matbot-core';
+import type { DiscoveredPlugin, PluginSource, MatbotPlugin } from '@matatbread/matbot-plugin-api';
 import { readFile, access, readdir }      from 'node:fs/promises';
 import { pathToFileURL, fileURLToPath }  from 'node:url';
 import path                              from 'node:path';
 import { readPluginsList, readProviderModules } from './config-entries.js';
-import { normalizeRuntimes }             from './identity.js';
+import { normalizeRuntimes }             from '@matatbread/matbot-host-node';
 import { exportsEntry }                  from '@matatbread/matbot-host-node/fetch';
 import { canonicalLocalSpecifier }       from '@matatbread/matbot-host-node/fetch';
 
@@ -36,7 +36,7 @@ async function inspectPluginDir(sub: string, specifier: string, source: { type: 
   } catch {
     return null;
   }
-  const runtimes = normalizeRuntimes(pkg.matbotRuntime);
+  const runtimes = normalizeRuntimes(pkg.matbotRuntime, pkg.name ?? sub);
   if (runtimes === undefined || runtimes.length === 0) return null;
 
   // The entry is resolved from exports["."] (so we import the .ts file directly, not the directory).

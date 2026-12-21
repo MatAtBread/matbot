@@ -1,53 +1,9 @@
-import type { Tool, ToolExecutor, ToolResultOf, ToolContext, ToolEvent, ModelParameters,
-              ProviderSummary, AvailableProvider, ProviderEntry,
-              ProviderPatch, ProviderConfig, MatbotPluginSpec } from '@matatbread/matbot-plugin-api';
+import type { Tool, ToolExecutor, ToolResultOf, ToolContext, ToolEvent, ModelParameters, ProviderSummary,
+              ProviderEntry, ProviderPatch, ProviderConfig, ProviderAdmin, ProviderFactory,
+              ResolvedAdapter, MatbotPluginSpec } from '@matatbread/matbot-plugin-api';
 import { applyProviderPatch, checkProviderModel, confirmUnlistedModel, credentialKeyName, movedCredentialKeys,
          movedCredentialNote, patchedFields, refusalMessage, aliasProblem, describeProvider, describeProviders,
          isProviderAlias, providerRows, removalProblem } from '@matatbread/matbot-plugin-api';
-
-export type { AvailableProvider, ProviderSummary };
-
-export type ProviderFactory = NonNullable<MatbotPluginSpec['provider']>;
-
-/** An adapter as a host found it: what to store as the profile's `module`, and its factory where core could
- *  not import one by that name (a path relative to the host's project, say). */
-export interface ResolvedAdapter extends AvailableProvider {
-  readonly provider?: ProviderFactory;
-}
-
-/**
- * Where a host keeps its provider profiles, for core's `provider` tool, which decides everything else: what
- * is asked, what is checked, and what a change means. Each method persists one change and registers it
- * live; none of them asks anyone.
- */
-export interface ProviderAdmin {
-  /** The live set: what is listed, and what every change is checked against before it is asked about. */
-  readonly providers: ReadonlyMap<string, ProviderEntry>;
-  /** The adapters a profile can be added on. Read each time the tool is described or called. */
-  readonly available: readonly AvailableProvider[];
-  /** Persist a new profile — its credentials are `${NAME}` references the vault holds — and register it. */
-  add(cfg: ProviderConfig): Promise<void>;
-  /** Persist and register a changed profile. Throws, with a message for the caller, when it cannot. */
-  update(next: ProviderConfig): Promise<void>;
-  /** `false` ⇒ no such entry. Throws, with a message for the caller, when it cannot be removed. */
-  remove(name: string): Promise<boolean>;
-  /** Create or repoint the alias `name` so it runs on the profile `target`, and persist it. Absent, this
-   *  host stores no aliases, and the tool's `alias` action says so. */
-  alias?(name: string, target: string): Promise<void>;
-  /** The adapter `module` names, by any spelling this host knows, loading it if need be. Absent or
-   *  undefined, it is looked for in `available` by module, label or index. */
-  adapter?(module: string, ctx: ToolContext): Promise<ResolvedAdapter | undefined>;
-  /** Why `endpoint` cannot be reached, or undefined when it can. Absent where a probe means nothing (a page,
-   *  which CORS keeps from reaching most endpoints). */
-  probe?(endpoint: string): Promise<string | undefined>;
-  /** Why `cfg` cannot be stored as it is, or undefined when it can. */
-  unstorable?(cfg: ProviderEntry): string | undefined;
-  /** What an update costs here beyond the change itself, shown with its approval so it is seen before it
-   *  happens (a regenerated block losing its comments, say). */
-  readonly updateNote?: string;
-  /** This host's part of the tool's description: where profiles are kept, and what that means. */
-  readonly description?: string;
-}
 
 type ProviderInput =
   | { action: 'list' }

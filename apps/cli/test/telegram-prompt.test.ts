@@ -1,7 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import type { FormField, SessionRunner } from '@matatbread/matbot-plugin-api';
-import { isPromptCancelledError } from '@matatbread/matbot-core';
+import { type FormField, type SessionRunner, isPromptCancelledError } from '@matatbread/matbot-plugin-api';
 import { createPrompter } from '../../../plugins/frontend/telegram/src/prompt.js';
 import type { TelegramMessage } from '../../../plugins/frontend/telegram/src/bot.js';
 

@@ -1,16 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { installUsageCarrier } from '@matatbread/matbot-core';
+import { createSessionRunner } from '../../../core/src/session-runner.js';
 import {
-  createSessionRunner, createSession, installPrincipalCarrier, installUsageCarrier,
-} from '@matatbread/matbot-core';
-import type {
-  Session, Store, Tool, ToolRegistry, ProviderAdapter, ProviderConfig, CompletionEvent,
-  PipelineEvent, Principal, MessageContent, Message,
-} from '@matatbread/matbot-core';
+  createSession, installPrincipalCarrier, type Session, type Store, type Tool, type ToolRegistry, type ProviderAdapter,
+  type ProviderConfig, type CompletionEvent, type PipelineEvent, type Principal, type MessageContent, type Message,
+} from '@matatbread/matbot-plugin-api';
 import { AnthropicAdapter } from '@matatbread/matbot-provider-anthropic';
 import { GoogleAdapter } from '@matatbread/matbot-provider-google';
-import { createAlsPrincipalCarrier } from '@matatbread/matbot-host-node';
-import { createAlsUsageCarrier } from '@matatbread/matbot-host-node';
+import { createAlsPrincipalCarrier } from '../../../host-node/src/principal-als.js';
+import { createAlsUsageCarrier } from '../../../host-node/src/usage-als.js';
 
 installPrincipalCarrier(createAlsPrincipalCarrier());
 installUsageCarrier(createAlsUsageCarrier());

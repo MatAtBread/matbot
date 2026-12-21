@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { loadPlugins, isNotAPluginError, getFailedPlugins, recordFailedPlugin } from '@matatbread/matbot-core';
-import type { MatbotMachine } from '@matatbread/matbot-core';
+import { loadPlugins, getFailedPlugins } from '@matatbread/matbot-core';
+import { recordFailedPlugin } from '../../../core/src/registry.js';
+import { isNotAPluginError, type MatbotMachine } from '@matatbread/matbot-plugin-api';
 import { missingPackageOf } from '../src/plugins/cli-plugins.js';
 
 // Regression guard for the boot crash-loop: a non-plugin entry in matbot.yaml (a bare library
@@ -124,6 +125,16 @@ test('a version the host read is used, where resolving the specifier finds none'
     resolverServices, false, undefined, 'throw',
   );
   assert.equal(without?.version, undefined, 'and nothing is invented when neither side knows');
+});
+
+// A page has no compiler to read a plugin's contracts with after the fact, so the host reads them as it
+// loads it and the loader carries them onto the plugin, where a browser ToolTypeIndex finds them.
+test('tool contracts the host read are stamped on the plugin', async () => {
+  const toolContracts = { probe: { params: '{ q: string }', result: 'number' } };
+  const [stamped] = await loadPlugins([{ spec: 'stamped', name: 'stamped', importSpec: validPlugin, toolContracts }], noopServices, false, undefined, 'throw');
+  assert.deepEqual(stamped?.toolContracts, toolContracts);
+  const [plain] = await loadPlugins([{ spec: 'unstamped', name: 'unstamped', importSpec: validPlugin }], noopServices, false, undefined, 'throw');
+  assert.equal(plain !== undefined && 'toolContracts' in plain, false);
 });
 
 test('a successful load clears a prior recorded failure for the same specifier', async () => {

@@ -1,5 +1,5 @@
 import type { Message, Tool, JSONSchema } from '@matatbread/matbot-plugin-api';
-import { textDocument, undeliveredDocument } from '@matatbread/matbot-core/providers-base';
+import { textDocument, undeliveredDocument } from '@matatbread/matbot-plugin-api/providers-base';
 
 // ── Internal Anthropic API types ──────────────────────────────────────────────
 

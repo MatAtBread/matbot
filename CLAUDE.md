@@ -12,7 +12,7 @@ A TypeScript AI harness — a thin, composable runtime connecting language model
 
 ## Hard constraints
 
-**No provider SDKs.** All LLM communication uses `fetch` with SSE parsed via `parseSSE` from `@matatbread/matbot-core/providers-base`. Never import `@anthropic-ai/sdk`, `openai`, or equivalents.
+**No provider SDKs.** All LLM communication uses `fetch` with SSE parsed via `parseSSE` from `@matatbread/matbot-plugin-api/providers-base`. Never import `@anthropic-ai/sdk`, `openai`, or equivalents.
 
 **No Node primitives in shared packages.** Shared packages — `plugin-api/`, `core/`, and `plugins/*` (except those suffixed `-node`) — must run in Node and browser. Use `fetch`, `crypto.randomUUID()`, `AbortController`, `ReadableStream`, `TextDecoder`, `SubtleCrypto`. Never use `require`, `Buffer`, `EventEmitter`, `fs`, `path`, `child_process`, `os`, or `process.env`.
 
@@ -29,20 +29,20 @@ Secrets and configuration go through the `Vault` (`${NAME}` placeholders) or plu
 ### Monorepo layout
 ```
 plugin-api/        — @matatbread/matbot-plugin-api: MatbotPlugin, MatbotServices/MatbotRuntime/
-                     MatbotMachine, shared types, principal carrier, errors. The singleton contract;
-                     every plugin peer-depends on it. Its own package (never folded into core).
-                       ./host — boot assembly for an EMBEDDER, not a plugin: carrier installers,
-                                swap proxies, the mount table's producer half, HookRegistry,
-                                createNotifier, the broadcaster. See "The /host boundary" below.
+                     MatbotMachine, shared types, the stateless helpers plugins call (principal carrier,
+                     notifier, errors, sessions, the query grammar). The singleton contract; every plugin
+                     peer-depends on it. Its own package (never folded into core). Subpaths for one kind
+                     of plugin:
+                       ./providers-base — SSE parser, HTTP helpers (write a provider)
+                       ./storage-base   — filter/sort engine, cursors (write a storage backend);
+                                          MemoryStorageBackend (persists nothing)
 core/              — @matatbread/matbot-core: agentic loop, hook dispatch, plugin loader, security
                      (VaultImpl, Principal origin), knowledge
                      (LookupKnowledgeIndex), boot assembly (`assembleMachine` — see "Boot
-                     assembly" below), the default PermissionGate policy + `gate_action`
-                     (`default-gate/` — see "Permission gates"). Author-facing subpath exports — link against without
-                     pulling the runtime:
-                       ./providers-base — SSE parser, HTTP helpers (write a provider)
-                       ./storage-base   — filter/sort engine, StoreQuery (write a storage backend);
-                                          MemoryStorageBackend (persists nothing)
+                     assembly" below), the machine's own state (`machine/`: swap proxies, mount table,
+                     usage carrier, quiescent edge), the default PermissionGate policy + `gate_action`
+                     (`default-gate/` — see "Permission gates"). Its root exports what a host stands a
+                     machine up with; tests reach the rest by a deep path
 host-node/         — @matatbread/matbot-host-node: what a Node HOST needs that core cannot hold, being
                      Node-only — `installCarriers` (AsyncLocalStorage), `createHost` (the `HostMembers`:
                      plugin loading from disk, with an `acquire` seam), plugin fetching (./fetch:
@@ -52,8 +52,9 @@ host-node/         — @matatbread/matbot-host-node: what a Node HOST needs that
                      each piece takes the path it works on
 host-web/          — @matatbread/matbot-host-web: the browser's counterpart of host-node, same names —
                      `installCarriers`, `createHost` (plugins the page has, by URL, or by npm name from a
-                     CDN, stripped in the page), the browser ToolTypeIndex, and dist/matbot-host-web.js
-                     (core + plugin-api + host-web for a page to <script>; ./build makes it)
+                     CDN, stripped in the page and stamped with the tool contracts their source declares),
+                     and dist/matbot-host-web.js (core + plugin-api + host-web for a page to <script>;
+                     ./build makes it)
 plugins/            — one directory per package, flat but for the frontend/providers/storage groups
     rumsfeld/      — contextual_search + find_fact tools; knowledge fault handler
     persist-ki-bge/— persistent KnowledgeIndex + BGE reranker
@@ -70,6 +71,7 @@ plugins/            — one directory per package, flat but for the frontend/pro
                      fs-access),
                      through function-runner-node's ImportedModuleWrapper seam
     tool-types/    — ToolTypeIndex: derives the tool dts + hosts the codegen checker (node)
+    tool-types-browser/— the browser's ToolTypeIndex, from the contracts the host stamped on each plugin
     caching-tool-types/— tool-types + its build persisted in settings across restarts (node)
     tool-router/   — ToolPresenter: bounded per-turn tool window + tool_search
     tool-store/    — store_action: named persistent stores with generated CRUD tools
@@ -126,7 +128,7 @@ examples/          — private, never published: programs using matbot as a depe
                      in a help popup, on host-web's page script). They import published package names only
 ```
 
-**Dependency direction:** `apps` → `plugins/*-node` → `plugins/*` → `core` → `plugin-api`, and `apps` → `host-node`/`host-web` → `core`. Nothing in `plugin-api/`, `core/`, `host-node/` or `plugins/` may depend on `apps/`, and no plugin imports a `host-*` package: they are for whoever stands a machine up. A storage backend lives in its plugin (`storage-filesystem`, `plugins/browser`, `storage-sqlite`), which a host imports to boot on. `apps/cli/test/core-alone.test.ts` and `embedder.test.ts` are a machine from core alone and from core + host-node + a storage plugin, each refusing to import anything else.
+**Dependency direction:** `apps` → `plugins/*-node` → `plugins/*` → `plugin-api`, `core` → `plugin-api`, and `apps` → `host-node`/`host-web` → `core`. Nothing in `plugin-api/`, `core/`, `host-node/` or `plugins/` may depend on `apps/`, and no plugin depends on `core` or a `host-*` package: they are for whoever stands a machine up. A storage backend lives in its plugin (`storage-filesystem`, `plugins/browser`, `storage-sqlite`), which a host imports to boot on. `apps/cli/test/core-alone.test.ts` and `embedder.test.ts` are a machine from core and plugin-api alone and from those + host-node + a storage plugin, each refusing to import anything else.
 
 ### Package naming
 - `@matatbread/matbot-foo` — single implementation
@@ -161,7 +163,7 @@ changing the subsystem a rule governs.
   stateless and of general use to plugins → `plugin-api`; otherwise → the plugin that uses it.
 - One import path per name: no package re-exports another package's API. A root exports what its
   audience uses; tests reach the rest by a deep path.
-- `pnpm check:placement` checks these. A rule the code does not meet yet is reported as pending.
+- `pnpm check:placement` checks these, and a rule the code breaks fails it.
 
 **Plugins and services** ([services](docs/design/services.md))
 - A plugin's `setup()` is handed `MatbotMachine` = `MatbotServices & MatbotRuntime`. Offer an optional
@@ -174,7 +176,8 @@ changing the subsystem a rule governs.
 - The open registries (`MatbotServices`, `ToolContracts`, `Notifications`, `MarkerData`, `ProviderMeta`,
   `SessionTypes`) are extended by `declare module` augmentation, and the key is the type's identity.
   Always `default` a `switch` over them: exhaustiveness is unsound there.
-- No plugin imports `host-node`, `host-web` or `@matatbread/matbot-plugin-api/host`; those are for embedders.
+- No plugin imports `core`, `host-node` or `host-web`; those are for embedders. What a plugin needs of the
+  machine is on what `setup()` is handed.
 - All shared state goes through `services`, never a shared module import (plugin hot-reload,
   [architecture](docs/design/architecture.md)).
 

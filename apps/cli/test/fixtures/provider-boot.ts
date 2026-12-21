@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { TestContext } from 'node:test';
-import { PLUGIN_API_VERSION } from '@matatbread/matbot-core';
+import { PLUGIN_API_VERSION } from '@matatbread/matbot-plugin-api';
 import { bootMachine } from '../../src/boot.ts';
 import { parseConfig } from '../../src/config-parse.ts';
 

@@ -1,9 +1,9 @@
-import type {
-  Tool, ToolEvent, ToolExecutor, ToolContract, ToolResultOf, ToolContext, MatbotMachine, Message, MessageContent, MimeType, UserContent, FileStore, FileHandle,
+import {
+  type Tool, type ToolEvent, type ToolExecutor, type ToolContract, type ToolResultOf, type ToolContext,
+  type MatbotMachine, type Message, type MessageContent, type MimeType, type UserContent, type FileStore,
+  type FileHandle, type SubTurn, collectBytes, describeProviders, encodeBase64, failureOf, findAttachment, subTurnDepth,
+  tryCurrentPrincipal, withCallFrames, withFailureNote,
 } from '@matatbread/matbot-plugin-api';
-import { collectBytes, describeProviders, encodeBase64, failureOf, findAttachment, subTurnDepth, tryCurrentPrincipal } from '@matatbread/matbot-plugin-api';
-import { withCallFrames } from '@matatbread/matbot-plugin-api/host';
-import { withFailureNote } from './runner.js';
 // The arm mapping is the runner's, not a copy of it: it decides which types may be sent at all, and a
 // rule with two copies is one that gets fixed in one of them.
 import { armFor } from './media.js';
@@ -21,31 +21,6 @@ function* markerEvents(carried: readonly MessageContent[]): Iterable<ToolEvent<n
   }
 }
 
-/** A turn as a model and the validators see it. `system` is for a turn without tools and `transcript` for one
- *  with them; the executor refuses either on the other kind. */
-export interface SubTurn {
-  prompt:      string;
-  context?:    string;
-  tools?:      boolean;
-  provider?:   string;
-  system?:     string;
-  attach?:     string[];
-  transcript?: boolean;
-}
-
-/** What a turn says. A turn with tools adds the calls it made, and its own messages when it asked for a
- *  `transcript`. Every name here is spelt out in every tool description of every turn. */
-export interface SubTurnResult {
-  text:       string;
-  toolCalls?: { name: string; input: unknown; isError: boolean }[];
-  messages?:  Message[];
-}
-
-declare module '@matatbread/matbot-plugin-api' {
-  interface ToolContracts {
-    single_turn: ToolContract<SubTurnResult, SubTurn>;
-  }
-}
 
 /**
  * Resolve `attach` names/ids to inline media for a turn without tools. An attachment of this session answers

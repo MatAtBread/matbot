@@ -1,8 +1,8 @@
-import type {
-  AppendMessage, AppendResult, AppendSubmit, Notifier, ProviderRegistry, Session, SessionAppender, SessionPrompter, SessionRunner, Store, SteeringDecision,
-} from './types.js';
-import { tryCurrentPrincipal, isReadOnlyError, SessionAppendKind, ROBO_SUBMIT } from '@matatbread/matbot-plugin-api';
-import { appendMessage, createMessage } from './session.js';
+import {
+  type AppendMessage, type AppendResult, type AppendSubmit, type Notifier, type ProviderRegistry, type Session,
+  type SessionAppender, type SessionPrompter, type SessionRunner, type Store, type SteeringDecision,
+  tryCurrentPrincipal, isReadOnlyError, SessionAppendKind, ROBO_SUBMIT, appendMessage, createMessage,
+} from '@matatbread/matbot-plugin-api';
 
 /**
  * The host's {@link SessionAppender}: an append is checked now, and written by the session's runner once no

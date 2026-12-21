@@ -98,7 +98,7 @@ export const plugin: MatbotPluginSpec = {
       // per request so a registration in any load order applies.
       resolvePrincipal: (req) => headerPrincipal(req) ?? urlPrincipal(req) ?? (services.WebPrincipalResolver ?? defaultWebPrincipal)(req),
       ...(services.workdir    !== undefined ? { workdir:    services.workdir    } : {}),
-      ...(services.files      !== undefined ? { files:      services.files      } : {}),
+      ...(services.FileStore !== undefined ? { files:      services.FileStore } : {}),
       // Partition-aware file watch, resolved per call (a thunk, like `skills`): a partitioning backend may
       // register it after frontend-web sets up, and the firehose only reads it on the first /events connect.
       watchVisibility: () => services.WatchVisibility,

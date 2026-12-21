@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import type { CASResult, MatbotMachine, QueryResult, Store, StoreQuery, Tool } from '@matatbread/matbot-core';
-import { MemoryStore } from '@matatbread/matbot-core/storage-base';
+import type { CASResult, MatbotMachine, QueryResult, Store, StoreQuery, Tool } from '@matatbread/matbot-plugin-api';
+import { MemoryStore } from '@matatbread/matbot-plugin-api/storage-base';
 import { createBackgroundJobsPlugin, BOOT_GRACE_MS } from '../../../plugins/background-jobs/src/index.ts';
 
 // A job row has several writers and they race each other: a scheduler CLAIMING a due job (which is how a

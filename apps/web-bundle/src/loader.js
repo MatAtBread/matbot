@@ -7,7 +7,7 @@
     const mod = await import('mbmod:' + MB.entry);
     await mod.boot({
       config: MB.config, specNames: MB.specNames, specRuntimes: MB.specRuntimes, specVersions: MB.specVersions,
-      harnessVersion: MB.harnessVersion, toolContracts: MB.toolContracts,
+      harnessVersion: MB.harnessVersion, pluginContracts: MB.pluginContracts,
     });
   } catch (err) {
     console.error('[matbot] boot failed:', err);

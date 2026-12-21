@@ -1,8 +1,11 @@
 import { stripTypeScriptTypes } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { enterPrincipal, installPrincipalCarrier, installUsageCarrier, unloadPluginBySpecifier } from '@matatbread/matbot-core';
-import type { HostMembers, MatbotMachine, MatbotPlugin, PluginResolver, Principal, PromptFn } from '@matatbread/matbot-core';
+import {
+  enterPrincipal, installPrincipalCarrier, type MatbotMachine, type MatbotPlugin, type PluginResolver, type Principal,
+  type PromptFn,
+} from '@matatbread/matbot-plugin-api';
+import { installUsageCarrier, unloadPluginBySpecifier, type HostMembers } from '@matatbread/matbot-core';
 import { loadPluginsWithDescriptions, readPluginMeta, type PluginLoadRequest } from './plugin-description.js';
 import { nodePluginResolver } from './plugin-resolver.js';
 import { installedEntry, packageEntry } from './package-entry.js';
@@ -39,7 +42,7 @@ export interface HostOptions {
 }
 
 /** A load request for `importSpec`, carrying the name, version and runtimes its package.json declares. */
-export async function loadRequest(spec: string, importSpec: string, baseDir: string): Promise<PluginLoadRequest> {
+async function loadRequest(spec: string, importSpec: string, baseDir: string): Promise<PluginLoadRequest> {
   const meta = await readPluginMeta(importSpec, baseDir);
   return {
     spec,
@@ -52,7 +55,7 @@ export async function loadRequest(spec: string, importSpec: string, baseDir: str
 
 /** A plugin already on disk: a path (relative to `baseDir`), or a package installed where `baseDir`
  *  resolves. One that resolves to nothing passes through, so the loader reports it. */
-export async function resolveInstalledPlugin(spec: string, baseDir: string): Promise<PluginLoadRequest> {
+async function resolveInstalledPlugin(spec: string, baseDir: string): Promise<PluginLoadRequest> {
   const bare = (spec.split('?')[0]) ?? spec;
   if (bare.startsWith('file://') || bare.startsWith('./') || bare.startsWith('../') || path.isAbsolute(bare)) {
     const dir = bare.startsWith('file://') ? fileURLToPath(bare) : path.resolve(baseDir, bare);
@@ -63,7 +66,7 @@ export async function resolveInstalledPlugin(spec: string, baseDir: string): Pro
 }
 
 /** Node's own type stripper: blanks types in place, so line numbers survive. */
-export const typeScriptStripper: NonNullable<HostMembers['TypeScriptStripper']> = {
+const typeScriptStripper: NonNullable<HostMembers['TypeScriptStripper']> = {
   strip: (source: string) => stripTypeScriptTypes(source),
 };
 

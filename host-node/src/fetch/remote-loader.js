@@ -41,8 +41,9 @@ import path from 'node:path';
 // hooks — can import it at all.
 import { mirrorPath, mirroredFile, candidatesFor, schemeFor, recordOrigin, hostDirOf, hostOfDirName, cacheRootOf } from './cache-layout.js';
 
-// Per request, headers and body together. The worker reads the same value, inheriting this environment.
-const FETCH_TIMEOUT_MS = Number(process.env.MATBOT_FETCH_TIMEOUT_MS) || 30_000;
+// Per request, headers and body together: the host's `fetchTimeoutMs`, handed to the worker as it starts,
+// so a change reaches only a worker started after it.
+let FETCH_TIMEOUT_MS = 30_000;
 
 // ── Modules imported by URL ─────────────────────────────────────────────────────
 //
@@ -148,6 +149,7 @@ export function bareAnchor(parent) {
 // own install. Set by `createAcquirer`, in this thread, which is the one the hooks run on.
 let anchor;
 export function setHostAnchor(url) { anchor = url; }
+export function setFetchTimeout(ms) { FETCH_TIMEOUT_MS = ms; }
 export function hostAnchor() { return anchor; }
 
 export function isFetched(url) {
@@ -330,7 +332,7 @@ function startFetcher() {
   // No `execArgv`: inheriting `--import ./register.js` would give the worker hooks it has no use for — its
   // own imports are plain JavaScript.
   const worker = new Worker(new URL(import.meta.url), {
-    workerData: { role: FETCHER, answers: port2 }, transferList: [port2], execArgv: [],
+    workerData: { role: FETCHER, answers: port2, timeoutMs: FETCH_TIMEOUT_MS }, transferList: [port2], execArgv: [],
   });
   worker.unref();
   // A worker that fails reports it as an 'error' event, which with no listener would crash the process. The
@@ -342,6 +344,7 @@ function startFetcher() {
 
 if (!isMainThread && workerData?.role === FETCHER) {
   const { answers } = workerData;
+  FETCH_TIMEOUT_MS = workerData.timeoutMs;
   parentPort.on('message', async ({ plan, specifier, parent, state }) => {
     Atomics.store(state, 0, WORKING);
     Atomics.notify(state, 0);

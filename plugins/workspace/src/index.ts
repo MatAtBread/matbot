@@ -2,7 +2,10 @@ import type {
   FileHandle, FileMetaData, FilePutOptions, Filter, SortSpec, StoreQuery, Tool, ToolExecutor, ToolContext, ToolContract,
   ToolResultOf, MatbotPluginSpec, MatbotMachine, MimeType,
 } from '@matatbread/matbot-plugin-api';
-import { PLUGIN_API_VERSION, StoreQueryError, tryCurrentPrincipal, ItemChangeKind, collectBytes, decodeBase64, encodeBase64, findAttachment, listAttachments, textOf } from '@matatbread/matbot-plugin-api';
+import {
+  FILTER_GRAMMAR, PLUGIN_API_VERSION, SCOPED_QUERY_DEFAULT_LIMIT, SCOPED_QUERY_MAX_LIMIT, SCOPED_QUERY_PAGING, ItemChangeKind,
+  collectBytes, decodeBase64, encodeBase64, findAttachment, listAttachments, queryFileNamespace, textOf, tryCurrentPrincipal,
+} from '@matatbread/matbot-plugin-api';
 import { describeFiles } from './panel.js';
 
 export { filesPanel } from './panel.js';
@@ -56,8 +59,6 @@ declare module '@matatbread/matbot-plugin-api' {
 const WORKSPACE_NS = 'workspace';
 const IN_WORKSPACE: Filter = { op: 'eq', field: 'namespace', value: WORKSPACE_NS };
 
-export const QUERY_DEFAULT_LIMIT = 50;
-export const QUERY_MAX_LIMIT     = 500;
 
 // The id, version and namespace are not reported: a file is addressed by name, a version is the store's, and
 // the namespace is this one. `allowed` is always set by this tool.
@@ -71,8 +72,6 @@ function describe(m: FileMetaData): WorkspaceFile {
 
 // The caller's filter is the second clause of the one the store is asked, so a refusal is pointed back at the
 // filter as they wrote it.
-const refusal = (e: StoreQueryError): string =>
-  `${e.message} (at ${e.pointer.replace(/^\/where\/clauses\/1(?=\/|$)/, '/where')}).`;
 
 function putOptions(ctx: ToolContext): FilePutOptions {
   const sessionId = writerSession(ctx);
@@ -366,33 +365,16 @@ const workspaceExecutor: ToolExecutor<ToolResultOf<'workspace_action'>> = {
 
       case 'query': {
         const { action: _, ...asked } = args as Extract<WorkspaceInput, { action: 'query' }>;
-        const limit = asked.limit ?? QUERY_DEFAULT_LIMIT;
-        if (!(Number.isInteger(limit) && limit >= 0 && limit <= QUERY_MAX_LIMIT)) {
-          yield { type: 'error', message: `"limit" is a whole number from 0 to ${QUERY_MAX_LIMIT}; got ${JSON.stringify(limit)}.`, failure: 'invalid' };
-          return;
-        }
-        // A cursor carries its whole query, the namespace clause included, and the store ignores anything
-        // beside it. Any other key is passed on, for the store to refuse by name.
-        const q: StoreQuery = asked.cursor !== undefined ? { ...asked } : {
-          ...asked,
-          where: asked.where !== undefined ? { op: 'and', clauses: [IN_WORKSPACE, asked.where] } : IN_WORKSPACE,
-          sort:  asked.sort ?? [{ field: 'createdAt', dir: 'desc' }],
-          limit,
+        const found = await queryFileNamespace(ctx.files, WORKSPACE_NS, asked);
+        if ('refused' in found) { yield { type: 'error', message: found.refused, failure: 'invalid' }; return; }
+        yield {
+          type: 'result',
+          value: {
+            items: found.items.map(describe),
+            ...(found.total  !== undefined ? { total:  found.total }  : {}),
+            ...(found.cursor !== undefined ? { cursor: found.cursor } : {}),
+          },
         };
-        try {
-          const found = await ctx.files.query(q);
-          yield {
-            type: 'result',
-            value: {
-              items: found.items.map(describe),
-              ...(found.total  !== undefined ? { total:  found.total }  : {}),
-              ...(found.cursor !== undefined ? { cursor: found.cursor } : {}),
-            },
-          };
-        } catch (e) {
-          if (!(e instanceof StoreQueryError)) throw e;
-          yield { type: 'error', message: refusal(e), failure: 'invalid' };
-        }
         return;
       }
 
@@ -441,19 +423,10 @@ const workspaceTool: Tool<ToolResultOf<'workspace_action'>> = {
     'last wrote it (absent for a file written outside one), and createdAt is when it was first stored.\n\n' +
     '`query` finds files by those fields, with the store query grammar — every key optional:\n' +
     '  { action: "query", where?: Filter, sort?: [{ field, dir: "asc" | "desc" }], limit?: number, cursor?: string }\n' +
-    '  type Filter =\n' +
-    "    | { op: 'eq' | 'neq'; field; value: string | number | boolean }\n" +
-    "    | { op: 'lt' | 'lte' | 'gt' | 'gte'; field; value: string | number }\n" +
-    "    | { op: 'in' | 'nin'; field; value: (string | number | boolean)[] }\n" +
-    "    | { op: 'exists'; field; value: boolean }\n" +
-    "    | { op: 'stringContains' | 'stringStartsWith'; field; value: string }\n" +
-    "    | { op: 'stringMatches'; field; value: string }   // JS RegExp source, u flag, unanchored: use ^ and $\n" +
-    "    | { op: 'and' | 'or'; clauses: Filter[] } | { op: 'not'; clause: Filter };\n" +
-    'Comparisons are type-strict and case-sensitive; an absent field matches only { op: "exists", value: false }. ' +
+    FILTER_GRAMMAR.replace(/^/gm, '  ') + '\n' +
     'The files a conversation wrote: { op: "eq", field: "sessionId", value: "<its id>" }. createdAt is an ISO 8601 ' +
-    'UTC date-time compared as a string, so "on 1 December" is gte "2026-12-01" and lt "2026-12-02". Newest first ' +
-    `by default; limit ${QUERY_DEFAULT_LIMIT} by default, at most ${QUERY_MAX_LIMIT}, and 0 returns only the count. ` +
-    'Returns { items, total, cursor? }: send the cursor back alone for the next page.\n\n' +
+    'UTC date-time compared as a string, so "on 1 December" is gte "2026-12-01" and lt "2026-12-02". ' +
+    SCOPED_QUERY_PAGING + '\n\n' +
     'A FILE THE USER ATTACHED to this conversation is not in the workspace, but `read`, `show` and `copy` open ' +
     'it directly: pass the id shown beside it ([Attachment "part.step", id <id>]) where a name goes. To keep ' +
     'one here, use `copy` with `from` set to that id; the contents never pass through you, so it suits any ' +
@@ -477,7 +450,7 @@ const workspaceTool: Tool<ToolResultOf<'workspace_action'>> = {
       prefix:    { type: 'string', description: 'list only: restrict the listing to names beginning with this text (e.g. "charts/" or "Pin Coupler"). Omit it to list the whole workspace.' },
       where:     { type: 'object', description: 'query only: a filter over the files\' metadata; see the description.' },
       sort:      { type: 'array', items: { type: 'object' }, description: 'query only: default newest first.' },
-      limit:     { type: 'number', description: `query only: default ${QUERY_DEFAULT_LIMIT}, at most ${QUERY_MAX_LIMIT}; 0 counts only.` },
+      limit:     { type: 'number', description: `query only: default ${SCOPED_QUERY_DEFAULT_LIMIT}, at most ${SCOPED_QUERY_MAX_LIMIT}; 0 counts only.` },
       cursor:    { type: 'string', description: 'query only: a previous result\'s cursor, sent alone.' },
       content:   { type: 'string', description: 'File contents — required for action "write".' },
       encoding:  { type: 'string', enum: ['utf8', 'base64'], default: 'utf8', description: "Used by read/write only. 'base64' moves binary bytes in or out; it does NOT let you see an image — use action \"show\" for that. 'utf8' (default) for text." },

@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { installPrincipalCarrier, runAs } from '@matatbread/matbot-core';
+import { installPrincipalCarrier, runAs } from '@matatbread/matbot-plugin-api';
 import { ProfilesStorageBackend } from '@matatbread/matbot-storage-profiles';
-import { createAlsPrincipalCarrier } from '@matatbread/matbot-host-node';
+import { createAlsPrincipalCarrier } from '../../../host-node/src/principal-als.js';
 
 // `url_for_resource` used to mint the `~<id>` segment of a file URL from the identity in force, gated on
 // nothing but "the profiles plugin is loaded". A principal with no profile writes to the shared base area,

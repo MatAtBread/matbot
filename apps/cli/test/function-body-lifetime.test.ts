@@ -2,10 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { stripTypeScriptTypes } from 'node:module';
 import { buildAsyncFn, runFunction } from '@matatbread/matbot-function-tools';
-import { makeToolBox } from '@matatbread/matbot-core';
-import type { MatbotMachine, Tool, ToolContext, ToolEvent } from '@matatbread/matbot-plugin-api';
+import {
+  makeToolBox, permitted, type MatbotMachine, type Tool, type ToolContext, type ToolEvent,
+} from '@matatbread/matbot-plugin-api';
 import { createModuleWrapperRegistry, createVmFunctionRunner } from '@matatbread/matbot-function-runner-node';
-import { permitted } from '@matatbread/matbot-core';
 import * as realFs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';

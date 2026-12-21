@@ -5,23 +5,24 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
-  assembleMachine, ProviderRegistryImpl, VaultImpl, loadPlugins, installPrincipalCarrier,
-  createConstantPrincipalCarrier, installUsageCarrier, createSerialUsageCarrier, createSession, PLUGIN_API_VERSION,
+  assembleMachine, ProviderRegistryImpl, VaultImpl, loadPlugins, installUsageCarrier, createSerialUsageCarrier,
 } from '@matatbread/matbot-core';
-import type { MatbotPlugin } from '@matatbread/matbot-core';
-import { MemoryStorageBackend } from '@matatbread/matbot-core/storage-base';
+import {
+  createSession, installPrincipalCarrier, createConstantPrincipalCarrier, PLUGIN_API_VERSION, type MatbotPlugin,
+} from '@matatbread/matbot-plugin-api';
+import { MemoryStorageBackend } from '@matatbread/matbot-plugin-api/storage-base';
 
 // The floor under embedder.test.ts: no host package at all. One principal for the process, nothing
 // persisted, plugins resolved by the embedder — a bare name from HERE, since core resolving it would look
 // beside core, where the embedder's dependencies are not.
 
-test('this embedder imports nothing but core', async () => {
+test('this embedder imports nothing but core and plugin-api', async () => {
   const source = await readFile(fileURLToPath(import.meta.url), 'utf8');
   // Every way a module names another: an import or re-export from it, a bare import of it, a dynamic import.
   const sources = [...source.matchAll(/\b(?:import|export)\b[^;'"()]*?\bfrom\s*(['"])([^'"]+)\1|\bimport\s*\(?\s*(['"])([^'"]+)\3/g)]
     .map(m => (m[2] ?? m[4])!);
   assert.ok(sources.includes('@matatbread/matbot-core'), 'the scan finds this file\'s own imports');
-  assert.deepEqual(sources.filter(s => !/^(node:|@matatbread\/matbot-core(\/storage-base)?$)/.test(s)), []);
+  assert.deepEqual(sources.filter(s => !/^(node:|@matatbread\/matbot-(core|plugin-api(\/storage-base)?)$)/.test(s)), []);
 });
 
 test('a machine from core alone: in-memory storage, a plugin by package name, a turn', { timeout: 20000 }, async t => {
@@ -102,9 +103,9 @@ test('MemoryFileStore: a named put replaces, an anonymous one does not, a handle
   assert.equal((await files.getByName('a.txt', 'm')), null);
   assert.equal((await files.getByName('a.txt', 'n'))!.id, 'a.txt');
 
-  const listed = async (f: Parameters<typeof files.list>[0]) => { const ids = []; for await (const h of files.list(f)) ids.push(h.id); return ids; };
-  assert.deepEqual(await listed({ sessionId: 's' }), ['a.txt']);
-  assert.deepEqual(await listed({ mimeType: 'image/' }), [anon.id]);
+  const listed: string[] = [];
+  for await (const h of files.list()) listed.push(h.id);
+  assert.deepEqual(listed.sort(), ['a.txt', anon.id].sort());
 
   await files.delete('a.txt');
   assert.equal(await files.get('a.txt'), null);

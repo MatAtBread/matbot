@@ -1,6 +1,8 @@
-import { PLUGIN_API_VERSION, currentPrincipal, invokeTool, toolResult, toolText } from '@matatbread/matbot-plugin-api';
-import { runEphemeralTurn } from '@matatbread/matbot-core';
-import type { MatbotPluginSpec, MatbotMachine, ToolExecutor, ToolEvent, ToolContext, ToolContract, ToolResultOf, Session, Message, EphemeralRun, Store, PromptFn } from '@matatbread/matbot-plugin-api';
+import {
+  PLUGIN_API_VERSION, currentPrincipal, invokeTool, toolResult, toolText, runEphemeralTurn, type MatbotPluginSpec,
+  type MatbotMachine, type ToolExecutor, type ToolEvent, type ToolContext, type ToolContract, type ToolResultOf,
+  type Session, type Message, type EphemeralRun, type Store, type PromptFn, makeToolBox,
+} from '@matatbread/matbot-plugin-api';
 import { buildMatbotToolsDts, checkProjectDir } from '@matatbread/matbot-tool-types';
 import { writePluginScaffold } from './scaffold.js';
 // Re-exported for the scaffold's own tests: what it must not assume about where matbot.yaml sits is
@@ -534,8 +536,6 @@ ${envBlock}
 
 Template (fill IMPLEMENTATION):
 \`\`\`ts
-import { PLUGIN_API_VERSION, makeToolBox } from '@matatbread/matbot-plugin-api';
-import type { MatbotPluginSpec, MatbotMachine, ToolExecutor, ToolEvent, ToolContext, ToolContract, ToolResultOf } from '@matatbread/matbot-plugin-api';
 
 // This tool's call contract — a single ToolContracts arm pairing its result with its params. It is the
 // ONE source: the executor binds its result off it (ToolResultOf), and a composer typing

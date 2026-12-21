@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { executeQuery } from '@matatbread/matbot-core/storage-base';
+import { executeQuery } from '@matatbread/matbot-plugin-api/storage-base';
 import { makeSessionTools } from '@matatbread/matbot-sessions';
 import type { Session, Store, Tool, ToolContext } from '@matatbread/matbot-plugin-api';
 

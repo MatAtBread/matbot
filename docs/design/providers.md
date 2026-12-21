@@ -38,7 +38,7 @@ alias's name, and a per-call override is `req.parameters`.
   `revert` does not, since a plugin's unload must complete, so an alias can still be left without its
   target; `resolve` then fails the call naming it.
 - **Resolved at the bottom, persisted as chosen.** `providers.resolve` is called where a provider is
-  called — `complete()` and the session runner's per-turn `resolveProvider` — and nowhere above. A
+  called — `singleTurn()` and the session runner's per-turn `resolveProvider` — and nowhere above. A
   message's `providerName`, a turn's `RunConfig.provider`, `ToolContext.provider` and every pinned setting
   keep the name that was chosen, so they follow the alias when it moves. What is a fact about the CALL
   records the profile: a usage entry (rates are the model's), and the config an adapter is handed.

@@ -1,6 +1,6 @@
 import type { ProviderAdapter, ProviderConfig, Message, Tool, CompletionEvent, HealthStatus } from '@matatbread/matbot-plugin-api';
-import { parseSSE, responseError } from '@matatbread/matbot-core/providers-base';
 import { failureForStatus, withFailure } from '@matatbread/matbot-plugin-api';
+import { parseSSE, responseError } from '@matatbread/matbot-plugin-api/providers-base';
 import { toOAIMessages, toOAITools } from './convert.js';
 
 const DEFAULT_ENDPOINT   = 'https://api.openai.com/v1/chat/completions';

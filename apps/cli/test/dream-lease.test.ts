@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { MemoryStore } from '@matatbread/matbot-core/storage-base';
+import { MemoryStore } from '@matatbread/matbot-plugin-api/storage-base';
 import { acquireLease, type DreamLease } from '../../../plugins/cognition/src/dream/lease.ts';
 
 // One dream-time pass at a time, across processes: a scheduled pass runs in a job's own process beside any

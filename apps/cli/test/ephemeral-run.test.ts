@@ -1,16 +1,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { installUsageCarrier } from '@matatbread/matbot-core';
+import { createSessionRunner } from '../../../core/src/session-runner.js';
+import { HookRegistry } from '../../../core/src/hooks.js';
 import {
-  createSessionRunner, createSession, installPrincipalCarrier, installUsageCarrier, runEphemeralTurn, HookRegistry,
-} from '@matatbread/matbot-core';
-import type {
-  Session, Store, ToolRegistry, ProviderAdapter, ProviderConfig, CompletionEvent, PipelineEvent, Principal,
-  SessionAppender, EphemeralRun, Tool,
-} from '@matatbread/matbot-core';
-import { MemoryStore } from '@matatbread/matbot-core/storage-base';
+  createSession, runEphemeralTurn, installPrincipalCarrier, type Session, type Store, type ToolRegistry,
+  type ProviderAdapter, type ProviderConfig, type CompletionEvent, type PipelineEvent, type Principal,
+  type SessionAppender, type EphemeralRun, type Tool,
+} from '@matatbread/matbot-plugin-api';
+import { MemoryStore } from '@matatbread/matbot-plugin-api/storage-base';
 import { makeSessionTools } from '@matatbread/matbot-sessions';
-import { createAlsPrincipalCarrier } from '@matatbread/matbot-host-node';
-import { createAlsUsageCarrier } from '@matatbread/matbot-host-node';
+import { createAlsPrincipalCarrier } from '../../../host-node/src/principal-als.js';
+import { createAlsUsageCarrier } from '../../../host-node/src/usage-als.js';
 
 installPrincipalCarrier(createAlsPrincipalCarrier());
 installUsageCarrier(createAlsUsageCarrier());

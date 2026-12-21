@@ -35,6 +35,9 @@ importers:
       '@matatbread/matbot-host-web':
         specifier: workspace:^
         version: link:../../host-web
+      '@matatbread/matbot-plugin-api':
+        specifier: workspace:^
+        version: link:../../plugin-api
       '@matatbread/matbot-provider-anthropic':
         specifier: workspace:^
         version: link:../../plugins/providers/anthropic
@@ -60,6 +63,9 @@ importers:
       '@matatbread/matbot-control-ui':
         specifier: workspace:^
         version: link:../../plugins/frontend/control-ui
+      '@matatbread/matbot-control-ui-types':
+        specifier: workspace:^
+        version: link:../../plugins/frontend/control-ui-types
       '@matatbread/matbot-detach-hook':
         specifier: workspace:^
         version: link:../../plugins/detach-hook
@@ -161,6 +167,9 @@ importers:
       '@matatbread/matbot-host-node':
         specifier: workspace:^
         version: link:../../host-node
+      '@matatbread/matbot-plugin-api':
+        specifier: workspace:^
+        version: link:../../plugin-api
       '@matatbread/matbot-provider-chatjimmy':
         specifier: workspace:^
         version: link:../../plugins/providers/chatjimmy
@@ -179,6 +188,10 @@ importers:
         version: link:../../host-web
 
   host-node:
+    dependencies:
+      '@matatbread/matbot-plugin-api':
+        specifier: workspace:^
+        version: link:../plugin-api
     devDependencies:
       '@matatbread/matbot-core':
         specifier: workspace:^
@@ -823,6 +836,15 @@ importers:
       '@matatbread/matbot-plugin-api':
         specifier: workspace:^
         version: link:../../plugin-api
+
+  plugins/tool-types-browser:
+    devDependencies:
+      '@matatbread/matbot-plugin-api':
+        specifier: workspace:^
+        version: link:../../plugin-api
+      typescript:
+        specifier: 'catalog:'
+        version: 7.1.2
 
   plugins/triggers:
     dependencies:

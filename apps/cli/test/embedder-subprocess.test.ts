@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { PLUGIN_API_VERSION } from '@matatbread/matbot-core';
+import { PLUGIN_API_VERSION } from '@matatbread/matbot-plugin-api';
 import { DIR_LINK } from './fixtures/dir-link.ts';
 
 // core-alone.test.ts and embedder.test.ts build their machines inside this process, which runs under the
@@ -20,9 +20,9 @@ import { DIR_LINK } from './fixtures/dir-link.ts';
 const cliModules = join(import.meta.dirname, '..', 'node_modules', '@matatbread');
 
 const app = `
-import { assembleMachine, ProviderRegistryImpl, VaultImpl, createSession, runAs } from '@matatbread/matbot-core';
-import type { Principal } from '@matatbread/matbot-core';
-import { MemoryStorageBackend } from '@matatbread/matbot-core/storage-base';
+import { assembleMachine, ProviderRegistryImpl, VaultImpl } from '@matatbread/matbot-core';
+import { createSession, runAs, type Principal } from '@matatbread/matbot-plugin-api';
+import { MemoryStorageBackend } from '@matatbread/matbot-plugin-api/storage-base';
 import { createHost, installCarriers } from '@matatbread/matbot-host-node';
 
 installCarriers();
@@ -105,7 +105,7 @@ const reloadApp = `
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { assembleMachine, ProviderRegistryImpl, VaultImpl } from '@matatbread/matbot-core';
-import { MemoryStorageBackend } from '@matatbread/matbot-core/storage-base';
+import { MemoryStorageBackend } from '@matatbread/matbot-plugin-api/storage-base';
 import { createHost, installCarriers } from '@matatbread/matbot-host-node';
 
 installCarriers();

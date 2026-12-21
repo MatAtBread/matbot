@@ -162,7 +162,7 @@ beside the other built-in tools unless the host passes a `gate` of its own. It h
 is adding a plugin or a provider, which is gated: making the policy — or the means to inspect and
 undo an answer — depend on a `plugins:` line answers the question at exactly the wrong moment. It
 being seeded rather than registered also keeps `gate_action` from colliding with itself at every boot.
-The bare asking gate (`askPermissionGate`, `plugin-api/host`) remains the floor under a
+The bare asking gate (`askPermissionGate`, `plugin-api`) remains the floor under a
 hand-assembled machine.
 
 It reproduces today's behaviour — ask, offer standing answers, remember them — keyed
@@ -185,12 +185,8 @@ Storage is one key per gate id holding a map from **scope** to answer — `'*'` 
 id, a `#` door sentinel — denials beside the allows under `deny:<gate>`. An answer is a list of subjects,
 each the parts it names (`{ "*": [{ "origin": "https://x" }] }`, `[{}]` for every subject). The map is required even for
 `'*'` alone, rather than a bare list meaning "everywhere": one shape, so a reader never guesses which a
-value is. The format before scopes (a list or `true` under the gate id) is migrated once, from the
-**stored** document only — the host hands the policy a reader of it (`HostGate.create(settings,
-stored)`), because migrating through the layered facade would copy a configured default into what is
-stored, the seeding *Default plugin settings* rejects. An unscoped value that remains is therefore
-configured, and is ignored with a warning naming it: read as an answer it would need a second shape for
-ever, and ignored silently a configured denial would quietly stop denying. Where a session answer goes
+value is. The format before scopes (a list or `true` under the gate id) is not an answer; 0.6.x and
+0.7.x migrated the stored ones and warned about configured ones. Where a session answer goes
 is the policy's one option, `#session-store` (a `#` key is never a gate id): `memory` by default — out
 of reach of every tool, being in no file, and gone at restart — or `settings`, under the session's id,
 where it stays until forgotten, sessions never being deleted. `gate_action session-store` sets it, ungated:

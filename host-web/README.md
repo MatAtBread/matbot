@@ -17,7 +17,7 @@ the page's own modules, and every plugin the page loads later, import them by na
 <script src="https://cdn.jsdelivr.net/npm/@matatbread/matbot-host-web@0.7/dist/matbot-host-web.js"></script>
 <script type="module">
   import { assembleMachine, ProviderRegistryImpl, VaultImpl } from '@matatbread/matbot-core';
-  import { MemoryStorageBackend } from '@matatbread/matbot-core/storage-base';
+  import { MemoryStorageBackend } from '@matatbread/matbot-plugin-api/storage-base';
   import { createHost, installCarriers } from '@matatbread/matbot-host-web';
 
   installCarriers();
@@ -39,14 +39,16 @@ the page's own modules, and every plugin the page loads later, import them by na
 
 - `installCarriers(principal?)` — one principal for the whole page (an anonymous web user unless given),
   and token accounting for one turn at a time.
-- `createHost({ known?, cdn?, sucrase?, onSources?, isSubAgent? })` — what `assembleMachine` takes as
+- `createHost({ known?, cdn?, sucrase?, isSubAgent? })` — what `assembleMachine` takes as
   `host`. A plugin is one the page already has (in its import map, or `known`), a URL or path to a
   package, or an npm package name, fetched from `cdn` (jsDelivr by default) as `<cdn><name>/package.json`.
   A fetched plugin's TypeScript is stripped in the page by sucrase, imported from esm.sh unless `sucrase`
-  says otherwise, and its bare imports resolve through the page's import map. `onSources` receives each
-  fetched plugin's source, for a ToolTypeIndex to read its tool contracts.
-- `createBrowserToolTypeIndex(machine, contracts?)` — the browser `ToolTypeIndex`: tool declarations from
-  contracts derived at build time, and from a fetched plugin's source (`extractToolContracts`).
+  says otherwise, and its bare imports resolve through the page's import map. The tool contracts a fetched
+  plugin's source declares are read as it is stripped, and a `known` plugin's from its entry, and stamped
+  on the plugin as `toolContracts`, where `@matatbread/matbot-tool-types-browser` (the browser's
+  `ToolTypeIndex`) reads them.
+- `contractsOf(sources)` — the tool contracts a plugin's modules declare, read without a compiler: what a
+  build puts in a `known` entry's `toolContracts`.
 
 ## `@matatbread/matbot-host-web/build`
 
@@ -54,4 +56,4 @@ For a build in this repository: `buildHostWeb(outFile?)` writes the page script,
 and type stripping it is made with, which `apps/web-bundle` builds `matbot.html` from.
 
 Storage is a plugin's: `@matatbread/matbot-browser` exports `BrowserStorageBackend` (IndexedDB + OPFS), and
-core's `MemoryStorageBackend` persists nothing.
+`@matatbread/matbot-plugin-api/storage-base`'s `MemoryStorageBackend` persists nothing.

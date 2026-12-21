@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import http from 'node:http';
-import { materializeRemote, remoteDependencyNotes, restoreRemote, discardRestore } from '../../../host-node/src/fetch/remote-cache.js';
+import { materializeRemote, remoteDependencyNotes, restoreRemote, discardRestore, setPrefetchBudget } from '../../../host-node/src/fetch/remote-cache.js';
 import { missingPackageOf } from '../src/plugins/cli-plugins.js';
 import { planProvision, applyProvision } from '../../../host-node/src/fetch/provision.js';
 import { mirrorPath, hostDirName } from '../../../host-node/src/fetch/cache-layout.js';
@@ -336,8 +336,7 @@ test('a prefetch that stalls is abandoned to the hook at its deadline', { timeou
   const srv = await serveWith(p => p.startsWith('/p/stuck')
     ? new Promise(() => {})
     : Promise.resolve(body[p] !== undefined ? { status: 200, body: body[p] } : { status: 404 }));
-  const before = process.env['MATBOT_PREFETCH_BUDGET_MS'];
-  process.env['MATBOT_PREFETCH_BUDGET_MS'] = '300';
+  setPrefetchBudget(300);
   try {
     const started = Date.now();
     const m = await materializeRemote(`${srv.origin}/p/`, dotPlugins, dir);
@@ -347,8 +346,7 @@ test('a prefetch that stalls is abandoned to the hook at its deadline', { timeou
     await access(join(dotPlugins, hostDirName(host), 'p', 'quick.ts'));
     await assert.rejects(access(join(dotPlugins, hostDirName(host), 'p', 'stuck.ts')));
   } finally {
-    if (before === undefined) delete process.env['MATBOT_PREFETCH_BUDGET_MS'];
-    else process.env['MATBOT_PREFETCH_BUDGET_MS'] = before;
+    setPrefetchBudget(20_000);
     await srv.stop();
     await rm(dir, { recursive: true, force: true });
   }

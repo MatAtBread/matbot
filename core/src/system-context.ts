@@ -1,4 +1,6 @@
-import type { Session, SystemContextContributor, SystemContextPart, SystemContextRegistry } from './types.js';
+import type {
+  Session, SystemContextContributor, SystemContextPart, SystemContextRegistry,
+} from '@matatbread/matbot-plugin-api';
 
 interface TaggedContributor {
   fn:          SystemContextContributor;

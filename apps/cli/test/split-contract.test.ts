@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseContractArms, splitContract } from '@matatbread/matbot-core';
+import { parseContractArms, splitContract } from '@matatbread/matbot-plugin-api';
 
 // A `toolContract` string is flattened to the wire's params/result text without a compiler — the browser
 // has none, and node does it per registered string. It was two copies of a depth counter that knew neither

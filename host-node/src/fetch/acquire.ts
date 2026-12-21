@@ -3,10 +3,10 @@ import { createRequire }            from 'node:module';
 import { pathToFileURL }            from 'node:url';
 import path                         from 'node:path';
 import { readPluginMeta, type PluginLoadRequest } from '../plugin-description.js';
-import { classifySpecifier, materializeRemote, mirroredRemoteEntry, remoteDependencyNotes,
+import { classifySpecifier, materializeRemote, mirroredRemoteEntry, remoteDependencyNotes, setPrefetchBudget,
          type MaterializedRemote } from './remote-cache.js';
 import { exportsEntry }             from './package-exports.js';
-import { setHostAnchor }            from './remote-loader.js';
+import { setFetchTimeout, setHostAnchor } from './remote-loader.js';
 
 type Require = ReturnType<typeof createRequire>;
 
@@ -19,6 +19,12 @@ export interface AcquirerOptions {
    *  plugin the application depends on (the CLI's bundled provider adapters) is installed there, not in
    *  the project, so without it no turn could load one by name in a source checkout. */
   appDir?:    string;
+  /** The bound on each request fetching a plugin's module (headers and body), during which the importing
+   *  thread waits and runs nothing else. Default 30 s. */
+  fetchTimeoutMs?:   number;
+  /** How long a plugin's first fetch prefetches its import graph before leaving the rest to be fetched as
+   *  it is imported. Default 20 s. */
+  prefetchBudgetMs?: number;
 }
 
 export interface Acquirer {
@@ -38,6 +44,8 @@ export function createAcquirer(opts: AcquirerOptions): Acquirer {
   const { projectDir, cacheDir } = opts;
   const appRequire = opts.appDir !== undefined ? createRequire(path.join(opts.appDir, '_')) : undefined;
   if (opts.appDir !== undefined) setHostAnchor(pathToFileURL(path.join(opts.appDir, '_')).href);
+  if (opts.fetchTimeoutMs !== undefined) setFetchTimeout(opts.fetchTimeoutMs);
+  if (opts.prefetchBudgetMs !== undefined) setPrefetchBudget(opts.prefetchBudgetMs);
   return {
     async acquire(specifier, refresh) {
       return (await resolvePluginSpecifiers([specifier], projectDir, cacheDir, appRequire, refresh))[0]!;

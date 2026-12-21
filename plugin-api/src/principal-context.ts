@@ -8,7 +8,7 @@ import { scopeIterator } from './scoped-iterator.js';
  *
  * The host installs one platform implementation at boot via {@link installPrincipalCarrier}:
  *   - node (multi-user, concurrent turns): an `AsyncLocalStorage`-backed carrier — each turn /
- *     request runs in its own isolated scope (see the node app's `createAlsPrincipalCarrier`).
+ *     request runs in its own isolated scope (see host-node's `installCarriers`).
  *   - browser / any single-principal realm: {@link createConstantPrincipalCarrier} — there is only
  *     ever one principal, so no async isolation is needed and `run` is a passthrough.
  *

@@ -1,6 +1,6 @@
 import type { Message, Tool } from '@matatbread/matbot-plugin-api';
 import { foreignToolNote, signedBy } from '@matatbread/matbot-provider-openai-compat';
-import { textDocument } from '@matatbread/matbot-core/providers-base';
+import { textDocument } from '@matatbread/matbot-plugin-api/providers-base';
 
 // ── Native Gemini (generateContent) wire types ────────────────────────────────
 // See https://ai.google.dev/api/generate-content. The native format differs from OpenAI's in three

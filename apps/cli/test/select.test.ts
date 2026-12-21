@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { answerSelect, renderSelect, resolveSelect } from '../src/select.ts';
-import type { FormOption } from '@matatbread/matbot-core';
+import type { FormOption } from '@matatbread/matbot-plugin-api';
 
 // What is SHOWN is the only addressing scheme the reader has, so rendering and resolving have to agree.
 // A label prefix was the whole of it, which was fine while every select was two or three short words and

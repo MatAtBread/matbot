@@ -5056,7 +5056,7 @@ const markInFlight = (key, busy) => {
 
 // ── A verb ──
 
-/** @param {{ selected?: string, visible?: string[], key?: string | null, where?: Record<string, string> }} req */
+/** @param {{ selected?: string, visible?: string[], key?: string | null, where?: import('@matatbread/matbot-plugin-api').Filter }} req */
 async function runVerb(panel, verb, req) {
   const busy = inFlightKey(panel, verb, req);
   if (verbsInFlight.has(busy)) return;
@@ -5065,7 +5065,7 @@ async function runVerb(panel, verb, req) {
   finally { markInFlight(busy, false); }
 }
 
-/** @param {{ selected?: string, visible?: string[], key?: string | null, where?: Record<string, string> }} req */
+/** @param {{ selected?: string, visible?: string[], key?: string | null, where?: import('@matatbread/matbot-plugin-api').Filter }} req */
 async function runVerbOnce(panel, verb, req) {
   let input;
   if (verb.input) {

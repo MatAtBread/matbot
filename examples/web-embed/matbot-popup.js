@@ -2,8 +2,9 @@
 // provider's key comes from (a form, here; a page's own backend, more usually), what the assistant may do
 // (one tool, which moves the app between its sections), and how it looks. matbot itself is three packages,
 // named by the import map that host-web's script installed.
-import { assembleMachine, ProviderRegistryImpl, VaultImpl, createSession } from '@matatbread/matbot-core';
-import { MemoryStorageBackend } from '@matatbread/matbot-core/storage-base';
+import { assembleMachine, ProviderRegistryImpl, VaultImpl } from '@matatbread/matbot-core';
+import { createSession } from '@matatbread/matbot-plugin-api';
+import { MemoryStorageBackend } from '@matatbread/matbot-plugin-api/storage-base';
 import { createHost, installCarriers } from '@matatbread/matbot-host-web';
 
 // ── The page's app ───────────────────────────────────────────────────────────────────────────────

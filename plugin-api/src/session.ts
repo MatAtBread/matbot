@@ -1,4 +1,4 @@
-import type { Message, MessageContent, MessageRole, Session } from './types.js';
+import type { Message, MessageContent, MessageRole, Session, SessionStatus } from './types.js';
 
 /**
  * A `Message` with the fields every one carries minted for it — a fresh id, `createdAt` now — and the
@@ -136,3 +136,35 @@ export function subTurnDepth(messages: readonly Message[]): number {
   }
   return depth;
 }
+
+export interface CreateSessionOpts {
+  title?:  string;
+  /** Defaults to `'active'`. `'archived'` creates it hidden: off the default session list from the
+   *  start, rather than created visible and hidden by a second write. */
+  status?: SessionStatus;
+}
+
+export function createSession(opts: CreateSessionOpts = {}): Session {
+  const now = new Date().toISOString();
+  return {
+    id:               crypto.randomUUID(),
+    version:          crypto.randomUUID(),
+    ...(opts.title !== undefined ? { title: opts.title } : {}),
+    status:    opts.status ?? 'active',
+    messages:  [],
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+export function appendMessage(session: Session, message: Message): Session {
+  // updatedAt tracks conversational activity: the new last message's timestamp (the lastActivityAt
+  // invariant), not a fresh `now()` — so it stays consistent with structural edits that preserve the tail.
+  return {
+    ...session,
+    messages:  [...session.messages, message],
+    updatedAt: message.createdAt,
+    version:   crypto.randomUUID(),
+  };
+}
+

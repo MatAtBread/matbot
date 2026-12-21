@@ -3,10 +3,11 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { installPrincipalCarrier, isReadOnlyError, runAs } from '@matatbread/matbot-core';
-import { createAlsPrincipalCarrier } from '@matatbread/matbot-host-node';
+import {
+  installPrincipalCarrier, isReadOnlyError, runAs, type MatbotMachine, type Store,
+} from '@matatbread/matbot-plugin-api';
+import { createAlsPrincipalCarrier } from '../../../host-node/src/principal-als.js';
 import { ProfilesStorageBackend } from '@matatbread/matbot-storage-profiles';
-import type { MatbotMachine, Store } from '@matatbread/matbot-plugin-api';
 import { TriggerManager } from '../../../plugins/triggers/src/index.ts';
 import type { Trigger } from '../../../plugins/triggers/src/index.ts';
 import { NO_FILE_SYMLINKS } from './fixtures/file-symlinks.ts';

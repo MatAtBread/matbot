@@ -1,4 +1,4 @@
-import type { ImplementationOf, StorageBackend, Store } from '@matatbread/matbot-core';
+import type { ImplementationOf, StorageBackend, Store } from '@matatbread/matbot-plugin-api';
 import type { DriveAuth } from './drive-auth.js';
 import { DriveClient }    from './drive-client.js';
 import { DriveStore }     from './drive-store.js';

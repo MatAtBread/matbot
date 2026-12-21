@@ -4,11 +4,10 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { assembleMachine, ProviderRegistryImpl, VaultImpl } from '@matatbread/matbot-core';
 import {
-  assembleMachine, ProviderRegistryImpl, VaultImpl, runAs, createSession,
-  invokeTool, toolResult, PLUGIN_API_VERSION,
-} from '@matatbread/matbot-core';
-import type { Principal } from '@matatbread/matbot-core';
+  createSession, runAs, invokeTool, toolResult, PLUGIN_API_VERSION, type Principal,
+} from '@matatbread/matbot-plugin-api';
 import { createHost, installCarriers } from '@matatbread/matbot-host-node';
 import { FilesystemStorageBackend } from '@matatbread/matbot-storage-filesystem';
 
@@ -26,7 +25,7 @@ test('this embedder imports nothing of the CLI app', async () => {
   const sources = [...source.matchAll(/\b(?:import|export)\b[^;'"()]*?\bfrom\s*(['"])([^'"]+)\1|\bimport\s*\(?\s*(['"])([^'"]+)\3/g)]
     .map(m => (m[2] ?? m[4])!);
   assert.ok(sources.includes('@matatbread/matbot-core'), 'the scan finds this file\'s own imports');
-  assert.deepEqual(sources.filter(s => !/^(node:|@matatbread\/matbot-(core|host-node|storage-filesystem)$)/.test(s)), []);
+  assert.deepEqual(sources.filter(s => !/^(node:|@matatbread\/matbot-(core|plugin-api|host-node|storage-filesystem)$)/.test(s)), []);
 });
 
 // A provider adapter on disk, loaded by path like any other plugin: it calls `whoami`, then answers.

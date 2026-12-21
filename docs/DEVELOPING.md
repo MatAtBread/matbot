@@ -266,8 +266,8 @@ Fetched code is mirrored under a matbot-writes / LLM-reads-only `.plugins/` cach
 front; each further import is fetched when Node actually resolves it, by a module hook that maps the
 importing file back to where it came from. The hooks answer synchronously, in-thread, so the fetch itself
 runs on a worker the hook waits on — which is why an origin cannot be served by the very matbot process
-fetching from it. While it waits the process runs nothing else, so every fetch is bounded (30 s per request,
-`MATBOT_FETCH_TIMEOUT_MS` to change it) and an origin that never answers fails the import instead. So a **dynamic `import(variable)`**, a **root-relative**
+fetching from it. While it waits the process runs nothing else, so every fetch is bounded (30 s per request:
+`createAcquirer`'s `fetchTimeoutMs`, which the CLI reads from `MATBOT_FETCH_TIMEOUT_MS`) and an origin that never answers fails the import instead. So a **dynamic `import(variable)`**, a **root-relative**
 `/ms@2.1.3/…` specifier and an **absolute URL import** all work — none of which a scan of the source ahead
 of time can see. `import.meta.url` is still a `file:` URL, so `createRequire`, `fileURLToPath` and reading
 a sibling file behave normally, and the tree stays a real package the model can read.
@@ -431,16 +431,18 @@ type MatbotMachine = MatbotServices & MatbotRuntime;
 
 // MatbotRuntime — the fixed runtime plumbing (never registerable):
 interface MatbotRuntime {
-  complete(req: CompletionRequest): Promise<CompletionResponse>;
-  singleTurn(req: SingleTurnRequest): Promise<CompletionResponse>;   // one-shot prompt convenience over complete()
+  singleTurn(req: SingleTurnRequest): Promise<CompletionResponse>;   // one call to a provider, out of band
   settings(): PluginSettings;                       // the calling plugin's own scoped settings
   createStore<T extends { id: string; version: string }>(namespace: string): Store<T>;
   loadPlugin(specifier: string, prompt?: PromptFn, refresh?: boolean): Promise<MatbotPlugin>;
   unloadPlugin(specifier: string): Promise<boolean>;
   register<K extends RegistrableKey>(key: K, value: ImplementationOf<K>): Promise<void>;   // every key but FileStore
-  get<K extends keyof MatbotServices>(key: K): MatbotServices[K] | undefined;
   registerFrontend(info: FrontendInfo): void;
   isSubAgent(): boolean;
+  plugins(): readonly MatbotPlugin[];               // every plugin loaded now
+  createPluginTool(extras: ExtraPlugins): Tool;     // core's `plugin` tool over a host's extra plugins
+  createProviderTool(admin: ProviderAdmin): Tool;   // core's `provider` tool over a host's provider store
+  onContextQuiesce(flush: Quiescer): void;          // run work at the next quiescent edge
 
   readonly TypeScriptStripper: TypeScriptStripper;   // host-provided, per-platform TS type-stripper
   readonly mounted:         Mounted;                 // react to a registry service (re)mounting / unloading
@@ -448,7 +450,6 @@ interface MatbotRuntime {
   readonly sessions?:       Store<Session>;
   readonly run?:            SessionRunner;            // per-session turn serialiser
   readonly self?:           PluginSelf;               // the calling plugin's loader-stamped identity
-  readonly files?:          FileStore;                // the same object as services.FileStore
   readonly hooks:           HookRegistrar;       // register / removeByPlugin — not the host's dispatch surface
   readonly tools:           ToolRegistry;
   readonly systemContext:   SystemContextRegistry;
@@ -465,7 +466,7 @@ interface MatbotServices {
   readonly Vault:            Vault;
   readonly Notifier:         Notifier;                    // the one change-notification bus; always present
   readonly PermissionGate:   PermissionGate;              // the installation's policy for privileged operations; always present
-  readonly ToolTypeIndex?:   ToolTypeIndex | undefined;    // node-only; provided by the tool-types plugin
+  readonly ToolTypeIndex?:   ToolTypeIndex | undefined;    // the tool-types plugin (node) or tool-types-browser
   readonly ToolPresenter?:   ToolPresenter | undefined;    // per-turn tool-visibility policy (tool-router)
   readonly WatchVisibility?: WatchVisibility | undefined;  // per-connection notification visibility (a partitioning backend)
   readonly FilePartition?:   FilePartition | undefined;    // addresses the file area out of band, e.g. in a URL (same backend)
@@ -595,21 +596,23 @@ of yours reports settings back to the model, say "in effect" rather than "pinned
 
 ### Calling LLMs directly
 
-`services.complete()` lets plugins call LLMs for classification, summarisation, or
-inner-voice critique:
+`services.singleTurn()` lets plugins call LLMs for classification, summarisation, or
+inner-voice critique: no session, no tools, no turn.
 
 ```ts
-interface CompletionRequest {
+type SingleTurnRequest = {
   provider:    string;
-  messages:    Message[];
   system?:     string;
   parameters?: Partial<ModelParameters>;   // shallow-merged over the profile's own; request wins
   signal?:     AbortSignal;
-}
+} & (
+  | { prompt: string | UserContent[] }     // one user message, without the Message fields it has no use for
+  | { messages: Message[] }                // a conversation, as it stands
+);
 ```
 
 `parameters` is for **transient** model behaviour — a lower `temperature` to classify, `thinking` off
-for a cheap sub-call, a tighter `maxTokens` on output you parse rather than show. The host merges it
+for a cheap sub-call, a tighter `maxTokens` on output you parse rather than show. The machine merges it
 over the named profile's own `parameters` before the adapter sees the config, so you override only the
 keys you name.
 
@@ -617,10 +620,6 @@ Durable properties of a model still belong in the provider profile, where they s
 line is *whose concern it is*: a profile describes the model, `parameters` describes one call. If the
 same override appears at every call site of a provider, it was a profile all along — and if a provider
 profile would differ from its sibling in exactly one field for one caller, it was `parameters` all along.
-
-`singleTurn({ provider, prompt, system?, parameters?, signal? })` is the same call for a one-shot
-prompt, without the `Message` fields (`id`/`traceId`/`createdAt`) an out-of-band call has no use for;
-it forwards `parameters` verbatim.
 
 The `single_turn` *tool*, which core registers, does more than this function does. Without `tools` it is
 the same single request. With `tools: true` it is a sub-turn: a full agent turn within the calling
@@ -959,7 +958,7 @@ state only from "the same provider" records the model in its own `ProviderMeta` 
 (the Google adapter's thought signatures do), since an alias keeps its name when its profile changes.
 
 **Classify your failures.** Throw `await responseError('MyProvider', res)`
-(`@matatbread/matbot-core/providers-base`) for a non-ok response: it keeps the status and body in the
+(`@matatbread/matbot-plugin-api/providers-base`) for a non-ok response: it keeps the status and body in the
 message and sets the `FailureClass` the status implies, so a caller can tell "overloaded, try later" from
 "bad key". An error the endpoint sends in the stream after its 200 has no status to go by: classify it
 from the endpoint's own word for it with `withFailure`, as the Anthropic adapter does from its error
@@ -1054,7 +1053,7 @@ transparently re-targets all existing `Store` and `FileStore` proxy references.
 
 **Your `FileStore` holds attachments too.** An attachment is a file in the namespace `session-media`, so
 there is no second interface: persist the `opts` you are handed (`sessionId`, `messageId`, `namespace`,
-`allowed`) and honour `FileFilter.sessionId` in `list()`. The one thing to get right is that `put(name, …)` and `put(undefined, …)` are
+`allowed`) and report them, so `query` can find a session's files by `sessionId`. The one thing to get right is that `put(name, …)` and `put(undefined, …)` are
 different operations — a named put is addressable and upserts, an anonymous one mints a fresh id — and
 media always takes the anonymous path. See [MEDIA.md](MEDIA.md).
 
@@ -1097,7 +1096,7 @@ cursor would page forever on the same empty slice). It is a page size of zero ra
 report how many there were — so a pushdown backend compiles it to `SELECT COUNT(*)` and an
 in-memory one gets it for free from `executeQuery`. Comparisons are type-strict; null and absent are a single
 "missing" state queried only via `exists`. The in-memory reference evaluator (`executeQuery` in
-`@matatbread/matbot-core/storage-base`) compiles the AST to a composed-closure predicate; a backend may
+`@matatbread/matbot-plugin-api/storage-base`) compiles the AST to a composed-closure predicate; a backend may
 instead compile the same AST to its native query. **`@matatbread/matbot-storage-sqlite` is the worked
 example** (`plugins/storage/sqlite/src/query-sql.ts`): one `WHERE` fragment per `op`, `json_extract`
 for the field and `json_type` for its type, the field path *bound* rather than interpolated, and
@@ -1581,7 +1580,7 @@ and the browser's against a list in its storage. `apps/cli/test/embedder.test.ts
 **The floor is core alone.** `host-node` supplies a per-request principal and plugin resolution, and a
 storage plugin a medium; an embedder that wants none of those writes the rest in a few lines.
 `createConstantPrincipalCarrier` is one principal for the process, `VaultImpl` holds secrets from a map,
-and `MemoryStorageBackend` (`@matatbread/matbot-core/storage-base`) persists nothing. `loadPlugins`
+and `MemoryStorageBackend` (`@matatbread/matbot-plugin-api/storage-base`) persists nothing. `loadPlugins`
 imports what it is given, so **resolve a specifier in your own module** — `import.meta.resolve(spec)` —
 and pass core the result: a bare name core resolved itself would be looked up beside core, where your
 dependencies are not (under pnpm it is simply not found). `import.meta.resolve` exists in browsers too,
@@ -1607,9 +1606,9 @@ differently is a process of its own, as `background-jobs-node` runs each job.
 **The carriers.** The principal carrier is required — a turn with no identity throws, since every store,
 vault and gate decision is made for someone. The usage carrier is not: it is the ambient sink that
 attributes each provider call's tokens to the turn, tool or hook that made it (*Accounting* in
-CLAUDE.md), and with none installed a turn runs and records no activity on its messages. Install
-`createAlsUsageCarrier()` (host-node) or core's `createSerialUsageCarrier()` beside the principal carrier
-unless you mean to account for nothing.
+CLAUDE.md), and with none installed a turn runs and records no activity on its messages. On node,
+host-node's `installCarriers()` installs both; elsewhere install core's `createSerialUsageCarrier()` beside
+the principal carrier unless you mean to account for nothing.
 
 **Running it needs two module hooks.** matbot's packages are published as TypeScript source that imports
 `./x.js` where the file is `./x.ts`. Node strips types itself, but it does not try `.ts` for a `.js` import,

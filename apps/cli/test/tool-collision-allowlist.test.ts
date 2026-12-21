@@ -1,8 +1,9 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { loadPlugins, installSettingsDefaults, makePluginSettings } from '@matatbread/matbot-core';
-import type { PromptFn, SettingsDoc, Store } from '@matatbread/matbot-core';
-import { createDefaultGate, DEFAULT_GATE_SETTINGS_NS } from '@matatbread/matbot-core';
+import { loadPlugins, makePluginSettings, type SettingsDoc } from '@matatbread/matbot-core';
+import { installSettingsDefaults } from '../../../core/src/settings.js';
+import { createDefaultGate, DEFAULT_GATE_SETTINGS_NS } from '../../../core/src/default-gate/gate.js';
+import type { PromptFn, Store } from '@matatbread/matbot-plugin-api';
 import { collider, otherCollider, machine } from './fixtures/collision-harness.ts';
 
 // The policy is the default gate's, out of ITS settings namespace — not the registry's, and the key the

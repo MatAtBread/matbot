@@ -3,12 +3,12 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { assembleMachine, ProviderRegistryImpl, installUsageCarrier } from '@matatbread/matbot-core';
 import {
-  assembleMachine, ProviderRegistryImpl, installPrincipalCarrier, createConstantPrincipalCarrier, installUsageCarrier,
-  createSession, invokeTool, toolResult,
-} from '@matatbread/matbot-core';
-import type { CompletionEvent, MatbotPlugin, Message, ProviderAdapter, Session, Tool, ToolContext } from '@matatbread/matbot-core';
-import { createAlsUsageCarrier } from '@matatbread/matbot-host-node';
+  createSession, installPrincipalCarrier, createConstantPrincipalCarrier, invokeTool, toolResult, type CompletionEvent,
+  type MatbotPlugin, type Message, type ProviderAdapter, type Session, type Tool, type ToolContext,
+} from '@matatbread/matbot-plugin-api';
+import { createAlsUsageCarrier } from '../../../host-node/src/usage-als.js';
 import { FilesystemStorageBackend } from '@matatbread/matbot-storage-filesystem';
 import { plugin, MAX_CONCURRENT_TURNS, type WaveStarted } from '@matatbread/matbot-parallel-map-reduce';
 

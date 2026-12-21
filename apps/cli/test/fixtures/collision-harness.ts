@@ -1,4 +1,4 @@
-import type { MatbotMachine, PermissionGate, Store, Tool } from '@matatbread/matbot-core';
+import type { MatbotMachine, PermissionGate, Store, Tool } from '@matatbread/matbot-plugin-api';
 
 // Shared harness for the tool-collision tests. They live in separate files on purpose: the plugin
 // registry is module-global, so two collision tests in one file influence each other's path through

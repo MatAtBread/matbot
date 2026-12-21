@@ -1,5 +1,5 @@
 import type { ToolTypeIndex } from '@matatbread/matbot-plugin-api';
-import type { CheckReport, Problem } from './types.js';
+import type { CheckReport, Cond, Problem } from '@matatbread/matbot-control-ui-types';
 import { condProblem, scan, validPath, wholeToken, type TokenName } from './syntax.js';
 
 const KINDS  = new Set(['label', 'id', 'text', 'badge', 'date', 'size', 'number', 'code', 'session']);
@@ -48,6 +48,17 @@ class Checker {
     if (o['when'] === undefined) return;
     const p = condProblem(o['when'], `${at}.when`);
     if (p) this.fail(p.at, p.message);
+  }
+
+  // Each placeholder a condition's values hold, where it sits.
+  condTokens(f: Cond, at: string, scope: Scope): void {
+    switch (f.op) {
+      case 'and': case 'or': f.clauses.forEach((c, i) => this.condTokens(c, `${at}.clauses.${i}`, scope)); return;
+      case 'not': this.condTokens(f.clause, `${at}.clause`, scope); return;
+      default:
+        if (Array.isArray(f.value)) f.value.forEach((v, i) => { if (typeof v === 'string') this.tokens(v, `${at}.value.${i}`, scope, true); });
+        else if (typeof f.value === 'string') this.tokens(f.value, `${at}.value`, scope, true);
+    }
   }
 
   tokens(text: string, at: string, scope: Scope, whole: boolean): void {
@@ -169,12 +180,9 @@ class Checker {
       const id = this.str(l, 'id', a, false);
       if (id !== undefined) this.tokens(id, `${a}.id`, LINK, true);
       if (l.where !== undefined) {
-        if (!isRec(l.where)) this.fail(`${a}.where`, 'must map target paths to placeholders');
-        else for (const [p, val] of Object.entries(l.where)) {
-          if (!validPath(p) || p === '') this.fail(`${a}.where`, `${JSON.stringify(p)} is not a path`);
-          if (typeof val !== 'string') this.fail(`${a}.where.${p}`, 'must be a string');
-          else this.tokens(val, `${a}.where.${p}`, LINK, true);
-        }
+        const p = condProblem(l.where, `${a}.where`, true);
+        if (p) this.fail(p.at, p.message);
+        else this.condTokens(l.where as Cond, `${a}.where`, LINK);
       }
     });
   }

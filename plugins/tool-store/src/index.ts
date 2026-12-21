@@ -1,4 +1,4 @@
-import { PLUGIN_API_VERSION, StoreQueryError, isReadOnlyError } from '@matatbread/matbot-plugin-api';
+import { FILTER_GRAMMAR, PLUGIN_API_VERSION, StoreQueryError, isReadOnlyError } from '@matatbread/matbot-plugin-api';
 import type {
   MatbotPluginSpec, MatbotMachine, Tool, ToolEvent, ToolContract, ToolResultOf, Store, StoreQuery,
 } from '@matatbread/matbot-plugin-api';
@@ -347,19 +347,8 @@ function makeStoreTool(pluginName: string | undefined, def: StoreDef, store: Sto
       '  limit?:  number;  // 0 = count only: no items, just `total`\n' +
       '  cursor?: string;  // opaque & self-contained — to page, send back ONLY a previous result’s `cursor` (it already carries where/sort/limit/position); anything passed alongside it is ignored\n' +
       '};\n' +
-      'type Filter =\n' +
-      "  | { op: 'eq' | 'neq';                field: FieldPath; value: string | number | boolean }\n" +
-      "  | { op: 'lt' | 'lte' | 'gt' | 'gte'; field: FieldPath; value: string | number }\n" +
-      "  | { op: 'in' | 'nin';                field: FieldPath; value: (string | number | boolean)[] }\n" +
-      "  | { op: 'exists';                    field: FieldPath; value: boolean }                    // true = present & non-null; false = absent or null\n" +
-      "  | { op: 'stringContains';            field: FieldPath; value: string }                     // substring of a string field\n" +
-      "  | { op: 'stringStartsWith';          field: FieldPath; value: string }                     // prefix of a string field\n" +
-      "  | { op: 'stringMatches';             field: FieldPath; value: string }                     // JS RegExp source, u flag, unanchored: use ^ and $\n" +
-      "  | { op: 'arrayContains';             field: FieldPath; value: string | number | boolean }  // element of an array field\n" +
-      "  | { op: 'and' | 'or';                clauses: Filter[] }\n" +
-      "  | { op: 'not';                       clause: Filter };\n" +
+      FILTER_GRAMMAR + '\n' +
       '```\n' +
-      'Comparisons are type-strict (5 ≠ "5"); null/absent match nothing except `{op:\'exists\',value:false}` — never compare to null. ' +
       '`query` returns `{ items, cursor?, total? }`. To COUNT matches without fetching them, use a ' +
       'limit of 0 — the filter still runs and `total` is the answer, but no document is returned: ' +
       '`{ "action": "query", "query": { "limit": 0 } }`.\n\n' +

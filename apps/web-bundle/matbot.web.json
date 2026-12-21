@@ -9,6 +9,7 @@
   },
 
   "plugins": [
+    "plugins/tool-types-browser",
     "plugins/frontend/web"
   ],
 
