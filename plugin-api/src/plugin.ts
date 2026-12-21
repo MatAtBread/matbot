@@ -20,7 +20,7 @@ import type { StorageLocation } from './storage-location.js';
  * It matters at 1.0.0, where a plugin still declaring `'0.x'` fails the major check loudly instead of
  * loading against a contract it was never built for.
  */
-export const PLUGIN_API_VERSION = '0.5';
+export const PLUGIN_API_VERSION = '1.0';
 
 // ── Sub-runner types ──────────────────────────────────────────────────────────
 

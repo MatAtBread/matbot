@@ -2,4 +2,4 @@
 // plugin declaring a dependency the host does not have.
 import 'no-such-package-anywhere';
 
-export const plugin = { apiVersion: '0.4' };
+export const plugin = { apiVersion: '1.0' };

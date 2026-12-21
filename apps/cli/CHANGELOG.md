@@ -1,5 +1,21 @@
 # @matatbread/matbot-cli
 
+## 1.0.0
+
+### Patch Changes
+
+- Updated dependencies
+  - @matatbread/matbot-core@1.0.0
+  - @matatbread/matbot-host-node@1.0.0
+  - @matatbread/matbot-host-web@1.0.0
+  - @matatbread/matbot-provider-anthropic@1.0.0
+  - @matatbread/matbot-provider-google@1.0.0
+  - @matatbread/matbot-provider-openai-compat@1.0.0
+  - @matatbread/matbot-storage-filesystem@1.0.0
+  - @matatbread/matbot-plugin-api@1.0.0
+  - @matatbread/matbot-provider-chatjimmy@1.0.0
+  - @matatbread/matbot-provider-customer-services@1.0.0
+
 ## 0.7.0
 
 ### Patch Changes

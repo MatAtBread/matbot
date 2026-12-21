@@ -102,7 +102,7 @@ test('unloading a displaced storage plugin leaves the live backend alone', async
   const run = ++seq;
   const spec = (as: string, backend: StorageBackend) => {
     (globalThis as Record<string, unknown>)[`__backend_${as}_${run}`] = backend;
-    return `data:text/javascript,export const plugin = { apiVersion: '0.1', async setup(s) { await s.register('StorageBackend', globalThis['__backend_${as}_${run}']); } };`;
+    return `data:text/javascript,export const plugin = { apiVersion: '1.0', async setup(s) { await s.register('StorageBackend', globalThis['__backend_${as}_${run}']); } };`;
   };
   const loaded = await loadPlugins([
     { spec: spec('first', first), name: `store-first-${run}` },

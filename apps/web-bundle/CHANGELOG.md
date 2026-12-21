@@ -1,5 +1,16 @@
 # @matatbread/matbot-web-bundle
 
+## 1.0.0
+
+### Patch Changes
+
+- Updated dependencies
+  - @matatbread/matbot-core@1.0.0
+  - @matatbread/matbot-host-web@1.0.0
+  - @matatbread/matbot-browser@1.0.0
+  - @matatbread/matbot-frontend-web@1.0.0
+  - @matatbread/matbot-plugin-api@1.0.0
+
 ## 0.7.0
 
 ### Patch Changes

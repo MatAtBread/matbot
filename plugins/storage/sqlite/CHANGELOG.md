@@ -1,5 +1,11 @@
 # @matatbread/matbot-storage-sqlite
 
+## 1.0.0
+
+### Patch Changes
+
+- @matatbread/matbot-plugin-api@1.0.0
+
 ## 0.5.4
 
 ### Patch Changes

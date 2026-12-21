@@ -26,7 +26,9 @@ asks a gate must name its subject's parts instead of passing a string (see 0.6.2
 
 An embedder or plugin author upgrading code should read the *Breaking changes* in
 [CHANGELOG.md](../CHANGELOG.md): `plugin-api/host` is gone, core's and host-node's roots are smaller, and
-`MatbotRuntime` loses `get`, `files` and `complete`.
+`MatbotRuntime` loses `get`, `files` and `complete`. A plugin must also take `^1.0.0` as its peer range for
+`plugin-api`, and declare `apiVersion: PLUGIN_API_VERSION` rather than a literal: 1.0.0 refuses a plugin
+declaring `0.x`.
 
 ## To 0.5.0
 

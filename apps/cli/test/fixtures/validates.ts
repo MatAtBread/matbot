@@ -6,7 +6,7 @@ const as = new URL(import.meta.url).searchParams.get('as') ?? 'a';
 const answers = ((globalThis as Record<string, unknown>)['__validates'] ??= {}) as Record<string, () => ToolInputError[] | undefined>;
 
 export const plugin: MatbotPluginSpec = {
-  apiVersion: '0.1',
+  apiVersion: '1.0',
   setup(services) {
     services.hooks.register({ on: 'validate', handler: () => answers[as]?.() });
   },

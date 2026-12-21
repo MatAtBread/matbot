@@ -19,7 +19,7 @@ async function indexOver(plugins: MatbotPlugin[], tools: Tool[]): Promise<ToolTy
 }
 
 test('the browser index reads contracts from the plugins loaded now, and from a tool\'s own contract first', async () => {
-  const plugins = [{ name: 'a', specifier: 'a', apiVersion: '0.1', toolContracts: { stamped: { params: '{ q: string }', result: 'Hit[]' } } }] as MatbotPlugin[];
+  const plugins = [{ name: 'a', specifier: 'a', apiVersion: '1.0', toolContracts: { stamped: { params: '{ q: string }', result: 'Hit[]' } } }] as MatbotPlugin[];
   const tools = [tool('stamped'), tool('own', { toolContract: 'ToolContract<boolean, { x: number }>' }), tool('bare')];
   const index = await indexOver(plugins, tools);
 

@@ -30,7 +30,7 @@ async function project(entry: string): Promise<{ configPath: string; dir: string
     // nothing has to resolve for the discovery walk to import it.
     peerDependencies: { '@matatbread/matbot-plugin-api': '*' },
   }));
-  await writeFile(join(pluginDir, 'index.ts'), `export const plugin = { apiVersion: '0.4' };\n`);
+  await writeFile(join(pluginDir, 'index.ts'), `export const plugin = { apiVersion: '1.0' };\n`);
 
   const configPath = join(dir, 'matbot.yaml');
   await writeFile(configPath, `plugins:\n  - ${entry}\n\nproviders: {}\n`);

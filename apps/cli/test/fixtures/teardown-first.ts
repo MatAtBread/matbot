@@ -1,4 +1,4 @@
 import type { MatbotPluginSpec } from '@matatbread/matbot-plugin-api';
 import { log } from './teardown-log.ts';
 
-export const plugin: MatbotPluginSpec = { apiVersion: '0.1', teardown() { log.push('first'); } };
+export const plugin: MatbotPluginSpec = { apiVersion: '1.0', teardown() { log.push('first'); } };

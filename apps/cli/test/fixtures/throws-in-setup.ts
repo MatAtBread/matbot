@@ -4,7 +4,7 @@
 import type { MatbotPluginSpec } from '@matatbread/matbot-plugin-api';
 
 export const plugin: MatbotPluginSpec = {
-  apiVersion: '0.1',
+  apiVersion: '1.0',
   setup() {
     throw new Error('boom in setup');
   },
