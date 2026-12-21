@@ -148,6 +148,21 @@ nothing has to run its top-level code to find out. core, plugin-api and the apps
 Each rule's reasoning is in the design doc named after it (see *Design docs* below). Read that doc before
 changing the subsystem a rule governs.
 
+**Package placement** ([architecture](docs/design/architecture.md))
+- `core` implements the machine, for every platform. `plugin-api` describes it to plugins and carries the
+  stateless helpers they call; it is the only matbot package a plugin needs, and it never imports `core`.
+  No plugin imports `core`.
+- A host-support package (`host-node`, `host-web`) holds platform-specific code that any embedder on that
+  platform may want. Platform-neutral code goes to `core`. Environmental choices (where configuration,
+  secrets and the plugin list come from) go to the app.
+- To place code, stop at the first yes: holds machine state or assembles a machine, and is
+  platform-neutral → `core`; an environmental choice → the app; platform-specific and wanted by any
+  embedder on that platform → its host package; used by one plugin family with an owner → that plugin;
+  stateless and of general use to plugins → `plugin-api`; otherwise → the plugin that uses it.
+- One import path per name: no package re-exports another package's API. A root exports what its
+  audience uses; tests reach the rest by a deep path.
+- `pnpm check:placement` checks these. A rule the code does not meet yet is reported as pending.
+
 **Plugins and services** ([services](docs/design/services.md))
 - A plugin's `setup()` is handed `MatbotMachine` = `MatbotServices & MatbotRuntime`. Offer an optional
   service with `services.register('<InterfaceName>', impl)`; consume it as a member,
@@ -225,7 +240,7 @@ The reasoning behind the rules, moved here from this file unchanged. A reference
 
 | File | Sections | Read before touching |
 |---|---|---|
-| [architecture](docs/design/architecture.md) | Acquisition vs. management · The `/host` boundary · Boot assembly · Plugin hot-reload | plugin loading, `assembleMachine`, `/host` exports |
+| [architecture](docs/design/architecture.md) | Package placement · Acquisition vs. management · The `/host` boundary · Boot assembly · Plugin hot-reload | where code goes, plugin loading, `assembleMachine`, `/host` exports |
 | [providers](docs/design/providers.md) | Provider model · Thinking blocks (Anthropic) | an adapter, aliases, `ProviderMeta` |
 | [configuration](docs/design/configuration.md) | Default plugin settings · Data layout | settings, `default_settings:`, `.data/`, `.plugins/` |
 | [services](docs/design/services.md) | Open-registry augmentation · Service registry (context switch and the deferred `StorageBackend` swap, session writes, the mount table, discovery vs. direct dependency) · Knowledge subsystem | the registry, swap-members, the quiescent edge, `SessionRunner.write`, `services.mounted` |
