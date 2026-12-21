@@ -93,7 +93,7 @@ async function* confirmModel(
   }
 }
 
-export function createBrowserProviderTool(admin: ProviderAdmin): Tool<ToolResultOf<'provider'>> {
+export function createProviderTool(admin: ProviderAdmin): Tool<ToolResultOf<'provider'>> {
   const adapterList = () => admin.available.map((a, i) => `  ${i}. ${a.label}  (${a.module})`).join('\n');
 
   const executor: ToolExecutor<ToolResultOf<'provider'>> = {

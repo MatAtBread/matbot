@@ -114,7 +114,7 @@ layers differ sharply:
 So the browser `plugin` tool **canonicalizes what it persists**: after a successful load, if the
 plugin is baked (its name is a key in the bundle's `packageEntries`), it persists the **package
 name**; only genuinely remote plugins keep their URL
-([plugin-tool.ts](../plugins/browser/src/plugin-tool.ts)). The package name is also the one
+([plugin-tool.ts](../core/src/plugin-tool.ts)). The package name is also the one
 specifier common to Node and the browser. Net effect: enable a bundled plugin once, and it sticks
 across reloads.
 
@@ -142,19 +142,21 @@ A single Node step, no bundler — every module stays a module, wired by an impo
 
 1. **[assemble.mjs](../apps/web-bundle/assemble.mjs)** walks the static import graph from
    `bootstrap.ts` + the configured plugins, type-strips each `.ts` with **sucrase**, and inlines the
-   resulting JS modules + the loader into one HTML. It also:
+   resulting JS modules + the loader into one HTML — with host-web's build functions
+   ([host-web/build.mjs](../host-web/build.mjs)), which also build host-web's own page script. It also:
    - prefers each package's **`browser`** export condition (so `frontend/web` → `browser.js`);
    - bakes `bundledPlugins` as graph roots and adds their **package names to `packageEntries`** (so
      the import map carries them) without auto-loading them, emitting them as `config.availablePlugins`;
    - bakes raw **`assets`** (the `index.html` scaffold + `app.js`) verbatim for `browser.js` to inject.
-2. **[loader.js](../apps/web-bundle/src/loader.js)** runs first in the browser: rewrites relative
+2. **host-web's [page-loader.js](../host-web/src/page-loader.js)** runs first in the browser: rewrites relative
    imports to `mbmod:` ids, blob-ifies each module, and publishes one import map mapping **every
    package name and every synthetic id** to its blob. Bare `@matatbread/*` imports are left untouched
    so host and plugins share one module instance (the singleton boundary the principal carrier,
    registry state and module augmentation depend on — *not* error identity, which is branded).
-3. **[bootstrap.ts](../apps/web-bundle/src/bootstrap.ts)** is just another inlined module: it installs
-   the constant principal carrier, stands the machine up with core's `assembleMachine` — the same one
-   the CLI uses — and runs the real `loadPlugins` / resolver / `SessionRunner` unchanged.
+3. **[bootstrap.ts](../apps/web-bundle/src/bootstrap.ts)** is just another inlined module, imported by
+   [loader.js](../apps/web-bundle/src/loader.js): it installs host-web's carriers, stands the machine up
+   with core's `assembleMachine` and host-web's `createHost` — the same shape as the CLI's on host-node —
+   and runs the real `loadPlugins` / resolver / `SessionRunner` unchanged.
 
 Everything is in-memory (blobs + import map, no service worker, no `fetch`, no in-page stripping),
 so the baseline boots instantly and runs identically from `file://` or any static host. Sucrase is

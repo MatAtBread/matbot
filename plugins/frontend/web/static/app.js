@@ -1,7 +1,7 @@
 // NO Web Crypto in this file. `crypto.randomUUID` and `crypto.subtle` require a SECURE CONTEXT, so they
 // are undefined over plain HTTP to anything but localhost — which is how a test or LAN deployment is
-// normally reached. The web-bundle loader (apps/web-bundle/src/loader.js) shims them, but that loader
-// runs only in browser-bundle mode; in server-backed mode this file is served bare and there is no shim.
+// normally reached. host-web's page loader (host-web/src/page-loader.js) shims them, but that loader
+// runs only where matbot itself runs in the page; in server-backed mode this file is served bare and there is no shim.
 // "The runtime is Node, where Web Crypto is always available" is true of the RUNTIME and says nothing
 // about this page. Need an identity here? Use object identity, an index, or a server-minted id.
 

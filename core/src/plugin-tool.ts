@@ -1,18 +1,22 @@
 import type { Tool, ToolExecutor, ToolResultOf, ToolContext, Runtime,
               DiscoveredPlugin } from '@matatbread/matbot-plugin-api';
-import { getRegisteredPlugins, getSpecifierForPlugin, clearFailedPlugin, describePlugins, storeSecret } from '@matatbread/matbot-core';
+import { getRegisteredPlugins, getSpecifierForPlugin, clearFailedPlugin } from './registry.js';
+import { describePlugins, storeSecret } from './plugin-report.js';
 import { refusalMessage } from '@matatbread/matbot-plugin-api';
 
 /**
- * Persistence of user-added plugin specifiers across realm reloads. The browser has no matbot.yaml,
- * so the bootstrap supplies a small store (its own plugin settings) that survives in IndexedDB and
- * is replayed at boot. `list()` returns the persisted extras; the bootstrap appends the inlined
- * baseline to produce the full configured set.
+ * Where a host keeps the plugins added at run time, so they load again at its next start: the web bundle's
+ * is a list in IndexedDB. `list()` is what was added; the host loads its own baseline besides.
+ *
+ * `discover` is the host's own answer to "what could be added": the web bundle offers what it was built
+ * with. A host with nothing to offer leaves it out, and the tool says so. Finding plugins is the host's,
+ * because where they are — a directory, a bundle, a registry — is.
  */
 export interface ExtraPlugins {
   list(): Promise<string[]>;
   add(specifier: string): Promise<void>;
   remove(specifier: string): Promise<void>;
+  discover?(): Promise<readonly DiscoveredPlugin[]>;
 }
 
 type PluginInput =
@@ -23,24 +27,13 @@ type PluginInput =
   | { action: 'reload';    specifier: string }
   | { action: 'store-key'; key: string };
 
-// Baked-but-idle plugins the assembler inlined (config.availablePlugins): present in the artifact +
-// import map but not auto-loaded. The browser analogue of node's on-disk `plugins` scan. This is the
-// assembler's own bake shape, read straight off a global — `discover_local` maps it to the shared
-// `DiscoveredPlugin` rather than returning it, so the bake format stays free to change.
-interface AvailablePlugin { name: string; specifier: string; matbotRuntime?: readonly Runtime[]; description?: string }
-
-function bakedAvailablePlugins(): AvailablePlugin[] {
-  const mb = (globalThis as unknown as { __MB__?: { config?: { availablePlugins?: AvailablePlugin[] } } }).__MB__;
-  return mb?.config?.availablePlugins ?? [];
-}
-
 /**
- * The browser `plugin` tool. Unlike the node tool it edits no config file and runs no package
- * manager — there is neither in the browser. `add`/`remove`/`reload` work purely against live
- * specifiers (URL paths or import-map / inlined synthetic ids resolved by the host loader), and the
- * added set is persisted via the injected `extras` store so it survives a realm reload.
+ * The `plugin` tool over a host's own store of added plugins. It edits no configuration file and runs no
+ * package manager: `add`/`remove`/`reload` load and unload through the host (`ctx.loadPlugin`), and the
+ * added set is kept in `extras` so it loads again at the next start. The matbot CLI has its own, which
+ * edits matbot.yaml and installs with npm.
  */
-export function createBrowserPluginTool(extras: ExtraPlugins): Tool<ToolResultOf<'plugin'>> {
+export function createPluginTool(extras: ExtraPlugins): Tool<ToolResultOf<'plugin'>> {
   const executor: ToolExecutor<ToolResultOf<'plugin'>> = {
     async *execute(input: unknown, ctx: ToolContext) {
       const { action } = input as PluginInput;
@@ -51,22 +44,13 @@ export function createBrowserPluginTool(extras: ExtraPlugins): Tool<ToolResultOf
       }
 
       if (action === 'discover_local') {
-        // Baked-but-idle plugins that aren't already loaded — offered for on-demand activation. Their
-        // specifier is the package name, which resolves through the import map to the baked blob (no
-        // network) and persists across reloads. `source` is omitted rather than invented: a baked
-        // plugin was inlined into the artifact, so there is no location to name. `configuredVia` is
-        // null by construction — anything already configured is loaded, hence filtered out above.
+        if (extras.discover === undefined) {
+          yield { type: 'error', message: 'This host offers no plugins to discover. Add one by its package name or URL.' };
+          return;
+        }
+        // Already loaded is already configured, so what is offered is what could still be added.
         const loadedNames = new Set(getRegisteredPlugins().map(p => p.name));
-        const found: DiscoveredPlugin[] = bakedAvailablePlugins()
-          .filter(p => !loadedNames.has(p.name))
-          .map(p => ({
-            specifier:     p.specifier,
-            name:          p.name,
-            description:   p.description ?? '',
-            configuredVia: null,
-            ...(p.matbotRuntime !== undefined ? { matbotRuntime: p.matbotRuntime } : {}),
-          }));
-        yield { type: 'result', value: found };
+        yield { type: 'result', value: (await extras.discover()).filter(p => !loadedNames.has(p.name)) };
         return;
       }
 

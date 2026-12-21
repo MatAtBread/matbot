@@ -1,6 +1,6 @@
 import type { Store, MatbotMachine, ProviderConfig, ProviderEntry, ProviderPatch } from '@matatbread/matbot-plugin-api';
 import { applyProviderPatch, isProviderAlias, movedCredentialKeys, providerRows } from '@matatbread/matbot-plugin-api';
-import type { ProviderDraft, ProviderSummary, ProviderAdmin, AvailableProvider } from '@matatbread/matbot-browser';
+import type { ProviderDraft, ProviderSummary, ProviderAdmin, AvailableProvider } from '@matatbread/matbot-core';
 
 const DOC_ID = 'manifest';
 
@@ -61,7 +61,7 @@ function toRow(p: ProviderConfig): ProviderSummary {
 }
 
 /**
- * A {@link ProviderAdmin} backed by Drive, so the browser `provider` tool ({@link createBrowserProviderTool})
+ * A {@link ProviderAdmin} backed by Drive, so core's `provider` tool ({@link createProviderTool})
  * syncs profiles across machines. `add` stores the API key in the (already Drive-swapped) vault, persists
  * the profile — with a `${NAME}` placeholder, never the secret — to the Drive manifest, and registers it
  * live; `update` patches a stored profile (never its credentials — see `ProviderPatch`); `remove` drops it

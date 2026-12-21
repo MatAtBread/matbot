@@ -50,6 +50,10 @@ host-node/         — @matatbread/matbot-host-node: what a Node HOST needs that
                      freshness). No vault: secrets are the app's. Not a
                      plugin, and assumes no config file, directory layout or way of acquiring plugins:
                      each piece takes the path it works on
+host-web/          — @matatbread/matbot-host-web: the browser's counterpart of host-node, same names —
+                     `installCarriers`, `createHost` (plugins the page has, by URL, or by npm name from a
+                     CDN, stripped in the page), the browser ToolTypeIndex, and dist/matbot-host-web.js
+                     (core + plugin-api + host-web for a page to <script>; ./build makes it)
 plugins/            — one directory per package, flat but for the frontend/providers/storage groups
     rumsfeld/      — contextual_search + find_fact tools; knowledge fault handler
     persist-ki-bge/— persistent KnowledgeIndex + BGE reranker
@@ -84,7 +88,7 @@ plugins/            — one directory per package, flat but for the frontend/pro
     ts-validation/ — validate hook checking inputs against the ToolContract params type (node, via tool-types)
     hook-logger/   — diagnostic: logs every hook channel
     detach-hook/   — detach_config: detaches a turn at N tool calls or N seconds (SessionRunner.detach)
-    browser/       — IndexedDB store, OPFS files, WebCrypto vault (browser)
+    browser/       — IndexedDB store + OPFS files: the browser storage backend (browser)
     web-principal-user/— WebPrincipalResolver bound to the host OS user
     background-jobs/— `background_job`/`background_job_action`: jobs that report by appending to a conversation,
                    run in-process on an ephemeral run (cross-runtime)
@@ -115,12 +119,13 @@ apps/
   cli/             — interactive REPL + single-turn; matbot.yaml (its schema and parser — core takes a
                      config, it does not read one); .env (EnvFileVault); the `plugin`/`provider` tools,
                      which acquire through host-node/fetch and edit matbot.yaml (src/plugins)
-  web-bundle/      — browser-only matbot.html
+  web-bundle/      — browser-only matbot.html, on host-web: its baked config, localStorage vault and
+                     setup wizard
 examples/          — private, never published: programs using matbot as a dependency (minimal-matbot:
                      core alone, stdin → chatjimmy → stdout). They import published package names only
 ```
 
-**Dependency direction:** `apps` → `plugins/*-node` → `plugins/*` → `core` → `plugin-api`, and `apps` → `host-node` → `core`. Nothing in `plugin-api/`, `core/`, `host-node/` or `plugins/` may depend on `apps/`, and no plugin imports `host-node`: it is for whoever stands a machine up. A storage backend lives in its plugin (`storage-filesystem`, `plugins/browser`, `storage-sqlite`), which a host imports to boot on. `apps/cli/test/core-alone.test.ts` and `embedder.test.ts` are a machine from core alone and from core + host-node + a storage plugin, each refusing to import anything else.
+**Dependency direction:** `apps` → `plugins/*-node` → `plugins/*` → `core` → `plugin-api`, and `apps` → `host-node`/`host-web` → `core`. Nothing in `plugin-api/`, `core/`, `host-node/` or `plugins/` may depend on `apps/`, and no plugin imports a `host-*` package: they are for whoever stands a machine up. A storage backend lives in its plugin (`storage-filesystem`, `plugins/browser`, `storage-sqlite`), which a host imports to boot on. `apps/cli/test/core-alone.test.ts` and `embedder.test.ts` are a machine from core alone and from core + host-node + a storage plugin, each refusing to import anything else.
 
 ### Package naming
 - `@matatbread/matbot-foo` — single implementation
@@ -153,7 +158,7 @@ changing the subsystem a rule governs.
 - The open registries (`MatbotServices`, `ToolContracts`, `Notifications`, `MarkerData`, `ProviderMeta`,
   `SessionTypes`) are extended by `declare module` augmentation, and the key is the type's identity.
   Always `default` a `switch` over them: exhaustiveness is unsound there.
-- No plugin imports `host-node` or `@matatbread/matbot-plugin-api/host`; those are for embedders.
+- No plugin imports `host-node`, `host-web` or `@matatbread/matbot-plugin-api/host`; those are for embedders.
 - All shared state goes through `services`, never a shared module import (plugin hot-reload,
   [architecture](docs/design/architecture.md)).
 

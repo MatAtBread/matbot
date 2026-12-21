@@ -66,6 +66,8 @@ export * from './ephemeral-turn.js';
 export * from './plugin.js';
 export * from './registry.js';
 export * from './plugin-report.js';
+export * from './plugin-tool.js';
+export * from './provider-tool.js';
 export * from './settings.js';
 export * from './loader.js';
 export * from './tool-registry.js';

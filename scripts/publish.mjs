@@ -533,6 +533,26 @@ function checkWebBundle(pkgs, problems) {
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
+  checkHostWebScript(pkgs, problems);
+}
+
+// host-web's page script is the same kind of artifact: core, plugin-api and host-web baked into one file
+// that pages load from a CDN, published in the package and committed beside it.
+function checkHostWebScript(pkgs, problems) {
+  const hw = pkgs.find(p => p.name === '@matatbread/matbot-host-web');
+  if (!hw) return;
+  const tmp = mkdtempSync(path.join(tmpdir(), 'matbot-host-web-'));
+  try {
+    const fresh = path.join(tmp, 'matbot-host-web.js');
+    run('node', ['build.mjs', fresh], { cwd: hw.dir, stdio: ['ignore', 'pipe', 'pipe'] });
+    const committed = path.join(hw.dir, 'dist', 'matbot-host-web.js');
+    if (!existsSync(committed) || !readFileSync(committed).equals(readFileSync(fresh))) {
+      problems.push('HOST-WEB: dist/matbot-host-web.js out of date with the sources and version it bakes.\n' +
+        '     Fix: `pnpm web-build` (or `pnpm version-align`, which ends with it), commit, re-run.');
+    } else console.log(`   ${c.green('✓')} host-web dist/matbot-host-web.js matches a fresh build`);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
 }
 
 // ── publish ──────────────────────────────────────────────────────────────────

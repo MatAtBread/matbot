@@ -32,6 +32,9 @@ importers:
       '@matatbread/matbot-host-node':
         specifier: workspace:^
         version: link:../../host-node
+      '@matatbread/matbot-host-web':
+        specifier: workspace:^
+        version: link:../../host-web
       '@matatbread/matbot-provider-anthropic':
         specifier: workspace:^
         version: link:../../plugins/providers/anthropic
@@ -123,6 +126,9 @@ importers:
       '@matatbread/matbot-frontend-web':
         specifier: workspace:^
         version: link:../../plugins/frontend/web
+      '@matatbread/matbot-host-web':
+        specifier: workspace:^
+        version: link:../../host-web
       '@matatbread/matbot-plugin-api':
         specifier: workspace:^
         version: link:../../plugin-api
@@ -171,6 +177,21 @@ importers:
       '@types/node':
         specifier: 'catalog:'
         version: 22.19.19
+      typescript:
+        specifier: 'catalog:'
+        version: 7.1.2
+
+  host-web:
+    devDependencies:
+      '@matatbread/matbot-core':
+        specifier: workspace:^
+        version: link:../core
+      '@matatbread/matbot-plugin-api':
+        specifier: workspace:^
+        version: link:../plugin-api
+      sucrase:
+        specifier: ^3.35.0
+        version: 3.35.1
       typescript:
         specifier: 'catalog:'
         version: 7.1.2
@@ -708,10 +729,6 @@ importers:
         version: 7.1.2
 
   plugins/storage/google-drive:
-    dependencies:
-      '@matatbread/matbot-browser':
-        specifier: workspace:^
-        version: link:../../browser
     devDependencies:
       '@matatbread/matbot-core':
         specifier: workspace:^

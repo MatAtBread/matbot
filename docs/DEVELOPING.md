@@ -1687,8 +1687,8 @@ in-memory — no service worker, no `fetch` at boot, no in-page stripping for th
   a CORS-enabled gateway.
 - **`file://`** — IndexedDB works; OPFS (workspace files) and runtime remote plugin
   loading require HTTP.
-- **Secrets** — held by `LocalStorageVault` (a `localStorage`-backed `WebCryptoVault`), persisted
-  in plaintext. Single-user local use only.
+- **Secrets** — held by the bundle's `LocalStorageVault` (core's `VaultImpl` mirrored to
+  `localStorage`), persisted in plaintext. Single-user local use only.
 - **Interactive `plugin add`** — requires a human click; cannot be driven
   non-interactively.
 ## Releasing

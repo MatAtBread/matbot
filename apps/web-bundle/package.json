@@ -42,6 +42,7 @@
     "@matatbread/matbot-core": "workspace:^",
     "@matatbread/matbot-plugin-api": "workspace:^",
     "@matatbread/matbot-browser": "workspace:^",
+    "@matatbread/matbot-host-web": "workspace:^",
     "@matatbread/matbot-frontend-web": "workspace:^"
   },
   "devDependencies": {

@@ -40,9 +40,9 @@ host-node's module hooks (`host-node/src/register.js`):
 1. **`assemble.mjs`** (the only node step) walks the static import graph from `src/bootstrap.ts` and
    every configured plugin, type-strips each `.ts` file with **sucrase** (a pure-JS stripper — no
    native binary, no postinstall; it transforms `.ts`→`.js` per-module and rewrites nothing else),
-   and inlines the resulting JS modules — plus the in-page loader — into one HTML file. The
-   TypeScript compiler is **not** inlined.
-2. **`src/loader.js`** runs first in the browser. The modules arrive already type-stripped, so it
+   and inlines the resulting JS modules — plus the in-page loader — into one HTML file, with
+   `@matatbread/matbot-host-web/build`'s functions. The TypeScript compiler is **not** inlined.
+2. **host-web's page loader** (`host-web/src/page-loader.js`) runs first in the browser. The modules arrive already type-stripped, so it
    does **no** compiling at boot: it rewrites each module's **relative** imports to synthetic
    `mbmod:<id>` specifiers, turns each into a `blob:` URL, and publishes one **import map** mapping
    every package name and synthetic id to its blob. Bare `@matatbread/*` imports are left untouched
@@ -53,8 +53,9 @@ host-node's module hooks (`host-node/src/register.js`):
    [duplicate-singletons.md](../../docs/duplicate-singletons.md).) (Sucrase is lazy-loaded from a CDN
    only for *runtime* remote `.ts` plugin loading — see the caveat below — never for the baseline
    boot.)
-3. **`src/bootstrap.ts`** is just another inlined module. It builds `MatbotServices` (the browser
-   analogue of `apps/cli/src/boot.ts`), installs the constant principal carrier, and runs the real
+3. **`src/bootstrap.ts`** is just another inlined module, imported by `src/loader.js`. It builds the
+   machine (the browser analogue of `apps/cli/src/boot.ts`) with host-web's `installCarriers` and
+   `createHost`, and runs the real
    `loadPlugins` / resolver / `SessionRunner` unchanged. The whole architecture runs as-is.
 
 Because everything is in-memory (blobs + an injected import map, no service worker, no `fetch`, no
@@ -69,10 +70,11 @@ The **auto-load core** (`matbot.web.json` → `plugins`) is kept minimal — jus
   `index.html` + `app.js` the Node server serves, mounted with no wire.
 
 What every browser install needs is the host's, not a plugin's: `bootstrap.ts` builds the storage
-backend (IndexedDB `Store`s + OPFS `FileStore`), the `LocalStorageVault`, and the `plugin` and
-`provider` tools from **`@matatbread/matbot-browser`**'s exports, and keeps the list of plugins a user
-adds and loads them again on reload — the same shape as the CLI, which builds its own from the
-filesystem. The `browser` plugin itself is bundled, and only makes that backend nameable.
+backend (IndexedDB `Store`s + OPFS `FileStore`, from **`@matatbread/matbot-browser`**), its own
+`LocalStorageVault`, core's `plugin` and `provider` tools over its own storage, and the host members
+from **`@matatbread/matbot-host-web`**; it keeps the list of plugins a user adds and loads them again on
+reload — the same shape as the CLI, which builds its own from the filesystem. The `browser` plugin
+itself is bundled, and only makes that backend nameable.
 
 Everything else browser-safe — `browser`, `http`, `ask-user`, `sessions`, `edit-session`, `workspace`,
 `rumsfeld`, `triggers`, `skills`, `mcp-http`, `whoami`, `hook-logger`, `persist-ki-bge`,

@@ -1,0 +1,49 @@
+{
+  "name": "@matatbread/matbot-host-web",
+  "version": "0.6.2",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "files": [
+    "src",
+    "dist",
+    "build.mjs"
+  ],
+  "description": "What a web page needs to embed matbot that core cannot hold, being browser-only: the page's carriers, the host members that load plugins in the page (fetched from a CDN or a URL and type-stripped there), the browser ToolTypeIndex, and a single script holding core, plugin-api and host-web for a page to load.",
+  "keywords": [
+    "matbot",
+    "llm",
+    "ai",
+    "agent",
+    "browser"
+  ],
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./build": "./build.mjs"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "typecheck": "tsc --noEmit",
+    "prepublishOnly": "node -e \"process.env.MATBOT_PUBLISH_ALL || (console.error('Refused: publish with pnpm publish-all from the repo root. It checks versions, contents and the web bundle first.'), process.exit(1))\""
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/MatAtBread/matbot.git",
+    "directory": "host-web"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "peerDependencies": {
+    "@matatbread/matbot-core": "workspace:^",
+    "@matatbread/matbot-plugin-api": "workspace:^"
+  },
+  "devDependencies": {
+    "typescript": "catalog:",
+    "sucrase": "^3.35.0",
+    "@matatbread/matbot-core": "workspace:^",
+    "@matatbread/matbot-plugin-api": "workspace:^"
+  }
+}

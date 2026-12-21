@@ -21,8 +21,22 @@ churn and less likely to affect a consumer who doesn't use them.
   `typeScriptStripper`. `createHost` also takes `dataDir`, `workdir`, `isSubAgent`, a `resolver` to put
   over its own, and `acquire`, where a host that fetches or installs plugins puts that step.
 
+- **The `browser` plugin is its storage backend alone.** `WebCryptoVault` is gone: its encryption helpers
+  were never called, so it was core's `VaultImpl` under another name. `LocalStorageVault` moves into the
+  web bundle, which is its only user, over `VaultImpl`. The `plugin` and `provider` tools move to core as
+  `createPluginTool(extras)` and `createProviderTool(admin)` (were `createBrowserPluginTool` and
+  `createBrowserProviderTool`); the browser ToolTypeIndex moves to `host-web`.
+- **`discover_local` asks the host.** Core's `plugin` tool no longer reads the web bundle's baked list off a
+  global: `ExtraPlugins` gains an optional `discover()`, which the web bundle supplies, and without which the
+  action says the host has nothing to offer. Where plugins can be found is the host's to know.
+
 ### API gaps filled
 
+- **`host-web`, a new package**: the browser's counterpart of `host-node`, with the same names.
+  `installCarriers(principal?)`; `createHost({ known?, cdn?, sucrase?, onSources? })`, whose `loadPlugin`
+  takes a plugin the page has, a URL, or an npm package name fetched from jsDelivr as TypeScript and
+  stripped in the page; and **`dist/matbot-host-web.js`**, core, plugin-api and host-web as one script a page
+  loads before its own modules, which then import matbot by package name. The web bundle is built on it.
 - **`host-node` reloads a plugin whole.** `@matatbread/matbot-host-node/register` now also carries a reloaded
   plugin's freshness stamp to the modules it imports, so an embedder that unloads and loads a plugin again
   runs its changed code throughout. Before, only the entry module re-evaluated, silently; only the CLI had

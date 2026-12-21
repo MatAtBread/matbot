@@ -18,7 +18,7 @@ import { PLUGIN_API_VERSION, isProviderAlias } from '@matatbread/matbot-plugin-a
  *   2. runtime: the adapter module named by each profile self-heals (loads on first use) — no pre-wiring.
  *   3. teardown(): `services.providers.revert(name)` for each, so unload restores the host's boot set.
  * A production version would additionally shadow the `provider` tool (see the browser
- * `createBrowserProviderTool` + a `ProviderAdmin` over your medium, as google-drive does) so `add`/`remove`
+ * core's `createProviderTool` + a `ProviderAdmin` over your medium, as google-drive does) so `add`/`remove`
  * write back to the shared resource. This demo deliberately omits that to stay minimal.
  *
  * It never overrides a configured provider — only adds a `<name>-viastore` clone. Add it to a `matbot.yaml`

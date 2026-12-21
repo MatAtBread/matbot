@@ -1,6 +1,5 @@
-import type { StorageBackend } from '@matatbread/matbot-plugin-api';
-import { makePluginSettings, type SettingsDoc } from '@matatbread/matbot-core';
-import type { ExtraPlugins } from '@matatbread/matbot-browser';
+import type { DiscoveredPlugin, StorageBackend } from '@matatbread/matbot-plugin-api';
+import { makePluginSettings, type ExtraPlugins, type SettingsDoc } from '@matatbread/matbot-core';
 
 // Where the user's own `plugin add`s are kept: the browser analogue of matbot.yaml's `plugins:`. The
 // namespace is the browser plugin's package name, which held the list when the plugin kept it;
@@ -15,9 +14,10 @@ const KEY       = 'extra-plugins';
  * so the plugin would silently fail to persist itself, and `remove` would write to the wrong store too.
  * Pinned to the host's own backend, the list is where the next boot looks, whatever is swapped in.
  */
-export function localExtraPlugins(backend: StorageBackend): ExtraPlugins {
+export function localExtraPlugins(backend: StorageBackend, discover: () => Promise<readonly DiscoveredPlugin[]>): ExtraPlugins {
   const settings = makePluginSettings(backend.createStore<SettingsDoc>('settings'), NAMESPACE);
   return {
+    discover,
     async list() {
       return (await settings.get<string[]>(KEY)) ?? [];
     },

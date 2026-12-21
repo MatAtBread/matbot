@@ -1,6 +1,6 @@
 import type { Store, Tool, ToolEvent, ToolContext } from '@matatbread/matbot-plugin-api';
 import { getSpecifierForPlugin } from '@matatbread/matbot-core';
-import { createBrowserPluginTool } from '@matatbread/matbot-browser';
+import { createPluginTool } from '@matatbread/matbot-core';
 
 const DOC_ID = 'manifest';
 
@@ -68,10 +68,11 @@ export class DrivePluginSet {
  *    original (local) tool**. That covers plugins installed locally before Drive was connected *and*
  *    this Google Drive plugin itself (it lives in the local extras, not the Drive set — a Drive
  *    remove couldn't uninstall it, it'd just reload next boot). Delegation, not a silent no-op.
+ *  - `discover_local` → the original's: what could be added is the host's to say.
  *  - `list` → annotates each loaded plugin with whether it's Drive-synced or local-only.
  */
 export function createSyncedPluginTool(driveSet: DrivePluginSet, original: Tool | null): Tool {
-  const driveTool = createBrowserPluginTool(driveSet);
+  const driveTool = createPluginTool(driveSet);
   return {
     ...driveTool,
     description:
@@ -83,6 +84,9 @@ export function createSyncedPluginTool(driveSet: DrivePluginSet, original: Tool 
     executor: {
       async *execute(input: unknown, ctx: ToolContext): AsyncIterable<ToolEvent> {
         const { action, specifier } = input as { action?: string; specifier?: string };
+
+        // What there is to add is the host's to say, not Drive's.
+        if (action === 'discover_local' && original) { yield* original.executor.execute(input, ctx); return; }
 
         if ((action === 'remove' || action === 'reload') && specifier && original) {
           const drive = await driveSet.list();

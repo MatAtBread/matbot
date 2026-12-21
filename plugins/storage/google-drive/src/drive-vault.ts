@@ -16,7 +16,7 @@ interface VaultDoc {
  * `hasKey`/`findByValue`/`resolve`; every `writeSecret` flushes the whole map back to the store.
  *
  * Stored in plaintext, matching the localStorage vault's posture — adequate for a single-user realm,
- * not for shared storage. (WebCryptoVault's AES-GCM helpers are the eventual upgrade path.)
+ * not for shared storage. (Encrypting them at rest is a vault of its own, not yet written.)
  */
 export class DriveVault implements Vault {
   private readonly store: Store<VaultDoc>;

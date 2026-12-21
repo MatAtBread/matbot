@@ -10,7 +10,7 @@
   "files": [
     "src"
   ],
-  "description": "Browser-native backends for the web frontend: an IndexedDB Store, an OPFS file store, and a WebCrypto-backed vault.",
+  "description": "The browser storage backend: an IndexedDB Store and an OPFS file store, as a plugin.",
   "keywords": [
     "matbot",
     "matbot-plugin",
