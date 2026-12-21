@@ -15,9 +15,12 @@ resolve to a single core:
 
 ```sh
 mkdir my-matbot && cd my-matbot
-npm i @matatbread/matbot-cli   # creates a minimal package.json + node_modules
+npm i @matatbread/matbot-cli
 npx matbot
 ```
+
+npm makes the `package.json`. If a directory above this one already has one, npm installs into that
+project instead: run `npm init -y` first to keep matbot here.
 
 No config file is needed — on first run matbot walks you through setting up a provider. After
 that, add capabilities with the built-in `plugin` tool (each is its own npm package):

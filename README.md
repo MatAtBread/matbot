@@ -53,10 +53,12 @@ project-local plugins, which are the whole point):
 
 ```sh
 mkdir my-matbot && cd my-matbot
-npm init -y
-npm i @matatbread/matbot-cli   # creates a minimal package.json + node_modules
+npm i @matatbread/matbot-cli
 npx matbot                     # runs the locally-installed `matbot` bin
 ```
+
+npm makes the `package.json`. If a directory above this one already has one, npm installs into that
+project instead: run `npm init -y` first to keep matbot here.
 
 > Just kicking the tyres, no plugins? `npx @matatbread/matbot-cli` runs it standalone.
 >

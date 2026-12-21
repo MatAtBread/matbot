@@ -83,6 +83,13 @@ churn and less likely to affect a consumer who doesn't use them.
 - **The web bundle loads a bundled plugin the user added by name.** One added by its package name was
   persisted under that name, which `host-web` did not know, so it failed at the next start as declaring no
   `matbotRuntime`.
+- **`npm i @matatbread/matbot-cli` installs 0.7.0.** A package with no change of its own was left at its 0.6
+  version, and the copy on npm carries a `^0.6.0` peer range, which on 0.x refuses core 0.7.0, so npm could
+  not resolve the CLI's tree. The release script now counts a published range that refuses the release as a
+  change, so every such package is released at 0.7.0. It also refuses to publish until an empty directory
+  can run `npm i @matatbread/matbot-cli` and the CLI can add a plugin, against the registry as the release
+  would leave it (`apps/cli/test/standalone-install.test.ts`, which the normal test run also runs, against
+  local packs).
 
 ### Optional
 

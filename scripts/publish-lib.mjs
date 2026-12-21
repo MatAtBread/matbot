@@ -189,6 +189,37 @@ export function rangeChanges(localText, npmText) {
   return [...out];
 }
 
+// Whether `range` admits `version`, for the ranges a workspace publishes: `^`, `~` or an exact x.y.z. Any
+// other range is taken to admit it: this decides only whether a range is known NOT to.
+export function admits(range, version) {
+  const v = /^(\d+)\.(\d+)\.(\d+)$/.exec(version);
+  const r = /^([~^]?)(\d+)\.(\d+)\.(\d+)$/.exec(range.trim());
+  if (!v || !r) return true;
+  const [ma, mi, pa] = v.slice(1).map(Number), [op] = [r[1]], [rma, rmi, rpa] = r.slice(2).map(Number);
+  const cmp = (a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
+  if (cmp([ma, mi, pa], [rma, rmi, rpa]) < 0) return false;
+  if (op === '') return cmp([ma, mi, pa], [rma, rmi, rpa]) === 0;
+  if (op === '~' || (rma === 0 && rmi !== 0)) return ma === rma && mi === rmi;
+  if (rma === 0) return ma === 0 && mi === 0 && pa === rpa;
+  return ma === rma;
+}
+
+// The ranges npm holds that refuse the version this release depends on. A sibling's minor on 0.x does this
+// (`^0.6.0` refuses 0.7.0): the copy on npm then cannot be installed beside the release, however identical
+// its code, so it must be published again. The local range is `workspace:^` as pnpm packs it, `^<version>`.
+export function excludedRanges(localText, npmText) {
+  const local = JSON.parse(localText), npm = JSON.parse(npmText), out = [];
+  // devDependencies are not installed with the package, so a refusal there breaks nothing.
+  for (const f of DEP_FIELDS.filter(f => f !== 'devDependencies')) {
+    for (const [dep, range] of Object.entries(local[f] ?? {})) {
+      const before = npm[f]?.[dep];
+      const wants = /^[~^]?(\d+\.\d+\.\d+)$/.exec(range)?.[1];
+      if (before !== undefined && wants !== undefined && !admits(before, wants)) out.push(`${f}.${dep} ${before} refuses ${wants}`);
+    }
+  }
+  return out;
+}
+
 // The top-level manifest keys whose values differ, dotted one level into dependency fields so a
 // STALE report says `dependencies.@x/c` rather than just "package.json".
 export function manifestKeysChanged(localText, npmText) {
@@ -216,8 +247,11 @@ export function diffTrees(local, npm) {
     if (file === 'package.json') {
       const [l, n] = [bytes.toString('utf8'), other.toString('utf8')];
       manifest = classifyManifestChange(l, n);
-      if (manifest === 'ranges') ranges = rangeChanges(l, n);
-      if (manifest === 'changed') {
+      if (manifest === 'ranges') {
+        ranges = rangeChanges(l, n);
+        const refused = excludedRanges(l, n);
+        if (refused.length) { manifest = 'changed'; changed.push(file); manifestKeys = refused; }
+      } else if (manifest === 'changed') {
         changed.push(file);
         try { manifestKeys = manifestKeysChanged(l, n); } catch { /* unparseable: the file name is all there is to say */ }
       }

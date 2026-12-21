@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import {
   compareVersions, highestVersion, nextFreePatch, planRelease, renameTopSection, addGuard, PUBLISH_GUARD, PUBLISH_GUARD_ENV, readTree, diffTrees, classifyManifestChange,
-  parseChangeset, classifyChangeset, isPublishConflict, mapLimit,
+  parseChangeset, classifyChangeset, isPublishConflict, mapLimit, admits,
 } from '../../../scripts/publish-lib.mjs';
 
 async function fixture(files: Record<string, string>) {
@@ -49,6 +49,30 @@ test('only dependency ranges moving is advisory, with the ranges listed', async 
   );
   assert.equal(d.status, 'ranges');
   assert.deepEqual(d.ranges, ['@x/b ^0.4.12 → ^0.4.14']);
+});
+
+// A sibling's minor on 0.x: the copy on npm still says `^0.6.0`, which refuses 0.7.0, so installing the release
+// beside it fails however identical the code is. 0.7.0 nearly shipped 33 packages like that.
+test('a range npm holds that refuses the version this release depends on is stale, naming it', async () => {
+  const d = await diffFixtures(
+    { 'package.json': manifest({ peerDependencies: { '@x/api': '^0.7.0' } }), 'src/index.ts': 'x' },
+    { 'package.json': manifest({ peerDependencies: { '@x/api': '^0.6.0' } }), 'src/index.ts': 'x' },
+  );
+  assert.equal(d.status, 'stale');
+  assert.deepEqual(d.changed, ['package.json']);
+  assert.deepEqual(d.manifestKeys, ['peerDependencies.@x/api ^0.6.0 refuses 0.7.0']);
+});
+
+test('caret, tilde and exact ranges admit what semver says they do', () => {
+  assert.equal(admits('^0.6.0', '0.6.9'), true);
+  assert.equal(admits('^0.6.0', '0.7.0'), false);
+  assert.equal(admits('^0.0.3', '0.0.4'), false);
+  assert.equal(admits('^1.2.0', '1.9.0'), true);
+  assert.equal(admits('^1.2.0', '2.0.0'), false);
+  assert.equal(admits('~1.2.0', '1.3.0'), false);
+  assert.equal(admits('1.2.0', '1.2.0'), true);
+  assert.equal(admits('^0.6.2', '0.6.1'), false);
+  assert.equal(admits('>=0.6 <2', '0.7.0'), true, 'a range it cannot read is not known to refuse');
 });
 
 test('adding a dependency is a real change, not a range move', () => {

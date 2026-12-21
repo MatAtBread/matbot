@@ -555,6 +555,24 @@ function checkHostWebScript(pkgs, problems) {
   }
 }
 
+// What a user does first, `npm i @matatbread/matbot-cli` in an empty directory, against the registry as it will
+// be after this release: what npm already holds at its version comes from npm, the rest from a local pack. A
+// published package whose peer range refuses the new core breaks that install, and only this shows it whole.
+function checkStandaloneInstall(problems) {
+  const cli = path.join(root, 'apps', 'cli');
+  try {
+    run('node', ['--import', './register.js', '--test', 'test/standalone-install.test.ts'], {
+      cwd: cli, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, MATBOT_STANDALONE_FROM_NPM: '1' },
+    });
+    console.log(`   ${c.green('✓')} npm i @matatbread/matbot-cli installs, runs and adds a plugin, as this release would publish it`);
+  } catch (err) {
+    const out = `${err.stdout ?? ''}`.split('\n').filter(l => !/stderr:/.test(l) && /npm error (peer|Could not|ERESOLVE)|AssertionError|Error:/.test(l)).slice(0, 8);
+    problems.push('STANDALONE INSTALL: `npm i @matatbread/matbot-cli` in an empty directory fails against this release.\n' +
+      out.map(l => `     ${l.trim()}`).join('\n') +
+      '\n     Reproduce: MATBOT_STANDALONE_FROM_NPM=1 node --import ./register.js --test test/standalone-install.test.ts (in apps/cli).');
+  }
+}
+
 // ── publish ──────────────────────────────────────────────────────────────────
 
 function publishBatch() {
@@ -696,6 +714,7 @@ if (alignOnly) {
   process.exit(0);
 }
 checkWebBundle(pkgs, problems);
+checkStandaloneInstall(problems);
 
 for (const a of advisories) console.log(`   ${c.yellow('!')} ${a}`);
 
