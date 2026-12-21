@@ -4,8 +4,8 @@ import { fileURLToPath } from 'node:url';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { assembleMachine, installPrincipalCarrier, installUsageCarrier, ProviderRegistryImpl, quiesced } from '@matatbread/matbot-core';
-import { createAlsPrincipalCarrier, createAlsUsageCarrier, EnvFileVault, nodePluginMembers } from '@matatbread/matbot-host-node';
+import { VaultImpl, assembleMachine, installPrincipalCarrier, installUsageCarrier, ProviderRegistryImpl, quiesced } from '@matatbread/matbot-core';
+import { createAlsPrincipalCarrier, createAlsUsageCarrier, createHost } from '@matatbread/matbot-host-node';
 import { FilesystemStorageBackend, filesystemRoot } from '@matatbread/matbot-storage-filesystem';
 import { asProfileDirectory } from '@matatbread/matbot-storage-profiles';
 
@@ -29,15 +29,14 @@ const which = (b: unknown): string =>
 test('removing another storage plugin puts profiles back over the filesystem; it never partitions another', { timeout: 30000 }, async t => {
   const dir = await mkdtemp(join(tmpdir(), 'matbot-profiles-rewrap-'));
   const dataDir = join(dir, '.data');
-  await writeFile(join(dir, '.env'), '');
   installPrincipalCarrier(createAlsPrincipalCarrier());
   installUsageCarrier(createAlsUsageCarrier());
   const { services, loaded, dispose } = assembleMachine({
     bootBackend: new FilesystemStorageBackend(dataDir),
-    vault:       await EnvFileVault.open(join(dir, '.env')),
+    vault:       new VaultImpl({}),
     providers:   new ProviderRegistryImpl([]),
     version:     'test',
-    host: machine => ({ ...nodePluginMembers(machine, appDir), isSubAgent: () => false, dataDir }),
+    host: createHost({ projectDir: appDir, dataDir }),
   });
   t.after(async () => { await dispose(); await rm(dir, { recursive: true, force: true }); });
   loaded();

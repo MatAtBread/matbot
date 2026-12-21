@@ -3,9 +3,9 @@ import { refusalMessage } from '@matatbread/matbot-core';
 import { readFile }       from 'node:fs/promises';
 import path               from 'node:path';
 import { classifySpecifier, materializeRemote, restoreRemote, discardRestore,
-         type MaterializedRemote } from '../../remote-cache.js';
+         type MaterializedRemote } from '@matatbread/matbot-host-node/fetch';
 import { planRemoteProvision, applyRemoteProvision, discardRemoteProvision,
-         type ProvisionPlan } from '../../provision.js';
+         type ProvisionPlan } from '@matatbread/matbot-host-node/fetch';
 import { fingerprintDir, loadedFingerprint, pluginFingerprint } from '../../fingerprint.js';
 import { toConfigSpecifier } from './identity.js';
 

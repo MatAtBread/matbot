@@ -1,11 +1,11 @@
 import type { ToolContext, ToolEvent, ToolResultOf } from '@matatbread/matbot-core';
 import { refusalMessage, clearFailedPlugin, getPluginNameForSpecifier } from '@matatbread/matbot-core';
 import path from 'node:path';
-import { classifySpecifier, releaseRemote } from '../../remote-cache.js';
-import { removeProvisioned, runCommand }     from '../../provision.js';
+import { classifySpecifier, releaseRemote } from '@matatbread/matbot-host-node/fetch';
+import { removeProvisioned, runCommand }     from '@matatbread/matbot-host-node/fetch';
 import { readInstallRecord, dropInstallRecord, declaredDependencies } from '../../install-record.js';
 import { readPluginsList, removePluginEntry, otherRemotes } from '../../config-entries.js';
-import { detectPackageManager }              from '../../package-manager.js';
+import { detectPackageManager }              from '@matatbread/matbot-host-node/fetch';
 import { forgetLoaded }                      from '../../fingerprint.js';
 import { nameFromSpecifier, toConfigSpecifier } from './identity.js';
 

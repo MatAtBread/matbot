@@ -1537,23 +1537,23 @@ with its own authentication, its own request handling, and perhaps a fixed set o
 `@matatbread/matbot-host-node` for what only Node can provide and a storage plugin's backend to boot on:
 
 ```ts
-import { assembleMachine, ProviderRegistryImpl, installPrincipalCarrier, installUsageCarrier, runAs,
+import { assembleMachine, ProviderRegistryImpl, VaultImpl, runAs,
          invokeTool, toolResult, createSession } from '@matatbread/matbot-core';
-import { createAlsPrincipalCarrier, createAlsUsageCarrier, EnvFileVault, nodePluginMembers } from '@matatbread/matbot-host-node';
+import { createHost, installCarriers } from '@matatbread/matbot-host-node';
 import { FilesystemStorageBackend } from '@matatbread/matbot-storage-filesystem';
 
 // Carriers first: nothing in assembleMachine reads an identity, but the runner and every plugin will.
-installPrincipalCarrier(createAlsPrincipalCarrier());
-installUsageCarrier(createAlsUsageCarrier());
+installCarriers();
 
 const { services, loaded } = assembleMachine({
   bootBackend: new FilesystemStorageBackend('/var/lib/myapp/data'),
-  vault:       await EnvFileVault.open('/var/lib/myapp/secrets.env', process.env),
+  // Secrets are the application's own: from its secret store, its environment, a remote service.
+  vault:       new VaultImpl({ ANTHROPIC_API_KEY: await mySecrets.get('anthropic') }),
   providers:   new ProviderRegistryImpl([['claude', { name: 'claude', module: '@matatbread/matbot-provider-anthropic',
                  model: 'claude-sonnet-4-6', credentials: { apiKey: '${ANTHROPIC_API_KEY}' } }]]),
   version:     '1.0.0',
   // Loads a path or an installed package; nothing is fetched or installed.
-  host: machine => ({ ...nodePluginMembers(machine, process.cwd()), isSubAgent: () => false }),
+  host: createHost({ projectDir: process.cwd(), dataDir: '/var/lib/myapp/data' }),
 });
 await services.loadPlugin('@matatbread/matbot-tool-whoami');
 loaded();
@@ -1564,12 +1564,13 @@ app.post('/whoami', (req, res) => runAs({ id: req.user.id, type: 'user' }, async
 ```
 
 Nothing here is a matbot convention: each piece takes the path it works on, and none assumes a
-`matbot.yaml`, a `.data` directory or a way of acquiring plugins — those are the CLI's. Two directories
-are the host's to give, as members alongside `nodePluginMembers` (which supplies the first as its own
-base): `projectDir`, where packages and relative plugin specifiers resolve from, and `dataDir`, where
-plugins keep state on disk — a storage plugin hot-loaded at run time, `docker-bash`'s mount. Give
-`dataDir: '/var/lib/myapp/data'` and those plugins work; leave it out and they do nothing rather than
-guess. `gate` defaults
+`matbot.yaml`, a `.data` directory or a way of acquiring plugins — those are the CLI's. `createHost` takes
+two directories: `projectDir`, where packages and relative plugin specifiers resolve from, and `dataDir`,
+where plugins keep state on disk — a storage plugin hot-loaded at run time, `docker-bash`'s mount. Leave
+`dataDir` out and those plugins do nothing rather than guess. Its `acquire` option is where a host that
+fetches or installs plugins puts that step; without it, a plugin must already be on disk. Start the
+application with `node --import @matatbread/matbot-host-node/register`, which loads matbot's TypeScript
+source and makes a reloaded plugin re-evaluate everything it imports. `gate` defaults
 to core's permission policy, which asks through whatever prompt channel a call has and, with none,
 answers each gate's own non-interactive default (see [DEFAULT-GATE.md](DEFAULT-GATE.md)); pass your own to
 decide differently. A turn is `services.run.open({ sessionId, provider, principal, content, signal })`

@@ -138,7 +138,7 @@ Edit [matbot.web.json](../apps/web-bundle/matbot.web.json) and re-run `pnpm web-
 ## How it's assembled
 
 A single Node step, no bundler — every module stays a module, wired by an import map at runtime
-(the browser mirror of Node's `apps/cli/ts-hooks.js`):
+(the browser mirror of host-node's module hooks):
 
 1. **[assemble.mjs](../apps/web-bundle/assemble.mjs)** walks the static import graph from
    `bootstrap.ts` + the configured plugins, type-strips each `.ts` with **sucrase**, and inlines the

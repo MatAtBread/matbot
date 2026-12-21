@@ -8,7 +8,7 @@ import { registerPlugin, setupPlugin, unloadPlugin, recordFailedPlugin, clearFai
  * Query-param marker appended to a plugin entry URL when `bustCache` is set.
  *
  * Core only *marks* the entry; it does not propagate. Interpretation is the job
- * of an optional node-side module-customization hook (see apps/cli/ts-hooks.js),
+ * of an optional node-side module-customization hook (see host-node's freshness-hooks.js),
  * which reads this marker off `context.parentURL` and re-stamps the plugin's
  * first-party imports so the whole subtree re-evaluates — "fresh all the way
  * down". Where no such hook is installed (browser builds; node without the hook)
@@ -90,7 +90,7 @@ export interface LoadRequest {
  *   `file:` `importSpec` stamped in place, or, absent one, the bare `spec` resolved via
  *   `import.meta.resolve` and then stamped. This forces the JS engine to bypass its module
  *   cache and re-evaluate the entry from disk. With the companion node resolve hook installed
- *   (apps/cli/ts-hooks.js) the stamp propagates to the plugin's first-party imports too, so the
+ *   (host-node's freshness-hooks.js) the stamp propagates to the plugin's first-party imports too, so the
  *   entire subtree re-evaluates — necessary when reloading a plugin whose code, or whose own
  *   modules' code, changed since startup. When resolution is needed but `import.meta.resolve`
  *   is unavailable (or throws), it falls back to the original specifier — re-importing the
@@ -367,7 +367,7 @@ function defaultIdentify(spec: string): string {
  * Pick the URL to actually import, honouring a host-pre-resolved `importSpec` while still
  * applying the cache-bust stamp when requested.
  *
- * The host (apps/cli's resolvePluginSpecifiers) is the *only* place that can resolve a config
+ * The host (its `acquire`: host-node's `createAcquirer` for the CLI) is the *only* place that can resolve a config
  * specifier (`./plugins/…`, a bare name, a remote URL) to an absolute file: URL — it reads the
  * package.json `exports`, materialises remotes into `.plugins/`, and resolves through node_modules.
  * So when an `importSpec` is supplied we must keep it (re-resolving the bare `spec` here against

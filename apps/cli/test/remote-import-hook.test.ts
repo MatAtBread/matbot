@@ -2,14 +2,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, rm, writeFile, readFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import http from 'node:http';
 // @ts-expect-error — the module hook is plain .js by necessity: it IS the type stripper, so it cannot
 // rely on it. It has no declarations, and adding them would only restate the JSDoc.
-import { resolveFetched, cacheLocation, loadStored, bareAnchor } from '../remote-loader.js';
-import { hostDirName } from '../src/plugins/cache-layout.js';
+import { resolveFetched, cacheLocation, loadStored, bareAnchor } from '../../../host-node/src/fetch/remote-loader.js';
+import { hostDirName, rememberCacheRoot } from '../../../host-node/src/fetch/cache-layout.js';
 
 // A fetched plugin's module graph used to be predicted by three regexes over the source and fetched ahead
 // of time. Node's resolver does it properly, so the fetching moved into the module hook — which is what
@@ -39,6 +39,7 @@ function serve(files: Record<string, string>, redirects: Record<string, string> 
 async function cacheTree(host: string, scheme = 'http:'): Promise<{ dotPlugins: string; parent: string; cleanup: () => Promise<void> }> {
   const dir = await mkdtemp(join(tmpdir(), 'matbot-hook-'));
   const dotPlugins = join(dir, '.plugins');
+  rememberCacheRoot(dotPlugins);   // as materialising into it would
   await mkdir(join(dotPlugins, hostDirName(host), 'p'), { recursive: true });
   await writeFile(join(dotPlugins, hostDirName(host), '.origin'), scheme);
   await writeFile(join(dotPlugins, hostDirName(host), 'p', 'index.ts'), 'export const entry = 1;\n');
@@ -52,15 +53,18 @@ async function cacheTree(host: string, scheme = 'http:'): Promise<{ dotPlugins: 
 // A project directory as this platform spells an absolute path: a `file:` URL with no drive is no path on Windows.
 const PROJ = pathToFileURL(resolve('/home/me/proj')).href;
 
-test('a cache location is recognised from the tree alone, and nothing else is', () => {
-  // Nothing is configured into the hook: it runs on the module-customization thread, registered before
-  // matbot.yaml has even been found, so the tree's own layout has to be the whole signal.
+test('a cache location is recognised under a cache this process has used, and nothing else is', () => {
+  // A cache is any directory the host names; the hooks run in this thread, so they know each one as soon as
+  // a path into it is built. One nobody has used is not a cache, whatever it is called.
+  assert.equal(cacheLocation(`${PROJ}/.plugins/raw.githubusercontent.com/o/r/HEAD/p/index.ts`), undefined);
+  rememberCacheRoot(fileURLToPath(`${PROJ}/.plugins`));
+  assert.equal(cacheLocation(`${PROJ}/.plugins/raw.githubusercontent.com/o/r/HEAD/p/index.ts`)?.host, 'raw.githubusercontent.com');
   const at = cacheLocation(`${PROJ}/.plugins/raw.githubusercontent.com/o/r/HEAD/p/index.ts`);
   assert.equal(at?.host, 'raw.githubusercontent.com');
   assert.equal(at?.rel, 'o/r/HEAD/p/index.ts');
   assert.equal(cacheLocation(`${PROJ}/.plugins/${hostDirName('127.0.0.1:8080')}/p/x.ts`)?.host, '127.0.0.1:8080');
 
-  // A directory called `.plugins` whose child is not host-shaped is somebody else's directory.
+  // A cache's child that is not host-shaped is not a host's tree.
   assert.equal(cacheLocation(`${PROJ}/.plugins/notahost/x.ts`), undefined);
   // …and a dot-directory in the cache is matbot's own bookkeeping, though a dot makes it look like a host.
   assert.equal(cacheLocation(`${PROJ}/.plugins/.urls/0a1b.src`), undefined);

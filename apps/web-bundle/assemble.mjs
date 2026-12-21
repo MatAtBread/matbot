@@ -301,7 +301,7 @@ async function main() {
     // this file: it remaps `*.js` specifiers onto the `*.ts` files matbot actually ships, which node's
     // native stripper does not do. Each module here once had only type-only imports, therefore erased,
     // so the missing hook stayed invisible until one grew a real import — build-dts.ts first, then
-    // tool-types.ts (`contractArms`). Reusing register.js rather than registering ts-hooks.js directly
+    // tool-types.ts (`contractArms`). Reusing register.js rather than registering host-node's hooks directly
     // keeps its `exclude` plumbing in one place.
     await import('../../apps/cli/register.js');
     const { extractToolContracts, collectContractAliases } = await import('../../plugins/browser/src/tool-types.ts');

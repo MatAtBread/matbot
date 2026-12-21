@@ -1,4 +1,4 @@
-// In-page module loader — the browser mirror of apps/cli/ts-hooks.js.
+// In-page module loader — the browser mirror of host-node's module hooks.
 //
 // A classic (non-module) script so no module graph — and therefore no import-map lock-in — exists
 // until we explicitly trigger the first dynamic import() below. It reads the inlined payload
@@ -120,7 +120,7 @@
   };
 
   // Normalise a relative specifier against its importer's module id, with .js -> .ts remap (the same
-  // remap ts-hooks.js does in node, for source that ships no compiled output).
+  // remap host-node's TypeScript hook does in node, for source that ships no compiled output).
   const resolveRel = (importerId, spec) => {
     const dir   = importerId.slice(0, importerId.lastIndexOf('/'));
     const parts = (dir + '/' + spec).split('/');

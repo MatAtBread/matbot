@@ -1,5 +1,5 @@
-// Where a fetched plugin's files live under `.plugins/`, for the two things that put them there: the module
-// hook (apps/cli/remote-loader.js), which fetches a plugin's imports as Node resolves them, and
+// Where a fetched plugin's files live under the plugin cache (the CLI's is `.plugins/`), for the two things
+// that put them there: the module hook (remote-loader.js), which fetches a plugin's imports as Node resolves them, and
 // remote-cache.ts, which writes its manifest, entry and declared files first. A rule that differs between
 // the two is a file written at one path and looked for at another — a refetch on every boot with nothing
 // failing — so it is stated once, here.
@@ -15,16 +15,52 @@
 // browser.
 
 import { mkdir, writeFile } from 'node:fs/promises';
-import { readFileSync, statSync } from 'node:fs';
+import { readFileSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 
 const MODULE_EXT = /\.(?:ts|mts|cts|js|mjs|cjs|json|wasm)$/;
+
+// Every cache directory this process has put a path into. The hook knows a fetched plugin's file by the root
+// it is under, so a cache can be any directory the host names: nothing has to be called `.plugins`. A plugin
+// is always resolved through the cache before anything imports it, so its root is known first.
+const cacheRoots = new Set();
+
+// Each root as given, and as Node names the files under it: a module's URL is its real path, which differs
+// wherever a directory above the cache is a link (macOS's /var is /private/var). Not settled until the
+// directory exists, and remembered before it does, so it is asked again until it does.
+const realRoots = new Map();
+
+export function rememberCacheRoot(dotPlugins) {
+  const root = path.resolve(dotPlugins);
+  cacheRoots.add(root.endsWith(path.sep) ? root.slice(0, -1) : root);
+}
+
+function realRoot(root) {
+  let real = realRoots.get(root);
+  if (real === undefined) {
+    try { real = realpathSync.native(root); realRoots.set(root, real); }
+    catch { return root; }
+  }
+  return real;
+}
+
+// The cache directory holding `filePath`, the deepest if several nest, spelled as `filePath` spells it.
+export function cacheRootOf(filePath) {
+  let found;
+  for (const given of cacheRoots) {
+    for (const root of new Set([given, realRoot(given)])) {
+      if (filePath.startsWith(root + path.sep) && (found === undefined || root.length > found.length)) found = root;
+    }
+  }
+  return found;
+}
 
 // Two spellings survive URL parsing that would put a path outside `.plugins/<host>/`: a host that is a dot
 // segment (`http://../x` parses, with host `..`), and an encoded separator, which decodes into a segment the
 // URL never had. Dot segments in the path, encoded or not, are already gone by the time this sees it. A host
 // starting with a dot would also land in matbot's own bookkeeping (`.restore`), so both are refused.
 export function mirrorPath(url, dotPlugins) {
+  rememberCacheRoot(dotPlugins);
   const u = new URL(url);
   if (u.host.startsWith('.') || /%2f|%5c/i.test(u.pathname)) {
     throw new Error(`Cannot cache ${url}: its host or path would name a file outside the plugin cache.`);
@@ -49,6 +85,7 @@ export function hostOfDirName(name) {
 
 // The directory under `.plugins/` that a URL's host keeps its files in.
 export function hostDirOf(url, dotPlugins) {
+  rememberCacheRoot(dotPlugins);
   return path.join(dotPlugins, hostDirName(new URL(url).host));
 }
 

@@ -17,7 +17,7 @@
 import { realpathSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { hostPackageDirFrom, hostOwnPackageDir } from './remote-cache.js';
+import { hostPackageDirFrom, hostOwnPackageDir } from '@matatbread/matbot-host-node/fetch';
 import type { DuplicateSingleton } from '@matatbread/matbot-core';
 
 const SINGLETONS = ['@matatbread/matbot-plugin-api', '@matatbread/matbot-core'];

@@ -5,10 +5,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import http from 'node:http';
-import { materializeRemote, remoteDependencyNotes, restoreRemote, discardRestore } from '../src/plugins/remote-cache.js';
+import { materializeRemote, remoteDependencyNotes, restoreRemote, discardRestore } from '../../../host-node/src/fetch/remote-cache.js';
 import { missingPackageOf } from '../src/plugins/tools/plugin/add.js';
-import { planProvision, applyProvision } from '../src/plugins/provision.js';
-import { mirrorPath, hostDirName } from '../src/plugins/cache-layout.js';
+import { planProvision, applyProvision } from '../../../host-node/src/fetch/provision.js';
+import { mirrorPath, hostDirName } from '../../../host-node/src/fetch/cache-layout.js';
 
 // A remote plugin is fetched over HTTP and mirrored into `.plugins/`, and the mirrored tree IS the
 // cache. Two properties of that were absent while it was write-only: a warm boot re-downloaded every
@@ -492,7 +492,7 @@ test('a fetched plugin imports the host singleton it peer-depends on, and gets t
 
 // The diagnostic itself, because it was wrong in a way that sends you to the wrong file: `nextResolve`
 // MERGES the context it is handed into the shared one, so the hook's retry against its own file rewrote
-// the `parentURL` it later reported — every unresolvable bare import was blamed on ts-hooks.js.
+// the `parentURL` it later reported — every unresolvable bare import was blamed on the hook file.
 test('an unresolvable bare import names the plugin file that imported it', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'matbot-remote-bare-'));
   const dotPlugins = join(dir, '.plugins');
@@ -508,7 +508,7 @@ test('an unresolvable bare import names the plugin file that imported it', async
       const msg = e instanceof Error ? e.message : String(e);
       assert.match(msg, /Cannot resolve "left-pad-that-nothing-has"/);
       assert.match(msg, /imported by .*index\.ts/, `the importer must be the plugin's file, not the hook: ${msg}`);
-      assert.equal(/ts-hooks\.js/.test(msg), false, `the hook is not the importer: ${msg}`);
+      assert.equal(/fetch-hooks\.js/.test(msg), false, `the hook is not the importer: ${msg}`);
       // The `plugin` tool reads this message to name the package it should OFFER to install. The two
       // live in different packages with nothing but a regex between them, and they silently disagreed:
       // the tool matched Node's `Cannot find package 'x'`, while every http plugin — the only route the

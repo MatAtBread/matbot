@@ -7,9 +7,7 @@
   "files": [
     "src",
     "bin.js",
-    "register.js",
-    "ts-hooks.js",
-    "remote-loader.js"
+    "register.js"
   ],
   "description": "matbot CLI: interactive REPL and single-turn runner for the matbot AI harness, with hot-loadable plugins.",
   "keywords": [

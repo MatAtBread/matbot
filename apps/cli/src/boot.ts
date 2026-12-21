@@ -1,13 +1,10 @@
-import { loadPluginsWithDescriptions, nodePluginResolver,
-         createAlsPrincipalCarrier, createAlsUsageCarrier, EnvFileVault } from '@matatbread/matbot-host-node';
+import { loadPluginsWithDescriptions, createHost, installCarriers } from '@matatbread/matbot-host-node';
+import { EnvFileVault }               from './env-vault.js';
 import type { PromptFn, AssembledMachine } from '@matatbread/matbot-core';
 import { ProviderRegistryImpl,
-         unloadPlugin as unloadPluginFn,
          getFailedPlugins, getPluginNameForSpecifier, getRegisteredPlugins,
-         installPrincipalCarrier, installUsageCarrier, enterPrincipal,
          assembleMachine, preScanStorage, isProviderAlias } from '@matatbread/matbot-core';
 import { FilesystemStorageBackend } from '@matatbread/matbot-storage-filesystem';
-import { stripTypeScriptTypes }     from 'node:module';
 import process                      from 'node:process';
 import path                         from 'node:path';
 import { findUp, loadConfig, loadConfigFromText, loadDotEnv, readDotEnv, withholdDotEnv,
@@ -16,7 +13,8 @@ import type { CliOpts }             from './args.js';
 import { resolveBootPrincipal }     from './args.js';
 import { selfVersion, versionBanner } from './banner.js';
 import { runSetupWizard }           from './setup-wizard.js';
-import { resolvePluginSpecifiers, packageNameResolves, locateSpecifier } from './specifiers.js';
+import { createAcquirer }           from '@matatbread/matbot-host-node/fetch';
+import { fileURLToPath }            from 'node:url';
 import { isBackground, stamp, yellow } from './terminal.js';
 import { createPluginTool }         from './plugins/tools/plugin.js';
 import { createProviderTool }       from './plugins/tools/provider.js';
@@ -88,22 +86,27 @@ export async function bootMachine(opts: CliOpts, config: MatbotConfig, configPat
   // (frontend handlers and per-turn pumps shadow it with their own principal via runAs). The boot
   // identity is resolved at this entry — flag → MATBOT_PRINCIPAL → config → system — so a pod or a
   // delegating parent (the background plugin) can supply it without any shared-package env reads.
-  installPrincipalCarrier(createAlsPrincipalCarrier());
-  installUsageCarrier(createAlsUsageCarrier());
-  enterPrincipal(resolveBootPrincipal(opts, config));
+  installCarriers(resolveBootPrincipal(opts, config));
 
   process.stderr.write(yellow(`${stamp()} [matbot] ${versionBanner()}\n`));
 
   const configDir = path.dirname(configPath);
   const dotData   = path.join(configDir, '.data');
+  // Plugins fetched over http are mirrored in `.plugins` beside matbot.yaml. A package named by a bare
+  // specifier resolves beside matbot.yaml, then from the CLI's own install, which has the bundled adapters.
+  const acquirer  = createAcquirer({
+    projectDir: configDir,
+    cacheDir:   path.join(configDir, '.plugins'),
+    appDir:     fileURLToPath(new URL('..', import.meta.url)),
+  });
 
   // Resolve plugin specifiers here so we can pre-scan for a storage backend before any store exists.
   // A plugin with storageBackend replaces the host's filesystem stores, so it must be listed before any
   // plugin whose setup() calls createStore.
   const providers            = new ProviderRegistryImpl(config.providers);
   const providerModules      = [...new Set([...providers.values()].flatMap(e => isProviderAlias(e) ? [] : [e.module]))];
-  const resolvedProviderMods = await resolvePluginSpecifiers(providerModules, configDir);
-  const resolvedPluginMods   = await resolvePluginSpecifiers(config.plugins, configDir);
+  const resolvedProviderMods = await acquirer.acquireAll(providerModules);
+  const resolvedPluginMods   = await acquirer.acquireAll(config.plugins);
   const preScanned           = await preScanStorage([...resolvedProviderMods, ...resolvedPluginMods], dotData);
 
   // What a `tool_function` body may reach, and for how long, is NOT this host's business: it is a
@@ -143,42 +146,33 @@ export async function bootMachine(opts: CliOpts, config: MatbotConfig, configPat
     // adapters loaded when it is READ, so it needs no rebuilding once they have loaded.
     builtinTools:    [
       createPluginTool(configPath),
-      createProviderTool(configPath, providers, pluginNameToOrigPath, packageNameResolves(configDir)),
+      createProviderTool(configPath, providers, pluginNameToOrigPath, acquirer.resolves),
     ],
     version:         selfVersion(),
-    host: machine => ({
-      async loadPlugin(specifier: string, prompt?: PromptFn, refresh = false) {
+    host: machine => {
+      const base = createHost({
+        // The CLI's layout: relative specifiers and packages resolve beside matbot.yaml, state lives in
+        // `.data` beside it. Plugins are handed both and derive neither.
+        projectDir: configDir,
+        dataDir:    dotData,
+        workdir:    path.join(dotData, 'bash-cwd'),
+        isSubAgent: () => isBackground,
         // refresh re-downloads a changed remote source rather than re-importing the stale cached subtree
-        // (the file:// cache-bust only re-evaluates bytes, it can't refetch them). Default off: a
-        // programmatic load stays cache-first and offline-tolerant. `plugin reload` opts in.
-        const resolved = await resolvePluginSpecifiers([specifier], configDir, refresh);
-        // Taken before the import, so it describes the code that ran (see `recordLoaded`).
-        const fingerprint = pluginFingerprint(specifier, configDir);
-        const plugin   = (await loadPluginsWithDescriptions(resolved, machine(), configDir, /* bustCache */ true, prompt, /* onLoadError */ 'throw'))[0];
-        if (plugin === undefined) throw new Error(`No plugin loaded for specifier "${specifier}"`);
-        recordLoaded(specifier, fingerprint);
-        return plugin;
-      },
-      async unloadPlugin(specifier: string): Promise<boolean> {
-        // A loaded plugin records its config-level specifier (= the matbot.yaml entry) and its canonical
-        // name; accept either.
-        const name = getPluginNameForSpecifier(specifier)
-          ?? (getRegisteredPlugins().some(p => p.name === specifier) ? specifier : undefined);
-        if (name === undefined) {
-          console.warn(`[matbot] No loaded plugin found for "${specifier}"`);
-          return false;
-        }
-        return unloadPluginFn(name, machine());
-      },
-      resolver:   { ...nodePluginResolver(configDir), locate: spec => locateSpecifier(spec, configDir) },
-      workdir:    path.join(dotData, 'bash-cwd'),
-      // The CLI's layout: relative specifiers and packages resolve beside matbot.yaml, state lives in
-      // `.data` beside it. Plugins are handed both and derive neither.
-      projectDir: configDir,
-      dataDir:    dotData,
-      isSubAgent: () => isBackground,
-      TypeScriptStripper: { strip: (source: string) => stripTypeScriptTypes(source) },
-    }),
+        // (the freshness stamp only re-evaluates bytes, it can't refetch them). `plugin reload` opts in.
+        acquire:    acquirer.acquire,
+        resolver:   { locate: acquirer.locate },
+      })(machine);
+      return {
+        ...base,
+        async loadPlugin(specifier: string, prompt?: PromptFn, refresh = false) {
+          // Taken before the import, so it describes the code that ran (see `recordLoaded`).
+          const fingerprint = pluginFingerprint(specifier, configDir);
+          const plugin = await base.loadPlugin(specifier, prompt, refresh);
+          recordLoaded(specifier, fingerprint);
+          return plugin;
+        },
+      };
+    },
   });
 
   // Historically loaded provider plugins first so their factories were registered (by plugin name)

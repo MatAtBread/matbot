@@ -536,6 +536,17 @@ export async function setupPlugin(plugin: MatbotPlugin, services: MatbotMachine,
   await plugin.setup?.(scoped);
 }
 
+/** A host's `unloadPlugin`: by the specifier a plugin was loaded with, or by its canonical name. */
+export async function unloadPluginBySpecifier(specifier: string, services: MatbotMachine): Promise<boolean> {
+  const name = getPluginNameForSpecifier(specifier)
+    ?? (state.plugins.some(p => p.name === specifier) ? specifier : undefined);
+  if (name === undefined) {
+    console.warn(`[matbot] No loaded plugin found for "${specifier}"`);
+    return false;
+  }
+  return unloadPlugin(name, services);
+}
+
 /** Tear down and fully unload a single plugin, removing all its registered contributions. */
 export async function unloadPlugin(pluginName: string, services: MatbotMachine): Promise<boolean> {
   console.warn(`[matbot] Unloading plugin "${pluginName}"`);

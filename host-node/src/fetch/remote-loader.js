@@ -39,9 +39,7 @@ import path from 'node:path';
 // The mirror's layout is stated once, in the package that also writes a plugin's entry into it. A plain .js
 // file there, so that this one — which runs before anything strips types, and again on a worker with no
 // hooks — can import it at all.
-import { mirrorPath, mirroredFile, candidatesFor, schemeFor, recordOrigin, hostDirOf, hostOfDirName } from './src/plugins/cache-layout.js';
-
-const CACHE_DIR = '.plugins';
+import { mirrorPath, mirroredFile, candidatesFor, schemeFor, recordOrigin, hostDirOf, hostOfDirName, cacheRootOf } from './cache-layout.js';
 
 // Per request, headers and body together. The worker reads the same value, inheriting this environment.
 const FETCH_TIMEOUT_MS = Number(process.env.MATBOT_FETCH_TIMEOUT_MS) || 30_000;
@@ -146,17 +144,20 @@ export function bareAnchor(parent) {
   return dotPlugins === undefined ? undefined : pathToFileURL(path.join(dotPlugins, URL_STORE, 'importer.js')).href;
 }
 
+// Where a bare import that a fetched plugin's own tree cannot satisfy is looked for next: the application's
+// own install. Set by `createAcquirer`, in this thread, which is the one the hooks run on.
+let anchor;
+export function setHostAnchor(url) { anchor = url; }
+export function hostAnchor() { return anchor; }
+
 export function isFetched(url) {
   return (typeof url === 'string' && homeOf.has(url)) || cacheLocation(url) !== undefined;
 }
 
 /**
- * Locate a file inside a fetched-plugin tree: `…/.plugins/<host>/<rel…>`.
- *
- * The tree's own layout is the whole configuration — nothing has to be passed in from the host, which
- * matters because this runs on the module-customization thread, registered before `matbot.yaml` has even
- * been found. `<host>` must look like one (a dot, or a port) so an unrelated directory called `.plugins`
- * cannot be mistaken for a cache.
+ * Locate a file inside a fetched-plugin tree: `<cache>/<host>/<rel…>`, under a cache directory this process
+ * has put a path into (cache-layout.js). `<host>` must look like one (a dot, or a port), so the cache's own
+ * bookkeeping directories are never read as a host.
  */
 export function cacheLocation(fileUrl) {
   // The root entry point resolves with no parent at all, so this is called with undefined on every launch.
@@ -164,18 +165,18 @@ export function cacheLocation(fileUrl) {
   let filePath;
   try { filePath = fileURLToPath(fileUrl.split('?')[0]); } catch { return undefined; }
 
-  const parts = filePath.split(path.sep);
-  const at = parts.lastIndexOf(CACHE_DIR);
-  if (at === -1 || at + 1 >= parts.length) return undefined;
-  const host = hostOfDirName(parts[at + 1]);
-  // A dot-directory is matbot's own bookkeeping (`.urls`, `.restore`), never a mirrored host.
+  const root = cacheRootOf(filePath);
+  if (root === undefined) return undefined;
+  const parts = filePath.slice(root.length + 1).split(path.sep);
+  if (parts.length < 2) return undefined;
+  const host = hostOfDirName(parts[0]);
   if (host.startsWith('.') || !/\.|:\d+$/.test(host)) return undefined;
 
   return {
-    dotPlugins: parts.slice(0, at + 1).join(path.sep),
-    hostDir:    parts.slice(0, at + 2).join(path.sep),
+    dotPlugins: root,
+    hostDir:    path.join(root, parts[0]),
     host,
-    rel:        parts.slice(at + 2).join('/'),
+    rel:        parts.slice(1).join('/'),
   };
 }
 

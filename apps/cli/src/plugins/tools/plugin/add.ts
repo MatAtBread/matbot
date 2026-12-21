@@ -4,15 +4,15 @@ import { readFile, access }  from 'node:fs/promises';
 import { fileURLToPath }     from 'node:url';
 import path                  from 'node:path';
 import { classifySpecifier, fetchRemoteManifest, canonicalLocalSpecifier, materializeRemote, releaseRemote,
-         type RemoteManifest } from '../../remote-cache.js';
-import { mirrorPath } from '../../cache-layout.js';
+         type RemoteManifest } from '@matatbread/matbot-host-node/fetch';
+import { mirrorPath } from '@matatbread/matbot-host-node/fetch';
 import { planProvision, applyProvision, discardProvision, removeProvisioned, localProvision, registryManifest,
          planRemoteProvision, applyRemoteProvision, discardRemoteProvision, runCommand,
-         type ProvisionPlan } from '../../provision.js';
+         type ProvisionPlan } from '@matatbread/matbot-host-node/fetch';
 import { writeInstallRecord, dropInstallRecord, declaredDependencies, isPackageName,
          type InstallRecord } from '../../install-record.js';
 import { readPluginsList, addPluginEntry, removePluginEntry, otherRemotes } from '../../config-entries.js';
-import { detectPackageManager, addFlags } from '../../package-manager.js';
+import { detectPackageManager, addFlags } from '@matatbread/matbot-host-node/fetch';
 import { nameFromSpecifier, normalizeRuntimes } from './identity.js';
 
 // `specifier` is a concrete npm name / path / GitHub shorthand / CDN URL. Resolving a fuzzy
@@ -510,7 +510,7 @@ async function describeInstallFailure(specifier: string, pm: string, projectDir:
 }
 
 // Exported to be tested against the error a real unresolved import throws: it reads a MESSAGE, and the one
-// it must read is thrown in apps/cli's ts-hooks, which no compiler ties to this regex.
+// it must read is thrown in host-node's fetch hooks, which no compiler ties to this regex.
 /** If `e` is a module-resolution failure, the bare package specifier it couldn't find — else undefined.
  *  A raw github/URL fetch copies one plugin's own files, not its dependency graph, so a plugin with a
  *  runtime dependency on another package fails here with the package unresolved. We surface the package
@@ -519,7 +519,7 @@ async function describeInstallFailure(specifier: string, pm: string, projectDir:
  *
  *  BOTH wordings must match, and the second is the one that matters. Node's own message is
  *  `Cannot find package 'x' imported from …`, but a bare import from inside the `.plugins/` cache never
- *  reaches it: ts-hooks' `resolveAsHost` retries against the host's graph first and, when that also fails,
+ *  reaches it: the fetch hooks' `resolveAsHost` retries against the host's graph first and, when that also fails,
  *  throws its own `Cannot resolve "x" imported by …` carrying the same ERR_MODULE_NOT_FOUND code. Matching
  *  only Node's phrasing therefore missed every http plugin — precisely the route this exists for. */
 export function missingPackageOf(e: unknown): string | undefined {

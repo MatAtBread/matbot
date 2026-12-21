@@ -9,6 +9,35 @@ filled**, and **Bug fixes** cover `core` (the contract consumers depend on);
 **Optional** covers new or updated plugins, frontends, and apps — more likely to
 churn and less likely to affect a consumer who doesn't use them.
 
+## Unreleased
+
+### Breaking changes
+
+- **`EnvFileVault` leaves `host-node`** for `apps/cli`, the only user of `.env`. `host-node` holds no vault:
+  where secrets come from is the application's choice, and core's `VaultImpl` holds them in memory.
+  `parseEnvFile` and `readEnvFile` go with it.
+- **`host-node`'s `nodePluginMembers(machine, baseDir)` is replaced by `createHost({ projectDir, … })`**, which
+  returns what `assembleMachine` takes as `host` directly, and `nodeTypeScriptStripper` is renamed
+  `typeScriptStripper`. `createHost` also takes `dataDir`, `workdir`, `isSubAgent`, a `resolver` to put
+  over its own, and `acquire`, where a host that fetches or installs plugins puts that step.
+
+### API gaps filled
+
+- **`host-node` reloads a plugin whole.** `@matatbread/matbot-host-node/register` now also carries a reloaded
+  plugin's freshness stamp to the modules it imports, so an embedder that unloads and loads a plugin again
+  runs its changed code throughout. Before, only the entry module re-evaluated, silently; only the CLI had
+  the hook. It is also at `/freshness-hooks`, for a host composing hooks of its own.
+- **`installCarriers(principal?)` in `host-node`** installs the AsyncLocalStorage principal and usage
+  carriers and, given one, the process's own principal.
+- **Plugin fetching moves into `host-node`** (`@matatbread/matbot-host-node/fetch`), from the CLI:
+  `createAcquirer({ projectDir, cacheDir, appDir? })` acquires a path, an installed package or a plugin
+  fetched over http, for `createHost`'s `acquire`, and the remote cache, provisioning and module hooks come
+  with it; host-node's `register` now includes the fetch hooks. The cache can be any directory: it is known
+  by being used, no longer by being called `.plugins`. The CLI keeps its `.plugins/` and edits
+  `matbot.yaml`; it is otherwise built on the same functions.
+- **`unloadPluginBySpecifier(specifier, machine)` in `core`**: a host's `unloadPlugin`, by the specifier a
+  plugin was loaded with or by its name.
+
 ## 0.6.2
 
 ### Breaking changes

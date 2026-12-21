@@ -5,11 +5,11 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  assembleMachine, ProviderRegistryImpl, installPrincipalCarrier, installUsageCarrier, runAs, createSession,
+  assembleMachine, ProviderRegistryImpl, VaultImpl, runAs, createSession,
   invokeTool, toolResult, PLUGIN_API_VERSION,
 } from '@matatbread/matbot-core';
 import type { Principal } from '@matatbread/matbot-core';
-import { createAlsPrincipalCarrier, createAlsUsageCarrier, EnvFileVault, nodePluginMembers } from '@matatbread/matbot-host-node';
+import { createHost, installCarriers } from '@matatbread/matbot-host-node';
 import { FilesystemStorageBackend } from '@matatbread/matbot-storage-filesystem';
 
 // matbot as a dependency of someone else's Node application: a server that authenticates its own users and
@@ -57,15 +57,14 @@ test('a machine from core and host-node: per-request principals, a plugin by pat
   t.after(() => rm(dir, { recursive: true, force: true }));
   const provider = await fixtureProvider(dir);
 
-  installPrincipalCarrier(createAlsPrincipalCarrier());
-  installUsageCarrier(createAlsUsageCarrier());
+  installCarriers();
 
   const { services, loaded } = assembleMachine({
     bootBackend: new FilesystemStorageBackend(join(dir, '.data')),
-    vault:       await EnvFileVault.open(join(dir, '.env')),
+    vault:       new VaultImpl({}),
     providers:   new ProviderRegistryImpl([['p', { name: 'p', module: provider, model: 'm' }]]),
     version:     'embedded',
-    host: machine => ({ ...nodePluginMembers(machine, appDir), isSubAgent: () => false }),
+    host: createHost({ projectDir: appDir }),
   });
   // A package by path: plain resolution, nothing fetched or installed.
   await services.loadPlugin('../../plugins/whoami');

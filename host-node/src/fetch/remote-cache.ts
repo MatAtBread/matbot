@@ -371,7 +371,7 @@ async function findEntryManifest(entryUrl: string, dotPlugins: string, live: boo
 
 // matbot source imports siblings with explicit `.js` extensions (verbatimModuleSyntax); the raw
 // file on disk is `.ts`. Mirror the web bundle: fetch the `.js`, fall back to `.ts`, and write the
-// content at the `.ts` path so the ts-hooks `.js`→`.ts` resolve remap finds it at load time.
+// content at the `.ts` path so the TypeScript hook's `.js`→`.ts` resolve remap finds it at load time.
 async function fetchModule(url: string, dotPlugins: string): Promise<{ finalUrl: string; content: string; fetched: boolean }> {
   const candidates = candidatesFor(url);
 
@@ -514,7 +514,7 @@ export async function discardRestore(spec: string, dotPlugins: string): Promise<
  *
  * It used to fetch the whole module graph, predicted by three regexes over the source. Node's resolver
  * does that job properly — lazily, including dynamic imports, root-relative specifiers and absolute URLs —
- * so the graph is fetched on demand by the module hook (apps/cli/remote-loader.js) as each import is
+ * so the graph is fetched on demand by the module hook (remote-loader.js) as each import is
  * actually resolved. On a cold fetch the graph is also PREFETCHED here (`prefetchGraph`), as a hint the
  * hook then finds on disk: the hook stays the authority on what loads. What is left here is what the hook
  * cannot do for itself: the pre-fetch gate (a

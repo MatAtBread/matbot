@@ -6,3 +6,5 @@ export declare function mirroredFile(url: string, dotPlugins: string): string | 
 export declare function candidatesFor(url: string): string[];
 export declare function schemeFor(hostDir: string): string;
 export declare function recordOrigin(dotPlugins: string, url: string): Promise<void>;
+export declare function cacheRootOf(filePath: string): string | undefined;
+export declare function rememberCacheRoot(dotPlugins: string): void;

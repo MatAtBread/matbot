@@ -6,8 +6,8 @@ import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import http from 'node:http';
 import { nodePluginResolver } from '@matatbread/matbot-host-node';
-import { locateSpecifier } from '../src/specifiers.js';
-import { materializeRemote } from '../src/plugins/remote-cache.js';
+import { createAcquirer } from '@matatbread/matbot-host-node/fetch';
+import { materializeRemote } from '../../../host-node/src/fetch/remote-cache.js';
 
 // `PluginResolver.locate` answers "where is the code this specifier names" the way the host would load it,
 // for a plugin that takes a specifier as data. The CLI's answer has to be its acquisition rules minus the
@@ -15,6 +15,9 @@ import { materializeRemote } from '../src/plugins/remote-cache.js';
 // nothing, while `plugin add` of the same name loaded it from `plugins/storage/sqlite`.
 
 const repo = fileURLToPath(new URL('../../../', import.meta.url));
+// As the CLI boots its acquirer: the cache beside the project, the CLI's own install after it.
+const locateSpecifier = (spec: string, dir: string) =>
+  createAcquirer({ projectDir: dir, cacheDir: join(dir, '.plugins'), appDir: join(import.meta.dirname, '..') }).locate(spec);
 const sqliteEntry = pathToFileURL(join(repo, 'plugins/storage/sqlite/src/index.ts')).href;
 
 test('the CLI locates a checkout plugin by name and by path, at one entry', async () => {

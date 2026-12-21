@@ -48,7 +48,7 @@ function located(specifier: string, baseDir: string): string | undefined {
  */
 export function nodePluginResolver(baseDir: string): PluginResolver {
   return {
-    // What `nodePluginMembers().loadPlugin` would import: a path's package entry, or a package installed
+    // What `createHost().loadPlugin` would import: a path's package entry, or a package installed
     // where `baseDir` resolves. A host that acquires plugins (the CLI) has wider rules and supplies its own.
     async locate(specifier: string): Promise<string | undefined> {
       const target = located(specifier, baseDir);

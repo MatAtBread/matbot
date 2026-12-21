@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { access, readFile, readdir } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
-import { classifySpecifier, materializeRemote } from './remote-cache.js';
+import { classifySpecifier, materializeRemote } from '@matatbread/matbot-host-node/fetch';
 
 // What a plugin's code was when it was loaded, so `plugin reload` can tell a re-run of approved code from
 // new code. A reload of a resident plugin was never asked about, on the reasoning that its code was already

@@ -9,10 +9,10 @@ import { createHash } from 'node:crypto';
 import { promisify } from 'node:util';
 import { notAPluginError, type ToolContext, type ToolEvent } from '@matatbread/matbot-core';
 import { createPluginTool } from '../src/plugins/tools/plugin.js';
-import { materializeRemote, releaseRemote } from '../src/plugins/remote-cache.js';
+import { materializeRemote, releaseRemote } from '../../../host-node/src/fetch/remote-cache.js';
 import { readInstallRecord, writeInstallRecord } from '../src/plugins/install-record.js';
-import { localProvision } from '../src/plugins/provision.js';
-import { hostDirName } from '../src/plugins/cache-layout.js';
+import { localProvision } from '../../../host-node/src/fetch/provision.js';
+import { hostDirName } from '../../../host-node/src/fetch/cache-layout.js';
 import { npm } from './fixtures/npm.ts';
 import { DIR_LINK } from './fixtures/dir-link.ts';
 

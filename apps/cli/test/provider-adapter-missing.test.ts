@@ -9,7 +9,7 @@ import {
 } from '@matatbread/matbot-core';
 import type { Principal } from '@matatbread/matbot-core';
 import { MemoryStorageBackend } from '@matatbread/matbot-core/storage-base';
-import { createAlsPrincipalCarrier, nodePluginMembers, nodePluginResolver } from '@matatbread/matbot-host-node';
+import { createAlsPrincipalCarrier, createHost, nodePluginResolver } from '@matatbread/matbot-host-node';
 
 // #120: a profile whose adapter module is not installed failed its turn with `Unknown provider "p"`, which
 // sends its reader looking for a misspelt profile, and the console blamed a missing `matbotRuntime`.
@@ -39,7 +39,7 @@ test('a turn on a profile whose adapter will not load names the profile, the mod
     vault:       new VaultImpl(),
     providers:   new ProviderRegistryImpl([['my-model', { name: 'my-model', module, model: 'm' }]]),
     version:     'test',
-    host: machine => ({ ...nodePluginMembers(machine, dir), isSubAgent: () => false }),
+    host: createHost({ projectDir: dir }),
   });
   t.after(() => dispose());
   loaded();

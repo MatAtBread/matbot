@@ -35,7 +35,7 @@ DeepSeek, Azure, a local server, or anything compatible. The header's provider d
 
 There is a single node assemble step and no bundler: every module stays a separate module, wired
 together by an import map at runtime. The mechanism is the browser mirror of the node app's
-`apps/cli/ts-hooks.js`:
+host-node's module hooks (`host-node/src/register.js`):
 
 1. **`assemble.mjs`** (the only node step) walks the static import graph from `src/bootstrap.ts` and
    every configured plugin, type-strips each `.ts` file with **sucrase** (a pure-JS stripper — no
@@ -48,7 +48,7 @@ together by an import map at runtime. The mechanism is the browser mirror of the
    every package name and synthetic id to its blob. Bare `@matatbread/*` imports are left untouched
    so the host and every plugin resolve to the **same module instance** — the singleton boundary that
    the ambient principal carrier, the shared registry state and `declare module` augmentation all
-   depend on, exactly as `ts-hooks.js` protects in node. (Error identity deliberately does *not*
+   depend on, exactly as host-node's freshness hook protects in node. (Error identity deliberately does *not*
    depend on it: plugin-api's errors are branded, not classes, so they survive a split tree — see
    [duplicate-singletons.md](../../docs/duplicate-singletons.md).) (Sucrase is lazy-loaded from a CDN
    only for *runtime* remote `.ts` plugin loading — see the caveat below — never for the baseline

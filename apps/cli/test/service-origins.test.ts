@@ -5,10 +5,10 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  assembleMachine, createSession, describePlugins, installPrincipalCarrier, installUsageCarrier, ProviderRegistryImpl, quiesced,
+  VaultImpl, assembleMachine, createSession, describePlugins, installPrincipalCarrier, installUsageCarrier, ProviderRegistryImpl, quiesced,
 } from '@matatbread/matbot-core';
 import type { ToolContext } from '@matatbread/matbot-core';
-import { createAlsPrincipalCarrier, createAlsUsageCarrier, EnvFileVault, nodePluginMembers } from '@matatbread/matbot-host-node';
+import { createAlsPrincipalCarrier, createAlsUsageCarrier, createHost } from '@matatbread/matbot-host-node';
 import { FilesystemStorageBackend } from '@matatbread/matbot-storage-filesystem';
 import { ProfilesStorageBackend } from '@matatbread/matbot-storage-profiles';
 
@@ -28,16 +28,15 @@ async function settle(): Promise<void> {
 async function machine(t: { after(fn: () => Promise<void>): void }, preScan: boolean) {
   const dir = await mkdtemp(join(tmpdir(), 'matbot-origins-'));
   const dataDir = join(dir, '.data');
-  await writeFile(join(dir, '.env'), '');
   installPrincipalCarrier(createAlsPrincipalCarrier());
   installUsageCarrier(createAlsUsageCarrier());
   const assembled = assembleMachine({
     bootBackend: new FilesystemStorageBackend(dataDir),
     ...(preScan ? { preScanned: { spec: PROFILES, backend: await ProfilesStorageBackend.open(dataDir) } } : {}),
-    vault:       await EnvFileVault.open(join(dir, '.env')),
+    vault:       new VaultImpl({}),
     providers:   new ProviderRegistryImpl([]),
     version:     'test',
-    host: m => ({ ...nodePluginMembers(m, appDir), isSubAgent: () => false, dataDir }),
+    host: createHost({ projectDir: appDir, dataDir }),
   });
   t.after(async () => { await assembled.dispose(); await rm(dir, { recursive: true, force: true }); });
   return assembled;

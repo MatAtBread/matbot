@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { MatbotMachine, StorageBackend, Tool, ToolTypeIndex } from '@matatbread/matbot-core';
 import { createToolTypesPlugin } from '@matatbread/matbot-tool-types';
-import { nodePluginMembers } from '@matatbread/matbot-host-node';
+import { createHost } from '@matatbread/matbot-host-node';
 import { plugin as filesystemStorage } from '../../../plugins/storage/filesystem/src/index.ts';
 
 // A plugin is handed the host's directories and derives none: there is no config file to find `.data`
@@ -37,8 +37,8 @@ test('with no dataDir there is nowhere to keep files, so it registers nothing', 
   assert.equal(await activate({}), undefined);
 });
 
-test("nodePluginMembers reports the directory it resolves plugins from as the host's projectDir", () => {
-  const members = nodePluginMembers(() => ({}) as MatbotMachine, '/srv/app');
+test("createHost reports the directory it resolves plugins from as the host's projectDir", () => {
+  const members = createHost({ projectDir: '/srv/app' })(() => ({}) as MatbotMachine);
   assert.equal(members.projectDir, '/srv/app');
 });
 

@@ -7,11 +7,11 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { DIR_LINK } from './fixtures/dir-link.ts';
-import { hostDirName } from '../src/plugins/cache-layout.js';
+import { hostDirName } from '../../../host-node/src/fetch/cache-layout.js';
 
 const PORT9 = hostDirName('127.0.0.1:9');
 
-// What the CLI's module hooks promise (ts-hooks.js), checked through the hooks this suite itself runs under
+// What host-node's module hooks promise (fetch/fetch-hooks.js), checked through the hooks this suite itself runs under
 // (`--import ./register.js`), against fixtures shaped like matbot's own source and a plugin reload.
 const cli = join(import.meta.dirname, '..');
 

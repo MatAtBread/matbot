@@ -9,29 +9,24 @@ runtime gate, the import, shape verification, identity stamping, register + setu
 list, name↔specifier mapping. Nothing about that is in a plugin, and core depends on nothing but
 `plugin-api`.
 
-Plugin **acquisition is the CLI's** (`apps/cli/src/plugins`, and `apps/cli/src/specifiers.ts` for the
-boot's resolution of configured specifiers): turning a config string into something importable —
-`classifySpecifier` (local / npm / http), materialising an http plugin into `.plugins/`, provisioning a
-local one's dependencies with npm, reporting a duplicated singleton. It cannot live in core, because every
-line of it is `node:fs`, `node:child_process`, `createRequire` and symlinks, and **core must run in the
-browser**. The browser's own acquisition is `apps/web-bundle`'s bootstrap (fetch → type-strip → `blob:`),
-and both hosts hand the neutral loader the same pre-resolved `{ spec, importSpec }`.
+Plugin **acquisition is host-node's** (`@matatbread/matbot-host-node/fetch`): turning a specifier into
+something importable — `classifySpecifier` (local / npm / http), materialising an http plugin into a cache
+directory, provisioning a plugin's dependencies with npm, and the module hooks that fetch a fetched plugin's
+imports as Node resolves them. It cannot live in core, because every line of it is `node:fs`,
+`node:child_process`, `createRequire` and symlinks, and **core must run in the browser**. The browser's own
+acquisition is `apps/web-bundle`'s bootstrap (fetch → type-strip → `blob:`), and both hosts hand the neutral
+loader the same pre-resolved `{ spec, importSpec }`.
 
-It is the CLI's rather than a library's because every part of it is a CLI convention, not a platform
-fact: the `plugin`/`provider` tools edit `matbot.yaml`, and acquisition writes `.plugins/` and installs
-with npm beside it. An embedder that wants none of that loads what is already installed (resolving the
-specifier itself — `import.meta.resolve` — and handing core `{ spec, importSpec }`); one that wants
-plugins added at run time builds that against its own persistence, as the web bundle's bootstrap does with
-`plugins/browser`'s `plugin` tool over a list in IndexedDB. The acquisition half's main consumer is the CLI's boot, not the tools.
+`createAcquirer({ projectDir, cacheDir, appDir? })` is the whole configuration: where specifiers resolve,
+where fetched plugins are kept, and the application's own install. It knows nothing of `matbot.yaml`. It is
+`createHost`'s `acquire`, and its `locate` the resolver's; an embedder that wants none of it leaves `acquire`
+out and loads only what is already installed. What stays the CLI's is configuration: the `plugin` and
+`provider` tools record what was acquired in `matbot.yaml`, and the CLI's cache is `.plugins/` beside it.
 
-The seam a future split would use already exists and is deliberately short of acquisition:
-`PluginResolver` (`plugin-api/src/plugin.ts`) is the host-injected `identify`/`version`/`runtimes`, for
-exactly the reason above — host-specific, so injected rather than in the neutral core. Its `locate` is the
-half of acquisition that runs no code: where a specifier's entry module is, by the host's own rules (the
-CLI's includes a checkout's `plugins/` scan, its own install and a remote plugin already mirrored in
-`.plugins/`), for a plugin that takes a specifier as data. A specifier that would have to be fetched or
-installed locates nothing. Extending it with
-`acquire()` is the shape to reach for IF a second node host ever needs acquisition without the tools.
+`PluginResolver.locate` (`plugin-api/src/plugin.ts`) is the half of acquisition that runs no code: where a
+specifier's entry module is, by the host's own rules (the CLI's includes a checkout's `plugins/` scan, its
+own install and a remote plugin already mirrored in its cache), for a plugin that takes a specifier as data.
+A specifier that would have to be fetched or installed locates nothing.
 
 ### The `/host` boundary
 
@@ -74,7 +69,7 @@ nothing to say so. Isolation is a process (`background-jobs-node`); several prin
 Reload from disk without restart (`plugin reload`; `loadPlugins(..., bustCache = true)`). Freshness all the way down:
 
 - **Core stamps intent:** `toFreshUrl` adds `?mbfresh=<gen>` to plugin entry URL
-- **Node resolve hook propagates:** `apps/cli/ts-hooks.js` cascades stamp through first-party imports
+- **Node resolve hook propagates:** host-node's `freshness-hooks.js` (registered by `@matatbread/matbot-host-node/register`) cascades stamp through first-party imports
 - **Boundary stops at host-shared singletons** (`@matatbread/matbot-core`, `@matatbread/matbot-plugin-api`) — re-stamping these breaks `instanceof` and shared state
 
 **Caveats:** every reload leaks its subtree (ESM module registry never evicts); acceptable because reloads are rare. Not for per-request/timer use. All shared state must go through `services`, not shared module imports.

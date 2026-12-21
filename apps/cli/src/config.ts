@@ -2,7 +2,7 @@ import { access, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { parseConfig, type MatbotConfig } from './config-parse.js';
 import { parseYaml } from './yaml.js';
-import { readEnvFile } from '@matatbread/matbot-host-node';
+import { readEnvFile } from './env-vault.js';
 
 export type { MatbotConfig };
 

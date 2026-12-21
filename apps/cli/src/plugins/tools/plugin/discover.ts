@@ -4,8 +4,8 @@ import { pathToFileURL, fileURLToPath }  from 'node:url';
 import path                              from 'node:path';
 import { readPluginsList, readProviderModules } from '../../config-entries.js';
 import { normalizeRuntimes }             from './identity.js';
-import { exportsEntry }                  from '../../package-exports.js';
-import { canonicalLocalSpecifier }       from '../../remote-cache.js';
+import { exportsEntry }                  from '@matatbread/matbot-host-node/fetch';
+import { canonicalLocalSpecifier }       from '@matatbread/matbot-host-node/fetch';
 
 export async function* discoverPlugins(configPath: string): AsyncIterable<ToolEvent<ToolResultOf<'plugin'>>> {
   const projectDir = path.dirname(configPath);

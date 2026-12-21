@@ -44,8 +44,10 @@ core/              — @matatbread/matbot-core: agentic loop, hook dispatch, plu
                        ./storage-base   — filter/sort engine, StoreQuery (write a storage backend);
                                           MemoryStorageBackend (persists nothing)
 host-node/         — @matatbread/matbot-host-node: what a Node HOST needs that core cannot hold, being
-                     Node-only — the AsyncLocalStorage carriers, the TS-source module hooks (./register,
-                     ./typescript-hooks), plugin loading from disk (nodePluginMembers), EnvFileVault. Not a
+                     Node-only — `installCarriers` (AsyncLocalStorage), `createHost` (the `HostMembers`:
+                     plugin loading from disk, with an `acquire` seam), plugin fetching (./fetch:
+                     createAcquirer), the module hooks (./register: TS source, fetched plugins, reload
+                     freshness). No vault: secrets are the app's. Not a
                      plugin, and assumes no config file, directory layout or way of acquiring plugins:
                      each piece takes the path it works on
 plugins/            — one directory per package, flat but for the frontend/providers/storage groups
@@ -111,8 +113,8 @@ plugins/            — one directory per package, flat but for the frontend/pro
       profiles/      — per-principal partitioning over filesystem (node); profile_action, share
 apps/
   cli/             — interactive REPL + single-turn; matbot.yaml (its schema and parser — core takes a
-                     config, it does not read one); node plugin acquisition and the `plugin`/`provider`
-                     tools, which edit matbot.yaml (src/plugins)
+                     config, it does not read one); .env (EnvFileVault); the `plugin`/`provider` tools,
+                     which acquire through host-node/fetch and edit matbot.yaml (src/plugins)
   web-bundle/      — browser-only matbot.html
 examples/          — private, never published: programs using matbot as a dependency (minimal-matbot:
                      core alone, stdin → chatjimmy → stdout). They import published package names only

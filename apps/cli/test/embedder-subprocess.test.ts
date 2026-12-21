@@ -20,13 +20,12 @@ import { DIR_LINK } from './fixtures/dir-link.ts';
 const cliModules = join(import.meta.dirname, '..', 'node_modules', '@matatbread');
 
 const app = `
-import { assembleMachine, ProviderRegistryImpl, VaultImpl, createSession, runAs, installPrincipalCarrier, installUsageCarrier } from '@matatbread/matbot-core';
+import { assembleMachine, ProviderRegistryImpl, VaultImpl, createSession, runAs } from '@matatbread/matbot-core';
 import type { Principal } from '@matatbread/matbot-core';
 import { MemoryStorageBackend } from '@matatbread/matbot-core/storage-base';
-import { createAlsPrincipalCarrier, createAlsUsageCarrier, nodePluginMembers } from '@matatbread/matbot-host-node';
+import { createHost, installCarriers } from '@matatbread/matbot-host-node';
 
-installPrincipalCarrier(createAlsPrincipalCarrier());
-installUsageCarrier(createAlsUsageCarrier());
+installCarriers();
 
 const me: Principal = { id: 'me', type: 'user' };
 const { services, loaded } = assembleMachine({
@@ -34,7 +33,7 @@ const { services, loaded } = assembleMachine({
   vault:       new VaultImpl({}),
   providers:   new ProviderRegistryImpl([['p', { name: 'p', module: 'echo-provider', model: 'm' }]]),
   version:     'embedded',
-  host: machine => ({ ...nodePluginMembers(machine, import.meta.dirname), isSubAgent: () => false }),
+  host: createHost({ projectDir: import.meta.dirname }),
 });
 loaded();
 
@@ -96,4 +95,55 @@ test('an application started with only host-node\'s register hook boots, loads a
   const { code, out, err } = await run(dir, ['--import', '@matatbread/matbot-host-node/register']);
   assert.equal(code, 0, `the application exited cleanly\n--- stderr ---\n${err}`);
   assert.deepEqual(JSON.parse(out.trim().split('\n').at(-1) ?? 'null'), { reply: 'hello from node_modules' }, `stdout:\n${out}\nstderr:\n${err}`);
+});
+
+// A reload is an unload and a load again. Core stamps the entry fresh, and host-node's register carries the
+// stamp to what the entry imports: without that, the entry re-evaluates and its imports are the cached copies.
+const reloadApp = `
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { assembleMachine, ProviderRegistryImpl, VaultImpl } from '@matatbread/matbot-core';
+import { MemoryStorageBackend } from '@matatbread/matbot-core/storage-base';
+import { createHost, installCarriers } from '@matatbread/matbot-host-node';
+
+installCarriers();
+const { services, loaded } = assembleMachine({
+  bootBackend: new MemoryStorageBackend(),
+  vault:       new VaultImpl({}),
+  providers:   new ProviderRegistryImpl([]),
+  version:     'embedded',
+  host: createHost({ projectDir: import.meta.dirname }),
+});
+loaded();
+
+const seen = () => (globalThis as { __seen?: string }).__seen;
+await services.loadPlugin('reloading');
+const before = seen();
+await writeFile(join(import.meta.dirname, 'node_modules', 'reloading', 'value.ts'), "export const value: string = 'after';\\n");
+await services.unloadPlugin('reloading');
+await services.loadPlugin('reloading');
+console.log(JSON.stringify({ before, after: seen() }));
+process.exit(0);
+`;
+
+test('an embedder reloading a plugin gets the changed code of a module the plugin imports', { timeout: 30000 }, async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'matbot-embedder-reload-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const pkg = join(dir, 'node_modules', 'reloading');
+  await mkdir(pkg, { recursive: true });
+  await symlink(cliModules, join(dir, 'node_modules', '@matatbread'), DIR_LINK);
+  await writeFile(join(dir, 'package.json'), JSON.stringify({ name: 'embedder', private: true, type: 'module' }));
+  await writeFile(join(dir, 'app.ts'), reloadApp);
+  await writeFile(join(pkg, 'package.json'), JSON.stringify({
+    name: 'reloading', version: '1.0.0', type: 'module', matbotRuntime: ['node'], exports: './index.ts',
+  }));
+  await writeFile(join(pkg, 'value.ts'), `export const value: string = 'before';\n`);
+  await writeFile(join(pkg, 'index.ts'), `
+import { value } from './value.js';
+export const plugin = { apiVersion: ${JSON.stringify(PLUGIN_API_VERSION)}, setup() { (globalThis as { __seen?: string }).__seen = value; } };
+`);
+
+  const { code, out, err } = await run(dir, ['--import', '@matatbread/matbot-host-node/register']);
+  assert.equal(code, 0, `the application exited cleanly\n--- stderr ---\n${err}`);
+  assert.deepEqual(JSON.parse(out.trim().split('\n').at(-1) ?? 'null'), { before: 'before', after: 'after' }, `stdout:\n${out}\nstderr:\n${err}`);
 });

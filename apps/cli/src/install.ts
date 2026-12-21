@@ -4,7 +4,7 @@ import process                          from 'node:process';
 import type { MatbotPlugin }            from '@matatbread/matbot-core';
 import { backfillPluginDescription }    from '@matatbread/matbot-host-node';
 import { declaredDependencies, isPackageName, writeInstallRecord } from './plugins/install-record.js';
-import { addFlags, detectPackageManager } from './plugins/package-manager.js';
+import { addFlags, detectPackageManager } from '@matatbread/matbot-host-node/fetch';
 import { addPluginEntry }  from './plugins/config-entries.js';
 import { findUp }          from './config.js';
 import { yellow }          from './terminal.js';
