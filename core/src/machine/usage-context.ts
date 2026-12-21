@@ -4,7 +4,7 @@ import type { ISODate, TurnEntry, Usage, UsageSite } from '@matatbread/matbot-pl
  * The accounting bag for one turn (or one sub-turn): the entries recorded within it, the call site in
  * force, and the parent it rolls up into. One object, carried ambiently, accumulating a *log* rather
  * than a fold — per-provider totals are a derived view (`usageByProvider`), and folding at write time
- * would bake in one grouping and destroy the others. See docs/ACCOUNTING-RATIONALE.md.
+ * would bake in one grouping and destroy the others. See docs/design/accounting-and-failures.md#accounting.
  */
 export interface UsageScope {
   entries:  TurnEntry[];

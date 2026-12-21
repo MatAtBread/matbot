@@ -11,8 +11,8 @@ your own program, with `@matatbread/matbot-plugin-api` beside it: `MemoryStorage
 up with, and nothing else. No plugin imports it: a plugin reaches the machine through what `setup()` is
 handed.
 
-To embed it, see *Embedding matbot in a Node application* in
-[DEVELOPING.md](https://github.com/MatAtBread/matbot/blob/main/docs/DEVELOPING.md), and the smallest
+To embed it, see
+[EMBEDDING.md](https://github.com/MatAtBread/matbot/blob/main/docs/EMBEDDING.md), and the smallest
 working program, [`examples/minimal-matbot`](https://github.com/MatAtBread/matbot/tree/main/examples/minimal-matbot).
 
 The helpers for writing a provider or a storage backend are `@matatbread/matbot-plugin-api`'s subpaths,

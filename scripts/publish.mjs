@@ -555,6 +555,28 @@ function checkHostWebScript(pkgs, problems) {
   }
 }
 
+// The code a release publishes typechecks and passes its tests; then the documents generated from it are
+// current. The generated checks come last because a failing build would make their report noise.
+function checkSuite(problems) {
+  const checks = [
+    ['TYPECHECK', 'pnpm typecheck',       ['pnpm', ['typecheck']]],
+    ['TESTS',     'pnpm test',            ['pnpm', ['test']]],
+    ['PLACEMENT', 'pnpm check:placement', ['pnpm', ['check:placement']]],
+    ['REFERENCE', 'pnpm check:reference', ['pnpm', ['check:reference']]],
+  ];
+  for (const [label, command, [cmd, args]] of checks) {
+    try {
+      run(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+      console.log(`   ${c.green('✓')} ${command}`);
+    } catch (err) {
+      const out = `${err.stdout ?? ''}\n${err.stderr ?? ''}`.split('\n')
+        .filter(l => /error TS|✖|not ok|fail|stale|✗/i.test(l) && !/^\s*(ℹ|#) fail 0/.test(l)).slice(0, 8);
+      problems.push(`${label}: \`${command}\` fails.\n${out.map(l => `     ${l.trim()}`).join('\n')}\n     Reproduce: ${command}`);
+      if (label === 'TYPECHECK' || label === 'TESTS') break;
+    }
+  }
+}
+
 // What a user does first, `npm i @matatbread/matbot-cli` in an empty directory, against the registry as it will
 // be after this release: what npm already holds at its version comes from npm, the rest from a local pack. A
 // published package whose peer range refuses the new core breaks that install, and only this shows it whole.
@@ -713,6 +735,7 @@ if (alignOnly) {
   console.log(c.dim('\n   Commit the result, then `pnpm publish-check`.'));
   process.exit(0);
 }
+checkSuite(problems);
 checkWebBundle(pkgs, problems);
 checkStandaloneInstall(problems);
 

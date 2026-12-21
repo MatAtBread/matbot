@@ -175,3 +175,72 @@ A demonstrator, not a hardened product. The key ones (full list in
 - **Secrets** persist in `localStorage`/the browser vault in plaintext — single-user local use only.
 - **Interactive `plugin add`** confirms out-of-band (the same security break as Node), so it needs a
   human click — it can't be driven non-interactively.
+
+## How the bundle is built
+
+The browser build is a single self-contained `matbot.html` — the same platform-neutral
+core and browser-safe plugins, type-stripped and wired together in-page. No server, no
+build step, no backend required. This section covers the architecture; for usage see
+the [README](../README.md).
+
+### One UI, two transports
+
+The same `app.js` + `index.html` client runs unchanged whether served from Node over
+HTTP+SSE or running entirely in-browser in-process. The only difference is the object
+behind `window.matbotTransport`:
+
+| Transport | Where | How |
+|---|---|---|
+| `http-transport.js` | Node-served | `fetch` + SSE to `server.ts` |
+| `browser.js` | Baked into the bundle | Drives `services.run` / `services.tools` in-process — no wire |
+
+`frontend/web` is one package with a `browser` export condition:
+
+```jsonc
+"exports": { ".": { "browser": "./src/browser.js", "import": "./src/index.ts", "default": "./src/index.ts" } }
+```
+
+Node resolves to `index.ts` (the HTTP server); the assembler prefers `browser.js` (the
+in-process mount). One package, two runtimes, no duplicated UI.
+
+### Building
+
+`pnpm web-build` writes `dist/matbot.html`: `frontend/web`'s browser entry — sessions, files, plugin manager.
+
+### The plugin model
+
+The browser has no `matbot.yaml`. Its `matbot.web.json` is the analogue. Plugins fall
+into three layers:
+
+1. **Auto-load (`plugins[]`)** — loaded at boot. Kept minimal: just `browser` (IndexedDB/OPFS
+   storage + the `plugin` tool) and `frontend/web` (the UI).
+
+2. **Baked-but-idle (`bundledPlugins[]`)** — bundled into the artifact but not auto-loaded.
+   These are the browser analogue of Node's on-disk `plugins`. `discover_local`
+   lists them; enabling one is a single `plugin add`. Persisted by package name — resolves
+   through the import map on every reload without network access.
+
+3. **Remote (a URL)** — `plugin add https://…` fetches raw `.ts`, type-strips it in-page
+   (sucrase from CDN), and loads it. Requires HTTP (not `file://`).
+
+### How it's assembled
+
+`assemble.mjs` walks the static import graph from `bootstrap.ts` + configured plugins,
+type-strips each `.ts` with sucrase, and inlines the resulting JS modules + a loader into
+one HTML file. It prefers each package's `browser` export condition, bakes
+`bundledPlugins` as graph roots (without auto-loading them), and adds their package names
+to the import map. The loader runs first in the browser: it rewrites relative imports to
+`mbmod:` ids, blob-ifies each module, and publishes one import map. Everything is
+in-memory — no service worker, no `fetch` at boot, no in-page stripping for the baseline.
+
+### Browser caveats
+
+- **CORS** — the browser calls the LLM endpoint directly. Pick a provider that allows
+  browser-origin requests (DeepSeek, Azure, a local/proxied endpoint), or front it with
+  a CORS-enabled gateway.
+- **`file://`** — IndexedDB works; OPFS (workspace files) and runtime remote plugin
+  loading require HTTP.
+- **Secrets** — held by the bundle's `LocalStorageVault` (core's `VaultImpl` mirrored to
+  `localStorage`), persisted in plaintext. Single-user local use only.
+- **Interactive `plugin add`** — requires a human click; cannot be driven
+  non-interactively.

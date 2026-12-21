@@ -10,7 +10,7 @@ reads the other's, and the two never agree.
 
 This is easy to hit in practice. Caret ranges on `0.x` versions (`^0.1.8` ≡ `>=0.1.8 <0.2.0`) don't
 overlap across a minor bump, so upgrading the host while leaving an older plugin pinned strands a
-second copy. (See also the npm-side discussion in [DEVELOPING.md](./DEVELOPING.md).) We hit exactly
+second copy. (See also the npm-side discussion in [DEVELOPING.md](./DEVELOPING.md#dependencies-peerdependencies-vs-dependencies-vs-devdependencies).) We hit exactly
 this with the principal carrier — a host installed it into one copy, a plugin read the other, every
 principal lookup threw "No PrincipalCarrier installed".
 
@@ -29,7 +29,7 @@ becomes optional** — useful as a diagnostic for bloat, not required for correc
 
 ## State-shaped: the global slot
 
-[`plugin-api/src/global-state.ts`](../plugin-api/src/global-state.ts) exposes `globalSlot(name,
+[`core/src/machine/global-state.ts`](../core/src/machine/global-state.ts) exposes `globalSlot(name,
 init)`, backed by one `Symbol.for('@matatbread/matbot.globalState')` bag on `globalThis`. Any module
 that needs cross-copy-shared state stores it there instead of in a module-level `let`/`const`:
 

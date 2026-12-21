@@ -30,8 +30,8 @@ events and exits at `idle`.
 ## Going further
 
 - **Files kept between runs:** boot on `FilesystemStorageBackend` from
-  `@matatbread/matbot-storage-filesystem`. See *Embedding matbot in a Node application* in
-  [docs/DEVELOPING.md](../../docs/DEVELOPING.md), and
+  `@matatbread/matbot-storage-filesystem`. See
+  [docs/EMBEDDING.md](../../docs/EMBEDDING.md), and
   [apps/cli/test/embedder.test.ts](../../apps/cli/test/embedder.test.ts).
 - **Plugins fetched at run time:** `createAcquirer` from `@matatbread/matbot-host-node/fetch`, as
   `createHost`'s `acquire`.

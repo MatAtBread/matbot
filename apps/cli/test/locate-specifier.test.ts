@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -70,7 +70,8 @@ test('the CLI locates a remote plugin already cached, and asks the network nothi
 });
 
 test('the bare node resolver locates a path or an installed package, and nothing else', async t => {
-  const dir = await mkdtemp(join(tmpdir(), 'matbot-locate-'));
+  // Real path: node resolves through symlinks, and macOS's tmpdir is one (/var → /private/var).
+  const dir = await realpath(await mkdtemp(join(tmpdir(), 'matbot-locate-')));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const pkg = join(dir, 'node_modules', '@x', 'store');
   await mkdir(join(pkg, 'src'), { recursive: true });

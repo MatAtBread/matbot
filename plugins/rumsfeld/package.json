@@ -12,7 +12,7 @@
   "files": [
     "src"
   ],
-  "description": "Knowledge fault handler: looks up the knowledge index when the model meets an unknown term (`contextual_search`, `find_fact`).",
+  "description": "Look up the knowledge index for a term the model does not know: a document (`contextual_search`) or a precise answer (`find_fact`).",
   "keywords": [
     "matbot",
     "matbot-plugin",

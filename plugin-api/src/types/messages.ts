@@ -253,7 +253,7 @@ export interface Message {
    * messages inside a retraction marker, where no reduction over `session.messages` will ever find them
    * again, so a retried turn would silently under-report by the attempt it discarded. Locality is not
    * lost — `site` already names the round or tool call, and physical adjacency carried nothing the
-   * coordinate does not. See docs/ACCOUNTING-RATIONALE.md.
+   * coordinate does not. See docs/design/accounting-and-failures.md#accounting.
    */
   activity?:     TurnEntry[];
   metadata?:     Record<string, unknown>;

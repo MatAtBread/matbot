@@ -84,7 +84,7 @@ export interface Usage {
    * a nested object — so this is deliberately not a `Record<string, number>`. Aggregation sums numeric
    * values key-wise and leaves the rest alone; and only ever within one provider, since the same key
    * means different things under different protocols (`prompt_tokens` includes cache hits,
-   * `input_tokens` does not). See docs/ACCOUNTING-RATIONALE.md.
+   * `input_tokens` does not). See docs/design/accounting-and-failures.md#accounting.
    */
   reported?:            Record<string, unknown>;
 }
@@ -93,7 +93,7 @@ export interface Usage {
  * Where in matbot's own control flow a completion happened — the one accounting fact no adapter and no
  * plugin can recover after the fact, and therefore the one matbot must record. Everything derived from
  * it (what a tool costs, what a user costs, what a "task" costs) is a *grouping* of these coordinates
- * plus a rate table: policy, and a plugin's to own. See docs/ACCOUNTING-RATIONALE.md.
+ * plus a rate table: policy, and a plugin's to own. See docs/design/accounting-and-failures.md#accounting.
  *
  * Closed by construction: inside a turn there are exactly three places a completion can originate.
  * Outside a turn there is no scope at all, and accounting is the documented no-op.
@@ -135,7 +135,7 @@ export interface UsageRecord {
    * detached trigger classifier, a `followup` hook), and a retract-and-rerun moves messages around
    * underneath it. Carrying the cause on the entry makes an entry self-describing, so grouping by turn
    * is a *query* rather than something inferred from adjacency — and so are grouping by tool, by user
-   * and by session. See docs/ACCOUNTING-RATIONALE.md.
+   * and by session. See docs/design/accounting-and-failures.md#accounting.
    */
   traceId?: string;
   /**

@@ -4,13 +4,13 @@
 // A rule the code breaks fails the run. Root exports nothing outside their package uses (A4) are reported
 // and never fail: whether a name is for an outside audience is a judgement, not a rule.
 //
-// Imports are read with regular expressions, not a compiler: TypeScript 7 has no JS API, and every rule
-// here is about which package a specifier names, which a regex reads reliably.
+// Imports are read with regular expressions, not the compiler: every rule here is about which package a
+// specifier names, which a regex reads reliably, and the check stays fast with no program to build.
 
 import { readFileSync, readdirSync, statSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { regenerated } from './plugin-table.mjs';
+import { regenerated, regeneratedHeaders } from './plugin-table.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -224,6 +224,12 @@ const rules = [
     id: 'readme-plugin-table-stale',
     why: 'the README\'s plugin table is generated from each package.json: run node scripts/plugin-table.mjs',
     check: () => { const r = regenerated(); return !r ? ['README.md: no plugin-table markers'] : r.next !== r.text ? ['README.md'] : []; },
+  },
+  {
+    id: 'plugin-readme-header-stale',
+    why: 'each plugin README opens with a header generated from its package.json: run node scripts/plugin-table.mjs',
+    check: () => regeneratedHeaders().flatMap((h) => h.problem ? [`${path.relative(root, h.file)}: ${h.problem}`]
+      : h.next !== h.text ? [path.relative(root, h.file)] : []),
   },
   {
     id: 'plugin-depends-on-core',

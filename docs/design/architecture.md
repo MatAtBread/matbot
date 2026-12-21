@@ -74,11 +74,10 @@ It fails when `plugin-api` imports `core`; when a plugin depends on `core` (a de
 assemble a machine, is allowed) or imports it; when a plugin imports a `host-*` package; when a package
 re-exports another's names; when a `standard` plugin depends on an `optional` or `example` one; and when
 `matbotDisposition` is missing from a plugin, is not one of those three, or is on a package that is not a
-plugin; and when the README's plugin table, which `pnpm plugin-table` generates from each package.json, is
-stale. It reports, and
-never fails on, the `core` and `host-*` root exports that nothing outside their package uses except tests.
-`plugin-api`'s root is left out of that report: its audience is every plugin author, so what this
-repository leaves unused says nothing about it.
+plugin; and when the README's plugin table or a plugin README's header, which `pnpm plugin-table` generates
+from each package.json, is stale. It reports, and never fails on, the `core` and `host-*` root exports that
+nothing outside their package uses except tests. `plugin-api`'s root is left out of that report: its
+audience is every plugin author, so what this repository leaves unused says nothing about it.
 
 #### Why `plugin-api`, and not `core` or a utilities package
 

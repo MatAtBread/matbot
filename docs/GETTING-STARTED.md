@@ -438,7 +438,7 @@ real boundary ships a gate with its rules compiled in.
 
 An installation that wants different rules — approve from a console, consult a roster, refuse
 outright — ships a plugin registering its own `PermissionGate` instead of undoing this one. See
-[DEVELOPING](DEVELOPING.md) *Declaring a gate*.
+[Declaring a gate](TOOLS.md#declaring-a-gate) in TOOLS.
 
 ---
 

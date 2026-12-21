@@ -87,7 +87,7 @@ single hook that covers them all — by design (see *Why gating is per-entry-poi
 
 **Runner path (model-driven turns) — a central `toolcall` hook.** It fires for *every* tool call
 regardless of which plugin owns the tool, including plugins an admin loads later
-([hooks.ts](../plugin-api/src/hooks.ts) `runToolCall`, dispatched from the tool loop in
+([hooks.ts](../core/src/hooks.ts) `runToolCall`, dispatched from the tool loop in
 [runner.ts](../core/src/runner.ts)), so one hook in the bootstrap plugin is
 the whole-system chokepoint *for this path*:
 

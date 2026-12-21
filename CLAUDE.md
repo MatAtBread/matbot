@@ -56,7 +56,7 @@ host-web/          — @matatbread/matbot-host-web: the browser's counterpart of
                      and dist/matbot-host-web.js (core + plugin-api + host-web for a page to <script>;
                      ./build makes it)
 plugins/            — one directory per package, flat but for the frontend/providers/storage groups
-    rumsfeld/      — contextual_search + find_fact tools; knowledge fault handler
+    rumsfeld/      — contextual_search + find_fact: look up the knowledge index for an unknown term
     persist-ki-bge/— persistent KnowledgeIndex + BGE reranker
     triggers/      — data-driven hooks (condition → tool invocation)
     skills/        — skill CRUD + catalogue (cross-runtime)

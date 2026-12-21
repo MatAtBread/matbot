@@ -176,7 +176,7 @@ with itself. The `plugin` tool's `list` action reports what each loaded plugin c
 | [`parallel-map-reduce`](plugins/parallel-map-reduce) | browser, node |  | Put one question to each item of a set as concurrent sub-agent turns, append each answer to the conversation, then have it combine them (`parallel_map_reduce`). |
 | [`persist-ki-bge`](plugins/persist-ki-bge) | browser, node |  | `KnowledgeIndex`: persistent, backed by a Store, with entity/heading search and an optional BGE reranker. |
 | [`provenance`](plugins/provenance) | browser, node |  | Trace a claim to the tool result or message it came from, or find that nothing in the session accounts for it (`determine_provenance`). |
-| [`rumsfeld`](plugins/rumsfeld) | browser, node |  | Knowledge fault handler: looks up the knowledge index when the model meets an unknown term (`contextual_search`, `find_fact`). |
+| [`rumsfeld`](plugins/rumsfeld) | browser, node |  | Look up the knowledge index for a term the model does not know: a document (`contextual_search`) or a precise answer (`find_fact`). |
 | [`skills`](plugins/skills) | browser, node |  | Named markdown playbooks, persisted and knowledge-indexed, injected on demand by a classifier (`skill_action`; provides `SkillManager`). |
 | [`skills_compiler`](plugins/skills_compiler) | node | `tool-types` | Compiles a procedural markdown skill into a hot-loadable TypeScript tool plugin (`skill_compiler`). |
 | [`storage/google-drive`](plugins/storage/google-drive) | browser |  | Google Drive StorageBackend: stores and file blobs in a folder of the user's Drive, authenticated in the page via Google Identity Services. |
@@ -288,7 +288,7 @@ the thread, and the orchestration gets re-derived from scratch each turn. Writin
 that calls those same tools is something models do far more reliably — so matbot lets them do exactly
 that, and leans hard on dynamically-generated TypeScript types to keep them honest.
 
-**The type surface is live.** The [`tool-types`](docs/DEVELOPING.md#first-party-plugins-reference)
+**The type surface is live.** The [`tool-types`](plugins/tool-types/README.md)
 plugin derives a `.d.ts` of every *currently-loaded* tool from its declared contract — inputs **and**
 results. Multi-action tools become overload sets, so `await tool.workspace_action({ action: 'read', name })`
 narrows to the exact result type for that action. The model isn't guessing what a call returns; it's
@@ -371,7 +371,7 @@ That one augmentation pays off everywhere: callers recover the concrete result f
 `toolResult` instead of `unknown`, and the typed `tool` proxy that [code-composed tools](#composing-tools-in-code)
 call knows exactly what `hello` returns. Multi-action tools register a **union of arms** — one
 `ToolContract<Result, Params>` per action — so the result narrows by the params passed; see
-[DEVELOPING.md](docs/DEVELOPING.md#typed-results-toolcontracts) for that pattern.
+[TOOLS.md](docs/TOOLS.md#typed-results-toolcontracts) for that pattern.
 
 Add it to your config — or just tell the LLM:
 
@@ -387,43 +387,75 @@ shipped as first-party plugins in this repo).
 
 ## More about matbot
 
-| Document | What's in it |
+The documentation, by what you are doing. Every page is in [docs/](docs) unless it says otherwise.
+
+**Using matbot**
+
+| Page | What's in it |
 |---|---|
-| [GETTING-STARTED.md](docs/GETTING-STARTED.md) | Installation, full CLI reference, config reference, worked examples |
-| [DEVELOPING.md](docs/DEVELOPING.md) | Full plugin API — tools, providers, storage, frontends, hooks, the browser bundle |
-| [ARCHITECTURE.md](docs/ARCHITECTURE.md) | Visual tour of the core, plugin seams, and turn flow |
-| [MEDIA.md](docs/MEDIA.md) | How images, PDFs and audio reach a model — submission, storage and delivery, with the first-party plugins as templates |
-| [SECURITY.md](docs/SECURITY.md) | The threat model: what the permission gates protect, against whom, what remains open, and how to deploy |
-| [SSE-CLIENTS.md](docs/SSE-CLIENTS.md) | Writing a UI client (or reimplementing the server half): what the streams guarantee, and the failures that are invisible in testing |
-| [examples/](examples) | Small programs using matbot as a dependency, starting with a machine from `core` alone |
-| [CLAUDE.md](CLAUDE.md) | Design ethos, hard rules, and architectural intent — written for AI assistants working on the codebase, but essential reading for any contributor |
+| [GETTING-STARTED](docs/GETTING-STARTED.md) | Installation, the CLI, `matbot.yaml`, worked examples |
+| [SECURITY](docs/SECURITY.md) | The threat model: what the permission gates protect, against whom, what remains open, how to deploy |
+| [DEFAULT-GATE](docs/DEFAULT-GATE.md) | The default permission policy: who is asked, how answers are stored and scoped |
+| [WEB-BUNDLE](docs/WEB-BUNDLE.md) | matbot in one HTML file, with no server: setup, storage, and how the bundle is built |
+| [PER-USER-PLUGINS](docs/PER-USER-PLUGINS.md) | Serving several people: a process each, or one process that gates and partitions per user |
+| [UPGRADING](docs/UPGRADING.md) | What to run before moving an installation to a new version |
+
+**Extending matbot (writing a plugin)**
+
+| Page | What's in it |
+|---|---|
+| [DEVELOPING](docs/DEVELOPING.md) | Start here: the plugin contract, loading plugins, augmenting the open registries |
+| [TOOLS](docs/TOOLS.md) | Writing a tool: contracts, typed results, gates, prompting the user |
+| [PROVIDERS](docs/PROVIDERS.md) | Writing an LLM adapter |
+| [STORAGE](docs/STORAGE.md) | Writing a storage backend |
+| [FRONTENDS](docs/FRONTENDS.md) | Writing a frontend |
+| [SSE-CLIENTS](docs/SSE-CLIENTS.md) | Writing a UI client for the web frontend's streams |
+| [HOOKS](docs/HOOKS.md) | The hook channels, and markers |
+| [SERVICES](docs/SERVICES.md) | Offering and using services, notifications, the knowledge index |
+| [MEDIA](docs/MEDIA.md) | How images, PDFs and audio reach a model |
+
+**Embedding matbot in your own program**
+
+| Page | What's in it |
+|---|---|
+| [EMBEDDING](docs/EMBEDDING.md) | Standing a machine up from `core` and a host package |
+| [host-node](host-node/README.md), [host-web](host-web/README.md) | What each host package offers |
+| [duplicate-singletons](docs/duplicate-singletons.md) | Why two copies of `plugin-api` break a machine, and how to find them |
+| [examples/](examples) | Small programs using matbot as a dependency |
+
+**Design** — why matbot is the way it is
+
+| Page | What's in it |
+|---|---|
+| [CLAUDE.md](CLAUDE.md) | The hard rules, for anyone (human or AI) changing the code |
+| [docs/design/](docs/design) | The reasoning behind each rule, one page per subsystem |
+| [ARCHITECTURE](docs/ARCHITECTURE.md) | A visual tour of the core, the plugin seams and a turn |
+| [RELEASING](docs/RELEASING.md) | Versioning and publishing |
+
+**Reference** — generated from the code
+
+| Page | What's in it |
+|---|---|
+| [Plugins](#plugins) | Every plugin, from its `package.json` |
+| [TOOLS-REFERENCE](docs/TOOLS-REFERENCE.md) | Every tool's contract, as its package declares it |
+| [API-REFERENCE](docs/API-REFERENCE.md) | Every export of `plugin-api`, `core` and the host packages |
+| [CHANGELOG](CHANGELOG.md) | What changed in each release |
+
+**Background** — ideas and history
+
+| Page | What's in it |
+|---|---|
+| [llm-is-an-alu](docs/llm-is-an-alu.md), [v2](docs/llm-is-an-alu-v2.md) | Essays: the model as an ALU with no state of its own, and the token cost of passing tool results through it |
+| [TODO](docs/TODO.md) | Ideas not yet built |
+| Earlier changelogs | [0.6](docs/CHANGELOG-v0.6.md), [0.5](docs/CHANGELOG-v0.5.md), [0.4](docs/CHANGELOG-v0.4.md) |
 
 ---
 
 ## Requirements
 
 - Node 24.12+
-- pnpm 9+ (only to run from source; a project install uses npm)
+- pnpm 10+ (only to run from source; a project install uses npm)
 - An LLM API key (Anthropic, OpenAI-compatible, Google Gemini, DeepSeek, Ollama, …)
-
----
-
-## Upgrading to 0.5.0
-
-0.5.0 removes code that migrated old data in place. Two kinds of stored data written by much older
-versions are no longer read:
-
-- **A SQLite database created before 0.4.4.** Before 0.4.4 a namespace's table name was derived by
-  replacing every character outside `[A-Za-z0-9]` with `_` (so `profile-registry` was stored as
-  `profile_registry_store`); only a namespace whose name has such a character is affected. Any 0.4.x from
-  0.4.4 renames the table the first time its namespace is opened, so start the install once with matbot
-  **>=0.4.4 <0.5.0** and the same plugins before upgrading. Opened directly by 0.5.0, an affected
-  namespace looks empty, and the old table is left untouched in the file.
-- **A file stored before 0.2.4 without a name** (a UUID id). Its `<id>.meta.json` has an `id` field and no
-  `dataFile`, and its data is at `<id>.data`. No version of matbot rewrites these: to keep one, add
-  `"dataFile": "<id>.data"` to its sidecar — a task any model with `bash` or Node file access can do.
-
-The full list of removals is in [CHANGELOG.md](CHANGELOG.md).
 
 ---
 

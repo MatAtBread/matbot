@@ -13,6 +13,8 @@
     "check:docs": "node scripts/check-docs.mjs",
     "check:placement": "node scripts/check-placement.mjs",
     "plugin-table": "node scripts/plugin-table.mjs",
+    "reference": "node scripts/reference.mjs",
+    "check:reference": "node scripts/reference.mjs --check",
     "check:contracts": "node scripts/check-tool-contracts.mjs",
     "repl": "pnpm --filter @matatbread/matbot-cli repl",
     "start": "pnpm --filter @matatbread/matbot-cli start",

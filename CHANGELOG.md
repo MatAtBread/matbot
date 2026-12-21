@@ -40,10 +40,11 @@ churn and less likely to affect a consumer who doesn't use them.
 - **Stored answers in a 0.6.x format are no longer converted.** The gate-subject converters (core's, http's,
   mcp's, mcp-http's, function-runner-node's, gate-fs-node's, telegram's), function-tools' grant migration and
   background-jobs' warning about legacy schedules are removed. A store last written by 0.6.x is upgraded by
-  running 0.7.x on it once.
+  running 0.6.2 on it once.
 - **A permission answer in the format before scopes (a list or `true` straight under the gate id) is no
   longer migrated or warned about: it is not an answer.** Before moving to 1.0.0, run the installation once
-  on 0.6.2 or later, which migrates the stored ones and warns about any in `default_settings:`.
+  on 0.6.2 or later, which migrates the stored ones and warns about any in `default_settings:`. The steps are in
+  [docs/UPGRADING.md](docs/UPGRADING.md).
 - **`host-node`'s root exports what an embedder uses**: `createHost`, `installCarriers`,
   `loadPluginsWithDescriptions`, `readPluginMeta`, `normalizeRuntimes` and the duplicate-singleton check.
   `createAlsPrincipalCarrier`, `createAlsUsageCarrier`, `nodePluginResolver`, `loadRequest`,
