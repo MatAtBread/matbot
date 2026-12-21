@@ -122,7 +122,8 @@ apps/
   web-bundle/      — browser-only matbot.html, on host-web: its baked config, localStorage vault and
                      setup wizard
 examples/          — private, never published: programs using matbot as a dependency (minimal-matbot:
-                     core alone, stdin → chatjimmy → stdout). They import published package names only
+                     core + host-node, stdin → chatjimmy → stdout; web-embed: a page's own app with matbot
+                     in a help popup, on host-web's page script). They import published package names only
 ```
 
 **Dependency direction:** `apps` → `plugins/*-node` → `plugins/*` → `core` → `plugin-api`, and `apps` → `host-node`/`host-web` → `core`. Nothing in `plugin-api/`, `core/`, `host-node/` or `plugins/` may depend on `apps/`, and no plugin imports a `host-*` package: they are for whoever stands a machine up. A storage backend lives in its plugin (`storage-filesystem`, `plugins/browser`, `storage-sqlite`), which a host imports to boot on. `apps/cli/test/core-alone.test.ts` and `embedder.test.ts` are a machine from core alone and from core + host-node + a storage plugin, each refusing to import anything else.

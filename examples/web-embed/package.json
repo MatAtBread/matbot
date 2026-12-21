@@ -1,0 +1,16 @@
+{
+  "name": "web-embed",
+  "private": true,
+  "description": "Example: matbot embedded in a web page of its own, in a popup that helps the user find their way round the page, on host-web's page script alone.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "start": "node serve.mjs"
+  },
+  "dependencies": {
+    "@matatbread/matbot-host-web": "workspace:^"
+  }
+}

@@ -158,6 +158,9 @@ importers:
       '@matatbread/matbot-core':
         specifier: workspace:^
         version: link:../../core
+      '@matatbread/matbot-host-node':
+        specifier: workspace:^
+        version: link:../../host-node
       '@matatbread/matbot-provider-chatjimmy':
         specifier: workspace:^
         version: link:../../plugins/providers/chatjimmy

@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Acme Analytics</title>
+  <!-- matbot: core, plugin-api and host-web, before any module script. It names them in an import map, so
+       matbot-popup.js imports them by package name. -->
+  <script src="https://cdn.jsdelivr.net/npm/@matatbread/matbot-host-web@0.7/dist/matbot-host-web.js"></script>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <!-- The page's own app, which knows nothing of matbot. -->
+  <header>
+    <strong>Acme Analytics</strong>
+    <nav>
+      <a href="#overview">Overview</a>
+      <a href="#reports">Reports</a>
+      <a href="#audiences">Audiences</a>
+      <a href="#settings">Settings</a>
+    </nav>
+  </header>
+  <main>
+    <section id="overview" data-summary="Headline numbers for the last 30 days: visits, unique visitors, average time on page.">
+      <h1>Overview</h1><p>Visits <b>1.2M</b> · Unique visitors <b>410k</b> · Average time on page <b>1m 52s</b></p>
+    </section>
+    <section id="reports" data-summary="Saved reports, and building a new one: traffic by source, by page, by device.">
+      <h1>Reports</h1><p>Traffic by source · Traffic by page · Traffic by device · <button>New report</button></p>
+    </section>
+    <section id="audiences" data-summary="Audience segments: create, compare and export segments of visitors.">
+      <h1>Audiences</h1><p>Returning readers · Newsletter subscribers · <button>New segment</button></p>
+    </section>
+    <section id="settings" data-summary="Account settings: team members, data retention, exporting data, API keys.">
+      <h1>Settings</h1><p>Team · Data retention · Export · API keys</p>
+    </section>
+  </main>
+
+  <!-- matbot, in a popup of the page's own design. -->
+  <button id="mb-open" aria-label="Ask for help">?</button>
+  <aside id="mb" hidden>
+    <form id="mb-setup">
+      <p>An OpenAI-compatible endpoint the page may call from the browser (it must send CORS headers).
+         The key stays in this page's memory.</p>
+      <input name="endpoint" placeholder="https://api.deepseek.com/v1/chat/completions" required>
+      <input name="model" placeholder="deepseek-chat" required>
+      <input name="key" type="password" placeholder="API key" required>
+      <button>Start</button>
+    </form>
+    <div id="mb-log"></div>
+    <form id="mb-ask" hidden><input name="q" placeholder="Where do I…?" autocomplete="off"><button>Ask</button></form>
+  </aside>
+  <script type="module" src="matbot-popup.js"></script>
+</body>
+</html>
