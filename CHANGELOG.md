@@ -41,6 +41,10 @@ churn and less likely to affect a consumer who doesn't use them.
   plugin's freshness stamp to the modules it imports, so an embedder that unloads and loads a plugin again
   runs its changed code throughout. Before, only the entry module re-evaluated, silently; only the CLI had
   the hook. It is also at `/freshness-hooks`, for a host composing hooks of its own.
+- **`loadPlugins(…, bustCache: 'reimported')`** stamps only an entry this process has imported before (a
+  load after an unload, which is a reload), and imports any other as it is. `createHost`'s `loadPlugin`
+  uses it: a first load shares its module with whatever imported it already, and a cached remote plugin is
+  not re-evaluated, while a reload still runs changed code.
 - **`installCarriers(principal?)` in `host-node`** installs the AsyncLocalStorage principal and usage
   carriers and, given one, the process's own principal.
 - **Plugin fetching moves into `host-node`** (`@matatbread/matbot-host-node/fetch`), from the CLI:

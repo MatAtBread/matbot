@@ -66,17 +66,27 @@ const log = (kind, text) => {
 };
 $('mb-open').onclick = () => { $('mb').hidden = !$('mb').hidden; };
 
+$('mb-setup').onchange = e => {
+  if (e.target.name !== 'provider') return;
+  const endpoint = $('mb-endpoint');
+  endpoint.disabled = endpoint.hidden = e.target.value !== 'openai-compat';
+};
+
 $('mb-setup').onsubmit = async e => {
   e.preventDefault();
   const f = new FormData(e.target);
-  await vault.writeSecret('PAGE_API_KEY', String(f.get('key')));
-  providers.register({
-    name:        'page',
-    module:      '@matatbread/matbot-provider-openai-compat',
-    endpoint:    String(f.get('endpoint')),
-    model:       String(f.get('model')),
-    credentials: { apiKey: '${PAGE_API_KEY}' },
-  });
+  if (f.get('provider') === 'chatjimmy') {
+    providers.register({ name: 'page', module: '@matatbread/matbot-provider-chatjimmy' });
+  } else {
+    await vault.writeSecret('PAGE_API_KEY', String(f.get('key')));
+    providers.register({
+      name:        'page',
+      module:      '@matatbread/matbot-provider-openai-compat',
+      endpoint:    String(f.get('endpoint')),
+      model:       String(f.get('model')),
+      credentials: { apiKey: '${PAGE_API_KEY}' },
+    });
+  }
   e.target.hidden = true;
   $('mb-ask').hidden = false;
   $('mb-ask').q.focus();

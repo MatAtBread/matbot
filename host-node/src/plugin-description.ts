@@ -111,7 +111,7 @@ export async function loadPluginsWithDescriptions(
   requests:   readonly PluginLoadRequest[],
   services:   MatbotMachine,
   baseDir:    string,
-  bustCache = false,
+  bustCache: boolean | 'reimported' = false,
   prompt?:    PromptFn,
   onLoadError: 'skip' | 'throw' = 'skip',
 ): Promise<MatbotPlugin[]> {

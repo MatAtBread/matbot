@@ -39,11 +39,17 @@
   <button id="mb-open" aria-label="Ask for help">?</button>
   <aside id="mb" hidden>
     <form id="mb-setup">
-      <p>An OpenAI-compatible endpoint the page may call from the browser (it must send CORS headers).
-         The key stays in this page's memory.</p>
-      <input name="endpoint" placeholder="https://api.deepseek.com/v1/chat/completions" required>
-      <input name="model" placeholder="deepseek-chat" required>
-      <input name="key" type="password" placeholder="API key" required>
+      <label><input type="radio" name="provider" value="chatjimmy" checked> ChatJimmy: free and fast, no key.
+        Its endpoint sends no CORS headers, so enable a CORS-unblocking extension for this page
+        (<a href="https://chromewebstore.google.com/detail/cors-pilot/eogaenkbjkndkjpadmnffhcmaplhfenl" target="_blank">CORS Pilot</a>
+        works).</label>
+      <label><input type="radio" name="provider" value="openai-compat"> An OpenAI-compatible endpoint that sends
+        CORS headers. The key stays in this page's memory.</label>
+      <fieldset id="mb-endpoint" disabled hidden>
+        <input name="endpoint" placeholder="https://api.deepseek.com/v1/chat/completions" required>
+        <input name="model" placeholder="deepseek-chat" required>
+        <input name="key" type="password" placeholder="API key" autocomplete="off" required>
+      </fieldset>
       <button>Start</button>
     </form>
     <div id="mb-log"></div>

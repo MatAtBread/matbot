@@ -68,9 +68,9 @@ export const typeScriptStripper: NonNullable<HostMembers['TypeScriptStripper']> 
 };
 
 /**
- * The members of a machine only a Node host can supply, for `assembleMachine`'s `host`. Every load is
- * stamped fresh, so loading a plugin again (a reload) re-evaluates it — and with
- * `@matatbread/matbot-host-node/register`, everything it imports too.
+ * The members of a machine only a Node host can supply, for `assembleMachine`'s `host`. A plugin's first
+ * load imports it as it is, sharing the module with anything that imported it already; loading it again
+ * (a reload) re-evaluates it — and with `@matatbread/matbot-host-node/register`, everything it imports too.
  */
 export function createHost(opts: HostOptions): (machine: () => MatbotMachine) => HostMembers {
   const { projectDir } = opts;
@@ -78,7 +78,7 @@ export function createHost(opts: HostOptions): (machine: () => MatbotMachine) =>
   return machine => ({
     async loadPlugin(specifier: string, prompt?: PromptFn, refresh = false): Promise<MatbotPlugin> {
       const request = await acquire(specifier, refresh);
-      const plugin  = (await loadPluginsWithDescriptions([request], machine(), projectDir, /* bustCache */ true, prompt, /* onLoadError */ 'throw'))[0];
+      const plugin  = (await loadPluginsWithDescriptions([request], machine(), projectDir, /* bustCache */ 'reimported', prompt, /* onLoadError */ 'throw'))[0];
       if (plugin === undefined) throw new Error(`No plugin loaded for specifier "${specifier}"`);
       return plugin;
     },

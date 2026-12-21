@@ -23,6 +23,8 @@ const FRESH_PARAM = 'mbfresh';
 // Monotonic tie-breaker: two reloads inside the same millisecond would otherwise
 // produce the same stamp and re-hit the cache.
 let freshSeq = 0;
+// Entries this process has imported, unstamped: what `bustCache: 'reimported'` re-evaluates.
+const importedEntries = new Set<string>();
 
 /**
  * One entry to load, for a host that has already done its own resolution — the object form of a plain
@@ -85,7 +87,9 @@ export interface LoadRequest {
  *     arrives as ERR_MODULE_NOT_FOUND naming a file) — and dropped entirely if the plugin loads,
  *     since a host cannot tell an unused declaration from a fatal one.
  *
- * @param bustCache When true, the URL imported for each specifier gets a unique
+ * @param bustCache `'reimported'` stamps only an entry this process has imported before — a load after
+ *   an unload, which is a reload — and imports any other as it is, so a first load shares its module with
+ *   whatever imported it already and a cached remote plugin is not re-evaluated for nothing. When true, the URL imported for each specifier gets a unique
  *   `${FRESH_PARAM}` query stamp appended before importing — either a host-pre-resolved
  *   `file:` `importSpec` stamped in place, or, absent one, the bare `spec` resolved via
  *   `import.meta.resolve` and then stamped. This forces the JS engine to bypass its module
@@ -113,7 +117,7 @@ export interface LoadRequest {
 export async function loadPlugins(
   specifiers: readonly (string | LoadRequest)[],
   services:   MatbotMachine,
-  bustCache = false,
+  bustCache: boolean | 'reimported' = false,
   prompt?:    PromptFn,
   onLoadError: 'skip' | 'throw' = 'skip',
 ): Promise<MatbotPlugin[]> {
@@ -127,7 +131,7 @@ export async function loadPlugins(
     const notes = notesBySpec.get(spec);
     return notes === undefined ? reason : `${reason}\nNoted while resolving it:\n${notes.map(n => `  - ${n}`).join('\n')}`;
   };
-  if (bustCache) {
+  if (bustCache === true) {
     console.debug(
       `[matbot] cache-bust requested for ${specifiers.length} plugin(s); the entry is re-evaluated, ` +
       `and its first-party imports too IF the node resolve hook is installed (else only the entry).`,
@@ -206,7 +210,8 @@ export async function loadPlugins(
     }
     toLoad.push({
       spec,
-      importSpec: freshImportSpec(spec, importSpec, bustCache),
+      importSpec: freshImportSpec(spec, importSpec,
+        bustCache === 'reimported' ? importedEntries.has(importSpec ?? spec) : bustCache),
       // The resolved location WITHOUT the reload cache-bust stamp — a stable `file:`/bare URL a
       // consumer can map back to source (e.g. skills_compiler building a types program over the
       // live plugin set). Falls back to the bare spec when the host pre-resolved nothing.
@@ -221,6 +226,9 @@ export async function loadPlugins(
   const results = await Promise.allSettled(
     toLoad.map(({ importSpec }) => import(/* @vite-ignore */ importSpec) as Promise<Record<string, unknown>>),
   );
+
+  // A failed one too: a module that threw while evaluating stays failed until imported fresh.
+  for (const { resolvedUrl } of toLoad) importedEntries.add(resolvedUrl);
 
   const loaded: MatbotPlugin[] = [];
 
