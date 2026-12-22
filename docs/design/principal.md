@@ -1,6 +1,6 @@
 # Security principal
 
-Moved unchanged from `CLAUDE.md`, which keeps the short form of these rules.
+Why the identity a piece of work runs as is carried ambiently rather than passed as an argument, and the details that make that safe. For the idea in brief, see [The ideas behind matbot](../IDEAS.md#7-identity-travels-with-the-work). [CLAUDE.md](../../CLAUDE.md) states these rules in short; this page explains them.
 
 ## Security principal
 

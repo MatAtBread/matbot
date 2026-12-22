@@ -1,6 +1,6 @@
 # Configuration and data
 
-Moved unchanged from `CLAUDE.md`, which keeps the short form of these rules.
+Why default plugin settings are a read-only layer under stored settings, and how matbot's data directory is laid out. For using them, see [Getting started](../GETTING-STARTED.md#default-plugin-settings). [CLAUDE.md](../../CLAUDE.md) states these rules in short; this page explains them.
 
 ## Default plugin settings
 

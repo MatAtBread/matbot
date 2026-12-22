@@ -1,6 +1,6 @@
 # Permission gates
 
-`CLAUDE.md` keeps the short form of these rules. How the default policy behaves and is configured is in
+Why privileged actions are split into a gate that *declares* what is needed and a policy that *decides*, and why the defaults are as cautious as they are. [CLAUDE.md](../../CLAUDE.md) states these rules in short. How the default policy behaves and is configured is in
 [DEFAULT-GATE.md](../DEFAULT-GATE.md); the gates, and the threat model they answer, are in
 [SECURITY.md](../SECURITY.md). How a plugin declares a gate is in [TOOLS.md](../TOOLS.md#declaring-a-gate)
 ("Declaring a gate"). This page is why they are shaped as they are.

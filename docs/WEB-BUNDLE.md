@@ -5,10 +5,27 @@ the platform-neutral core plus the browser-safe plugins, type-stripped and wired
 Open it from a `file://` URL or any static host — once loaded, the page *is* matbot. It calls the
 LLM directly over `fetch`; there is no Node server in the loop.
 
-This document covers the **architecture and usage** of the web build. For the package-level build
-mechanics (the assembler, the in-page loader, try-it-live link, CORS/storage caveats) see
-[apps/web-bundle/README.md](../apps/web-bundle/README.md). For the project-wide design principles see
-[CLAUDE.md](../CLAUDE.md).
+This isn't a cut-down demo. It is the same core, the same plugins and the same web UI as the Node
+version, running in a different place. The browser's own security sandbox comes with it, so even a
+model that goes badly wrong can't touch your files.
+
+This page explains how to use the bundle, then how it works: how one UI serves both builds, how plugins
+are chosen and remembered, and how the single file is assembled. For the package-level build mechanics
+(the assembler, the in-page loader, the try-it-live link, CORS and storage caveats) see
+[apps/web-bundle/README.md](../apps/web-bundle/README.md).
+
+---
+
+## Using it
+
+1. **Open it.** Use the [hosted copy](https://matatbread.github.io/matbot/apps/web-bundle/dist/matbot.html),
+   or build your own (see [Building](#building)) and open it from disk or any static web host.
+2. **Choose a provider.** On first launch a setup wizard asks for an endpoint, a model and an API key.
+   Because the page calls the LLM directly, the provider has to allow requests from a browser (see
+   [Caveats](#caveats)). The `WebLLM` provider runs a model on your own GPU instead, with no key at all.
+3. **Chat, and add what you need.** Plugins baked into the bundle can be switched on from the plugin
+   panel, or by asking the model; others can be loaded from a URL or from npm. What you enable is
+   remembered across reloads, along with your sessions, skills, files and settings.
 
 ---
 
@@ -172,76 +189,7 @@ A demonstrator, not a hardened product. The key ones (full list in
 - **CORS** — the browser calls the LLM endpoint directly; pick a provider that allows browser
   access (DeepSeek, Azure, a local/proxied endpoint) or front it with a CORS-enabled gateway.
 - **`file://`** — IndexedDB works; OPFS (workspace files) and runtime remote plugin loading need http.
-- **Secrets** persist in `localStorage`/the browser vault in plaintext — single-user local use only.
+- **Secrets** are held by the bundle's `LocalStorageVault` (core's `VaultImpl` mirrored to
+  `localStorage`), stored in plaintext. Single-user local use only.
 - **Interactive `plugin add`** confirms out-of-band (the same security break as Node), so it needs a
   human click — it can't be driven non-interactively.
-
-## How the bundle is built
-
-The browser build is a single self-contained `matbot.html` — the same platform-neutral
-core and browser-safe plugins, type-stripped and wired together in-page. No server, no
-build step, no backend required. This section covers the architecture; for usage see
-the [README](../README.md).
-
-### One UI, two transports
-
-The same `app.js` + `index.html` client runs unchanged whether served from Node over
-HTTP+SSE or running entirely in-browser in-process. The only difference is the object
-behind `window.matbotTransport`:
-
-| Transport | Where | How |
-|---|---|---|
-| `http-transport.js` | Node-served | `fetch` + SSE to `server.ts` |
-| `browser.js` | Baked into the bundle | Drives `services.run` / `services.tools` in-process — no wire |
-
-`frontend/web` is one package with a `browser` export condition:
-
-```jsonc
-"exports": { ".": { "browser": "./static/browser.js", "import": "./src/index.ts", "default": "./src/index.ts" } }
-```
-
-Node resolves to `index.ts` (the HTTP server); the assembler prefers `browser.js` (the
-in-process mount). One package, two runtimes, no duplicated UI.
-
-### Building
-
-`pnpm web-build` writes `dist/matbot.html`: `frontend/web`'s browser entry — sessions, files, plugin manager.
-
-### The plugin model
-
-The browser has no `matbot.yaml`. Its `matbot.web.json` is the analogue. Plugins fall
-into three layers:
-
-1. **Auto-load (`plugins[]`)** — loaded at boot. Kept minimal: just `tool-types-browser` (the
-   browser's `ToolTypeIndex`) and `frontend/web` (the UI).
-
-2. **Baked-but-idle (`bundledPlugins[]`)** — bundled into the artifact but not auto-loaded.
-   These are the browser analogue of Node's on-disk `plugins`. `discover_local`
-   lists them; enabling one is a single `plugin add`. Persisted by package name — resolves
-   through the import map on every reload without network access.
-
-3. **Remote (a URL or an npm name)** — `plugin add https://…` fetches raw `.ts`, type-strips it in-page
-   (sucrase from CDN), and loads it; an npm package name the bundle lacks is fetched through jsDelivr.
-   Requires HTTP (not `file://`).
-
-### How it's assembled
-
-`assemble.mjs` walks the static import graph from `bootstrap.ts` + configured plugins,
-type-strips each `.ts` with sucrase, and inlines the resulting JS modules + a loader into
-one HTML file. It prefers each package's `browser` export condition, bakes
-`bundledPlugins` as graph roots (without auto-loading them), and adds their package names
-to the import map. The loader runs first in the browser: it rewrites relative imports to
-`mbmod:` ids, blob-ifies each module, and publishes one import map. Everything is
-in-memory — no service worker, no `fetch` at boot, no in-page stripping for the baseline.
-
-### Browser caveats
-
-- **CORS** — the browser calls the LLM endpoint directly. Pick a provider that allows
-  browser-origin requests (DeepSeek, Azure, a local/proxied endpoint), or front it with
-  a CORS-enabled gateway.
-- **`file://`** — IndexedDB works; OPFS (workspace files) and runtime remote plugin
-  loading require HTTP.
-- **Secrets** — held by the bundle's `LocalStorageVault` (core's `VaultImpl` mirrored to
-  `localStorage`), persisted in plaintext. Single-user local use only.
-- **Interactive `plugin add`** — requires a human click; cannot be driven
-  non-interactively.

@@ -1,6 +1,6 @@
 # Function bodies
 
-Moved unchanged from `CLAUDE.md`, which keeps the short form of these rules.
+What a function body written by the model may import and reach, and why each limit is drawn where it is. For configuring it, see [Getting started](../GETTING-STARTED.md#step-7-letting-the-model-write-code) and [SECURITY.md](../SECURITY.md#code-the-model-writes). [CLAUDE.md](../../CLAUDE.md) states these rules in short; this page explains them.
 
 ## Module access from a `tool_function`
 

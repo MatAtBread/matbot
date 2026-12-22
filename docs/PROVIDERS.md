@@ -1,9 +1,24 @@
 # Writing a provider plugin
 
-For plugin authors writing an LLM adapter. The plugin contract is in [DEVELOPING.md](DEVELOPING.md); the design is [design/providers.md](design/providers.md).
+A provider plugin teaches matbot to talk to one LLM API. matbot comes with adapters for the Anthropic,
+OpenAI-compatible and Google Gemini APIs, which between them cover most services. You'd write a new one
+for an API that speaks a different format.
 
+An adapter has one job: turn matbot's neutral conversation format into the API's request, and turn the
+API's streamed reply back into a stream of matbot events. It does this with `fetch` and server-sent
+events alone, never with the vendor's SDK, so it runs the same in Node and in a browser. (See
+[The ideas behind matbot](IDEAS.md#4-the-same-code-runs-in-node-and-in-the-browser).)
+`@matatbread/matbot-plugin-api/providers-base` has the shared pieces: an SSE parser (`parseSSE`) and HTTP
+helpers.
 
-A plugin contributes a **single** provider adapter via the `provider` factory
+This page is for plugin authors. The plugin contract is in [DEVELOPING.md](DEVELOPING.md); the design is
+in [design/providers.md](design/providers.md).
+
+---
+
+## Step 1: The adapter
+
+A plugin contributes a **single** adapter, through its `provider` factory
 (`(config: ProviderConfig) => ProviderAdapter`):
 
 ```ts
@@ -26,17 +41,39 @@ export const plugin: MatbotPluginSpec = {
 };
 ```
 
-A provider is selected by name in `matbot.yaml` (each named block sets `module`, `endpoint`,
-`model`, and `credentials`); the `module` resolves to the package exporting this spec. A block holding
-only `alias: <profile>` is a stable name for a role that runs on that profile: your adapter is handed the
-profile's config, while the messages it produces record the alias. So an adapter that trusts round-trip
-state only from "the same provider" records the model in its own `ProviderMeta` slice and compares that
-(the Google adapter's thought signatures do), since an alias keeps its name when its profile changes.
+`complete` is called once per model call. It receives the conversation, the profile's configuration
+(endpoint, model, credentials already resolved by the vault, and `parameters`), the tools on offer, and
+an abort signal. It yields events as the reply streams in, and finishes with `done`.
+[`CompletionEvent` variants](#completionevent-variants) below lists them all.
 
-**Classify your failures.** Throw `await responseError('MyProvider', res)`
+## Step 2: How users select it
+
+Users pick a provider by name in `matbot.yaml`. Each named block sets `module`, `endpoint`, `model` and
+`credentials`, and `module` is the name of the package exporting your spec:
+
+```yaml
+providers:
+  mine:
+    module: '@you/matbot-provider-mine'
+    endpoint: https://api.example.com
+    model: example-large
+    credentials:
+      apiKey: ${EXAMPLE_API_KEY}
+```
+
+A block holding only `alias: <profile>` is a stable name for a role, run on that profile. Your adapter is
+given the profile's config, but the messages it produces record the alias. That has one consequence for
+adapters: an alias keeps its name even when the profile behind it changes. So an adapter that should
+trust round-trip state only from "the same provider" records the model in its own `ProviderMeta` slice,
+and compares that (as the Google adapter does for its thought signatures).
+
+## Step 3: Report failures usefully
+
+**Classify your failures**, so a caller can tell "overloaded, try later" from "bad key". (matbot never
+retries on its own; it reports, and the caller decides.) Throw `await responseError('MyProvider', res)`
 (`@matatbread/matbot-plugin-api/providers-base`) for a non-ok response: it keeps the status and body in the
-message and sets the `FailureClass` the status implies, so a caller can tell "overloaded, try later" from
-"bad key". An error the endpoint sends in the stream after its 200 has no status to go by: classify it
+message and sets the `FailureClass` the status implies. An error the endpoint sends in the stream after
+its 200 has no status to go by: classify it
 from the endpoint's own word for it with `withFailure`, as the Anthropic adapter does from its error
 `type`. Leave a network failure unclassified.
 
@@ -58,7 +95,9 @@ from the endpoint's own word for it with `withFailure`, as the Anthropic adapter
 | `usage` | `inputTokens, outputTokens, cacheReadTokens?, cacheCreationTokens?, reported?` |
 | `done` | — |
 
-**`truncated` — the response was cut short, and the model did not choose to stop.** `max-tokens` is
+### When a reply is cut off
+
+**`truncated` means the response was cut short, and the model didn't choose to stop.** `max-tokens` is
 the provider saying so outright (`stop_reason: "max_tokens"` / `finish_reason: "length"` /
 `finishReason: "MAX_TOKENS"`); `stream-end` is the stream ending with no finish reason at all, e.g.
 a dropped connection. Emit it whether or not a tool call was caught in the cut — the commoner case
@@ -75,7 +114,7 @@ to sever.
 
 ## Provider round-trip metadata (`ProviderMeta`)
 
-Some providers hand back an opaque token that must be echoed **verbatim** when a tool call is
+Some providers hand back an opaque token that must be sent back **exactly as it was** when a tool call is
 replayed in history — Gemini 3 "thought signatures" are mandatory on every historical
 `functionCall` or the request 400s. That rides on a tool call's `meta?: ProviderMeta`, on both
 `CompletionEvent` and `MessageContent`, so core stores and replays it without understanding it.

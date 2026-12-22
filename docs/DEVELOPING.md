@@ -1,32 +1,232 @@
 # Developing for matbot
 
-For plugin authors: the plugin contract, packaging, loading, and the open registries a plugin extends.
-For the design principles and hard rules behind these APIs, see [CLAUDE.md](../CLAUDE.md) and the design
-pages it indexes.
+This page is for anyone writing a plugin. It starts with a walkthrough that takes you from an empty
+directory to a working plugin you can change and reload while matbot runs. After that it covers the
+parts every plugin shares: the plugin contract, how dependencies work, how plugins are loaded, and the
+one TypeScript technique matbot uses for all of its extension points.
 
-One page for each kind of plugin:
+If you haven't yet, read [The ideas behind matbot](IDEAS.md) first. Most of the rules on this page make
+more sense once you've seen the reasoning behind them.
 
-- [TOOLS.md](TOOLS.md) — writing a tool: multi-action tools, `ToolEvent`, typed results, `ToolContext`,
-  declaring a gate. Every first-party contract is in [TOOLS-REFERENCE.md](TOOLS-REFERENCE.md).
-- [PROVIDERS.md](PROVIDERS.md) — an LLM adapter.
-- [STORAGE.md](STORAGE.md) — a storage backend.
-- [FRONTENDS.md](FRONTENDS.md) — a frontend; [SSE-CLIENTS.md](SSE-CLIENTS.md) for a UI of your own over
+Each kind of plugin also has a page of its own:
+
+- [TOOLS.md](TOOLS.md): a tool the model can call. Every first-party contract is listed in
+  [TOOLS-REFERENCE.md](TOOLS-REFERENCE.md).
+- [PROVIDERS.md](PROVIDERS.md): an adapter for an LLM API.
+- [STORAGE.md](STORAGE.md): a storage backend.
+- [FRONTENDS.md](FRONTENDS.md): a frontend; [SSE-CLIENTS.md](SSE-CLIENTS.md) for a UI of your own over
   the web frontend's HTTP+SSE API.
-- [HOOKS.md](HOOKS.md) — pipeline hooks and markers.
-- [SERVICES.md](SERVICES.md) — what `setup()` is handed, plugin-to-plugin services, settings, calling an
-  LLM, notifications, the knowledge index.
-- [MEDIA.md](MEDIA.md) — images, PDFs and audio reaching a model.
-- [PER-USER-PLUGINS.md](PER-USER-PLUGINS.md) — multi-user deployments: per-user gating and tool visibility.
+- [HOOKS.md](HOOKS.md): code that steps into a turn, and markers.
+- [SERVICES.md](SERVICES.md): what `setup()` is given, services plugins offer each other, settings,
+  calling an LLM, notifications, the knowledge index.
+- [MEDIA.md](MEDIA.md): images, PDFs and audio reaching a model.
+- [PER-USER-PLUGINS.md](PER-USER-PLUGINS.md): serving several users from one matbot.
 
-Every export a plugin can import is in [API-REFERENCE.md](API-REFERENCE.md). Standing a machine up in a
-program of your own is [EMBEDDING.md](EMBEDDING.md).
+Every export a plugin can import is in [API-REFERENCE.md](API-REFERENCE.md). To run matbot inside a
+program of your own, see [EMBEDDING.md](EMBEDDING.md).
+
+---
+
+## Your first plugin, step by step
+
+We'll build a plugin that gives the model a `greet` tool, then make it configurable. It takes about ten
+minutes.
+
+This walkthrough assumes the matbot CLI is installed into your project (`npm i @matatbread/matbot-cli`,
+then `npx matbot`), as described in [Getting started](GETTING-STARTED.md#step-1-install). That way your
+plugin finds the same copy of `@matatbread/matbot-plugin-api` that the CLI uses.
+
+### Step 1: Make the package
+
+A plugin is an ordinary npm package. Next to your `matbot.yaml`, make a directory for it:
+
+```
+my-plugin/
+  package.json
+  src/
+    index.ts
+```
+
+and give it a `package.json`:
+
+```jsonc
+{
+  "name": "@you/matbot-greet",
+  "type": "module",
+  "matbotRuntime": ["node", "browser"],
+  "exports": { ".": "./src/index.ts" },
+  "peerDependencies": { "@matatbread/matbot-plugin-api": "^1.0.0" },
+  "devDependencies":  { "@matatbread/matbot-plugin-api": "^1.0.0" }
+}
+```
+
+Three of these fields matter more than they look:
+
+- **`name`** is your plugin's identity. matbot uses it to refer to the plugin from now on, for example
+  to reload or remove it.
+- **`matbotRuntime`** is what makes this package a plugin. It lists where the plugin can run. This one
+  uses nothing Node-specific, so it can say both.
+- **`plugin-api` is a peer dependency**, not a normal one. The CLI provides the one copy every plugin
+  shares, and your plugin uses that copy. [Dependencies](#dependencies-peerdependencies-vs-dependencies-vs-devdependencies)
+  explains why this matters.
+
+There's no build step. matbot runs TypeScript source directly, so `exports` points at a `.ts` file.
+
+### Step 2: Write the tool
+
+In `src/index.ts`:
+
+```ts
+import type { MatbotPluginSpec, Tool } from '@matatbread/matbot-plugin-api';
+import { PLUGIN_API_VERSION } from '@matatbread/matbot-plugin-api';
+
+const greet: Tool = {
+  name: 'greet',
+  description: 'Greet someone by name.',
+  inputSchema: {
+    type: 'object',
+    required: ['name'],
+    properties: { name: { type: 'string' } },
+  },
+  executor: {
+    async *execute(input) {
+      const { name } = input as { name: string };
+      yield { type: 'result', value: `Hello, ${name}!` };
+    },
+  },
+};
+
+export const plugin: MatbotPluginSpec = {
+  apiVersion: PLUGIN_API_VERSION,
+  tools: [greet],
+};
+```
+
+The module exports one constant, `plugin`, which says what the plugin contributes: here, one tool.
+
+A tool's `execute` is an *async generator*. Instead of returning a value, it `yield`s events as it
+goes: output to show while it works, progress, and finally a `result`. That lets a long-running tool
+stream what it is doing. [TOOLS.md](TOOLS.md#streaming-results-and-other-events) lists every kind of event.
+
+### Step 3: Load it
+
+Start matbot and ask for it:
+
+```
+you: Add the local plugin ./my-plugin
+```
+
+The model calls `plugin { action: 'add', specifier: './my-plugin' }`, and you are asked to approve the
+install. Once you do, the plugin is loaded straight away and recorded in `matbot.yaml`, so it loads again
+next time. Now try it:
+
+```
+you: Please greet Ada.
+```
+
+### Step 4: Change it and reload
+
+Edit the greeting in `src/index.ts`, save, and ask:
+
+```
+you: Reload @you/matbot-greet
+```
+
+The plugin is imported again from disk and replaces the old one, without a restart. This is how you'll
+usually work on a plugin: keep matbot running, edit, reload, try again.
+
+### Step 5: Give the tool a contract
+
+At the moment, the tool's result type is `unknown` to everything else: code calling it can't tell what
+it returns. Declaring a **contract** fixes that, in one place:
+
+```ts
+import type { MatbotPluginSpec, Tool, ToolContract, ToolResultOf } from '@matatbread/matbot-plugin-api';
+import { PLUGIN_API_VERSION } from '@matatbread/matbot-plugin-api';
+
+declare module '@matatbread/matbot-plugin-api' {
+  interface ToolContracts {
+    greet: ToolContract<string, { name: string }>;   // ToolContract<Result, Params>
+  }
+}
+
+const greet: Tool<ToolResultOf<'greet'>> = {
+  // …as before
+};
+```
+
+The `declare module` block adds your tool to matbot's `ToolContracts` interface. Typing the tool as
+`Tool<ToolResultOf<'greet'>>` then ties the two together, so the compiler checks that every `result`
+you yield is a `string`.
+
+That one declaration is used everywhere. Code calling `greet` gets back a `string`, model-written code
+that calls it is type-checked against it, and (with `tool-types` loaded) the model sees the contract in
+the tool's description. [Open-registry augmentation](#open-registry-augmentation) below explains the
+technique.
+
+### Step 6: Use the machine in `setup()`
+
+So far the plugin only lists a tool. To use anything matbot provides (settings, storage, other plugins'
+services, calling a model), add a `setup()` function. matbot calls it once the plugin is loaded, and
+hands it the whole machine.
+
+Let's make the greeting configurable through the plugin's own settings:
+
+```ts
+// The ToolContracts declaration from step 5 stays as it is.
+
+export const plugin: MatbotPluginSpec = {
+  apiVersion: PLUGIN_API_VERSION,
+  async setup(services) {
+    services.tools.register({
+      name: 'greet',
+      description: 'Greet someone by name.',
+      inputSchema: { type: 'object', required: ['name'], properties: { name: { type: 'string' } } },
+      executor: {
+        async *execute(input) {
+          const { name } = input as { name: string };
+          const greeting = (await services.settings().get<string>('greeting')) ?? 'Hello';
+          yield { type: 'result', value: `${greeting}, ${name}!` };
+        },
+      },
+    });
+  },
+};
+```
+
+Two things to notice:
+
+- **The tool is built inside `setup()`**, so it can use `services`. Anything a plugin registers is
+  removed automatically when the plugin is unloaded or reloaded.
+- **The setting is read when the tool runs**, not once at startup, so a change takes effect straight
+  away.
+
+The install can now set the greeting in `matbot.yaml`, keyed by your package name:
+
+```yaml
+default_settings:
+  '@you/matbot-greet':
+    greeting: Ahoy
+```
+
+[SERVICES.md](SERVICES.md) covers everything `setup()` is given.
+
+### Where to go from here
+
+- To publish it, publish the package to npm. Anyone can then install it with
+  `plugin add @you/matbot-greet`.
+- To make the tool do several related things, give it an `action` parameter:
+  [Multi-action tools](TOOLS.md#several-related-actions-one-tool-with-an-action).
+- To ask the user before doing something risky, declare a [permission gate](TOOLS.md#declaring-a-gate).
+- To look at real plugins, `plugins/whoami` is about as small as one gets, and `plugins/provenance`
+  shows a tool built in `setup()` that reads settings and calls a model.
 
 ---
 
 ## The plugin contract
 
-Every plugin module must export a named `plugin` constant satisfying `MatbotPluginSpec`
-from `@matatbread/matbot-plugin-api`:
+Every plugin module must export a named `plugin` constant satisfying `MatbotPluginSpec` from
+`@matatbread/matbot-plugin-api`:
 
 ```ts
 import type { MatbotPluginSpec } from '@matatbread/matbot-plugin-api';
@@ -38,15 +238,12 @@ export const plugin: MatbotPluginSpec = {
 };
 ```
 
-A spec carries **no `name`** — identity is loader-established, not the author's to assign.
-The loader stamps `name`/`specifier`/`source` onto the spec (deriving the name from
-`package.json` on Node, or a CDN URL in the browser) to produce the `MatbotPlugin` that
-every consumer sees. So write a `MatbotPluginSpec`; read a `MatbotPlugin`.
+You'll notice the spec has **no `name`**. That's deliberate: a plugin's identity is decided by the
+loader, not claimed by the author. The loader stamps `name`, `specifier` and `source` onto the spec
+(taking the name from `package.json` on Node, or from the CDN URL in the browser) to produce the
+`MatbotPlugin` that everything else sees. So you write a `MatbotPluginSpec`, and read a `MatbotPlugin`.
 
-The loader also accepts a default export with a `plugin` key, but the named export is
-preferred. Declare `@matatbread/matbot-plugin-api` as a **`peerDependency`** (with a
-`devDependencies` mirror) — never bundle your own copy. See *Dependencies* below for the
-full rule.
+The loader also accepts a default export with a `plugin` key, but the named export is preferred.
 
 ### `MatbotPluginSpec` fields
 
@@ -57,7 +254,7 @@ full rule.
 | `tools` | `readonly Tool[]` | Tool implementations to register |
 | `provider` | `ProviderAdapterFactory` | A single LLM adapter factory (`(config) => ProviderAdapter`) |
 | `storageBackend` | `{ open?(dotData: string): Promise<StorageBackend>; openAt?(at: StorageLocation): Promise<StorageBackend> }` | Storage backend; `open()` runs before any `setup()`. `openAt({ location })` opens another store of this kind (a backup, the far side of a copy) and registers nothing |
-| `setup` | `(services: MatbotMachine) => Promise<void>` | Called once after all plugins are registered. The argument is the whole machine — registry services *and* the fixed runtime; see *Services available in `setup()`* |
+| `setup` | `(services: MatbotMachine) => Promise<void>` | Called once after all plugins are registered. The argument is the whole machine: registry services *and* the fixed runtime; see [SERVICES.md](SERVICES.md) |
 | `teardown` | `() => Promise<void>` | Called on graceful shutdown |
 | `installationMessage` | `() => Promise<string>` | Optional message shown to the user on install |
 
@@ -85,46 +282,47 @@ my-plugin/
     index.ts         # export const plugin: MatbotPluginSpec
 ```
 
-The plugin's **identity is its `package.json` `name`** — the loader derives it and stamps it onto
-the spec (the author never sets `name`). That name is the canonical handle for `remove`/`reload`.
+The plugin's **identity is its `package.json` `name`**. That name is what you use to `remove` or
+`reload` it.
 
 ### Dependencies: `peerDependencies` vs `dependencies` vs `devDependencies`
 
-In matbot, dependency placement is **load-bearing, not cosmetic**. Get it wrong and you either
-duplicate a host singleton (subtle, dangerous) or make a package manager try to install a package
-your code never imports (a hard install failure when that package isn't published). Place every
-dependency by this rule:
+In most projects, which section a dependency goes in is a matter of tidiness. In a matbot plugin it
+changes what happens at run time, so it is worth getting right. Get it wrong and you either end up with
+two copies of something that must be shared (subtle, and dangerous), or a package manager tries to
+install a package your code never imports (which fails outright if that package isn't published).
 
-**`peerDependencies` — the host-provided singleton.** `@matatbread/matbot-plugin-api` is supplied by
-the host (the CLI, the browser bundle) as **exactly one shared instance**. A plugin must bind to *that*
-instance — never bundle its own copy. (No plugin depends on `@matatbread/matbot-core` at all: what a
-plugin needs of the machine is on what `setup()` is handed. A plugin's own tests may take it as a
-`devDependency` to stand a machine up.) A second copy
-breaks `instanceof`, the ambient principal carrier, shared registry state, and `declare module`
-augmentation — all of which depend on object/type identity being shared across the whole process.
-Declaring it as a peer says "I need this; the host provides it," so the package manager won't
-install a duplicate into your plugin's tree. **Always mirror the peer in `devDependencies`** too —
-peers are not installed for you, so the mirror is what lets the plugin typecheck, test, and run
-standalone during development.
+**`peerDependencies`: what the host provides.** The host (the CLI, the browser bundle) supplies
+`@matatbread/matbot-plugin-api` as **exactly one shared instance**, and every plugin must use *that* one.
+A second copy would break `instanceof` checks, the ambient identity, shared registry state and
+`declare module` augmentation, because all of these rely on every part of the process seeing the same
+objects and types. Declaring it as a peer says "I need this, and the host provides it", so the package
+manager won't install a duplicate inside your plugin.
 
-**`dependencies` — real runtime libraries you import.** Third-party npm packages whose *values* you
-import and call at runtime (a parser, a client library), plus any first-party matbot package you
-depend on **by construction** — the *specialization* relationship from
-[services](design/services.md), where your plugin
-imports another plugin's runtime code and constructs it (e.g. `background-jobs-node` →
-`background-jobs`, `tool-mcp` → `mcp-http`). These are installed into your tree and shipped.
+**Always mirror the peer in `devDependencies`** too. Peers aren't installed for you, so the mirror is what
+lets the plugin typecheck, run its tests and run standalone while you develop it.
 
-**`devDependencies` — build/dev/type-only, erased at runtime.** `typescript` and `@types/node`; the
-peer mirrors above; and — the subtle one — **any matbot package you import only as a type.** Under
-`verbatimModuleSyntax` + Node type-stripping, an `import type { SkillManager } from
-'@matatbread/matbot-skills'` is *erased entirely* — the package is never loaded at runtime.
-Cross-plugin coupling in matbot is usually exactly this shape: you read a peer service through the
-registry (`services.SkillManager?.…`, see *Plugin-to-plugin services*) and import its *type* only for
-the annotation. So the provider package is a **devDependency, not a runtime dependency.** Listing it
-under `dependencies` makes a packed/published tarball try to install it from the registry — and 404
-if it isn't published — for a package your code never imports.
+No plugin depends on `@matatbread/matbot-core` at all: everything a plugin needs is on what `setup()` is
+given. A plugin's own tests may list it as a `devDependency`, to build a machine to test against.
 
-**Litmus test for a first-party (`@matatbread/*`) dependency:**
+**`dependencies`: libraries you really import.** Third-party packages whose *values* you import and use
+at run time (a parser, a client library). Also any first-party matbot package your plugin is built *on*,
+where you import and construct its code. That is the *specialisation* relationship described in
+[services](design/services.md); for example `background-jobs-node` builds on `background-jobs`, and
+`mcp` builds on `mcp-http`. These are installed with your plugin and shipped.
+
+**`devDependencies`: only needed to build or type-check.** `typescript` and `@types/node`, the peer
+mirror above, and (the subtle one) **any matbot package you only import types from.** With
+`verbatimModuleSyntax` and Node's type stripping, `import type { SkillManager } from
+'@matatbread/matbot-skills'` is removed entirely, so that package is never loaded at run time.
+
+Plugins usually work together exactly this way: you reach another plugin's service through the registry
+(`services.SkillManager?.…`, see [Plugin-to-plugin services](SERVICES.md#plugin-to-plugin-services)) and
+import only its *type* for the annotation. So that package is a **devDependency, not a runtime
+dependency.** Listing it under `dependencies` makes a published copy of your plugin try to install it from
+the registry, and fail if it isn't published, for a package your code never loads.
+
+**A quick test for a first-party (`@matatbread/*`) dependency:**
 
 | Question | Bucket |
 |---|---|
@@ -134,31 +332,36 @@ if it isn't published — for a package your code never imports.
 | Do you `import type` from it only (runtime coupling is via `services.X`)? | `devDependencies` |
 | You don't reference it at all? | remove it |
 
-The first-party packages in this repo follow exactly this: `plugin-api` is a peer everywhere;
-`background-jobs-node` keeps `background-jobs` in `dependencies`; `frontend-web`, `cognition`, and `web-principal-user`
-keep their type-only `@matatbread/*` imports in `devDependencies`.
+The first-party packages in this repo follow this exactly: `plugin-api` is a peer everywhere;
+`background-jobs-node` keeps `background-jobs` in `dependencies`; `frontend-web`, `cognition` and
+`web-principal-user` keep their type-only `@matatbread/*` imports in `devDependencies`.
 
 ### Declaring supported runtimes (`matbotRuntime`)
 
-`matbotRuntime` in `package.json` declares which environments a plugin runs in — `["node"]`,
-`["browser"]`, or `["node","browser"]` — and it is **what makes a package a plugin**. The loader reads it
-**before importing**: a plugin whose declared runtimes exclude the host is skipped without ever
-evaluating its top-level code — the only safe path for, e.g., a Node-only plugin reached from the
-browser — and a package that declares none is refused the same way, as not a plugin (since 0.5.0; it was
-imported on trust before). `discover_local` passes over such a package without importing it, and `plugin
-add` refuses one on every route. So a package of shared helpers that sits beside the plugins simply
-omits the field. Declare it
-honestly — a plugin that touches `node:*` must not claim `browser`. (This is also why a `*-node` package
-and its cross-runtime base differ only by this field plus their imports.)
+`matbotRuntime` in `package.json` declares which environments a plugin runs in: `["node"]`,
+`["browser"]`, or `["node","browser"]`. It is also **what makes a package a plugin**.
+
+The loader reads it **before importing anything**. That matters because importing a module runs its
+top-level code. A plugin whose runtimes exclude the current host is skipped without ever being evaluated,
+which is the only safe way to handle, say, a Node-only plugin reached from the browser. A package that
+declares no runtime is refused the same way, as not a plugin (since 0.5.0; before that it was imported on
+trust). `discover_local` passes over such a package without importing it, and `plugin add` refuses it on
+every route.
+
+So a package of shared helpers that sits beside your plugins just leaves the field out. Declare it
+honestly: a plugin that touches `node:*` must not claim `browser`. (This is also why a `*-node` package
+and the cross-runtime package it builds on differ only in this field and their imports.)
 
 ---
 
 ## Loading plugins
 
-> **Security note:** plugins won't install unless the user explicitly confirms via the
-> current UI. This prevents remote actors from adding plugins without the user's consent.
+> **Security note:** a plugin is never installed unless the user explicitly approves it through the
+> current UI. That stops anyone remote from adding plugins without the user's consent.
 
-### Via the LLM
+There are three ways to load a plugin, and they all end up in the same place.
+
+**Ask the model**, which uses the `plugin` tool:
 
 ```
 Add the local plugin called background-jobs
@@ -166,16 +369,16 @@ Add the plugin from npm called @somecooldude/superbot
 Add the plugin from the github repo SomeCoolDude/MyLatestMatbotPlugin
 ```
 
-### Via `matbot.yaml`
+**List it in `matbot.yaml`**, to load it at startup:
 
 ```yaml
 plugins:
-  - @matatbread/matbot-tool-bash          # npm package
+  - '@matatbread/matbot-tool-bash'        # npm package
   - ./my-plugin                           # local package directory
   - ./my-plugin/src/index.ts              # explicit entry point
 ```
 
-### Via the `plugin` tool at runtime
+**Call the `plugin` tool directly**, for example from code:
 
 ```
 plugin({ action: 'add',            specifier: '@matatbread/matbot-tool-bash' })
@@ -187,177 +390,219 @@ plugin({ action: 'discover_local' })                                            
 plugin({ action: 'store-key',      key: 'SOME_API_KEY' })                        // supply a missing secret (value entered out-of-band)
 ```
 
-Plugins are hot-loaded immediately — no restart needed. **Address an installed plugin by its
-canonical `package.json` name** (preferred) or its exact `matbot.yaml`/config entry — never the
-resolved `file://` path or per-load `blob:` URL. `reload` re-imports a plugin (and, with the Node
-resolve hook installed, the first-party modules it imports) from disk to pick up code changes; see
-*Plugin hot-reload* in [architecture](design/architecture.md) for the freshness mechanism and its caveats.
+Plugins load immediately, with no restart. **Refer to an installed plugin by its `package.json` name**
+(preferred) or by exactly what its `matbot.yaml` entry says, never by a resolved `file://` path or a
+`blob:` URL.
 
-### Three routes in
+`reload` imports a plugin again from disk to pick up code changes, along with the first-party modules it
+imports (when the Node resolve hook is installed, as it is in the CLI). See *Plugin hot-reload* in
+[architecture](design/architecture.md) for how that works and its limits.
 
-A plugin specifier takes one of three routes, and each hands resolution to whoever already owns it —
-matbot writes none of the three resolvers. Which one runs is decided by what the specifier *is*:
+### Where a plugin comes from: three routes
+
+You can usually skip this section: `plugin add` works out what you meant. It's here for when you need to
+know exactly what happens.
+
+A plugin specifier takes one of three routes, decided by what the specifier *is*. In each case matbot
+hands the work to whatever already does that job well, rather than writing its own resolver:
 
 | Route | What it is | Resolved by |
 |---|---|---|
-| **local** | a path, or a bare name the disk already answers | the **filesystem** — already an answer |
-| **npm** | a package name nothing local claims, or an explicit `npm:<name>` | the **package manager** — `^1.2.3` is a *question*: constraint solving, a registry, a lockfile |
-| **http** | an `http(s)://` URL, or `github:owner/repo[/sub][#ref]` | the **URL itself** — nothing to resolve but a fetch |
+| **local** | a path, or a bare name the disk already answers | the **filesystem**: it already has the answer |
+| **npm** | a package name nothing local claims, or an explicit `npm:<name>` | the **package manager**: `^1.2.3` is a *question*, needing constraint solving, a registry, a lockfile |
+| **http** | an `http(s)://` URL, or `github:owner/repo[/sub][#ref]` | the **URL itself**: nothing to resolve but a fetch |
 
-**A bare name is local if anything here declares it.** Not if a *path* of that shape exists — that is a
-coincidence, and in a checkout it never happens: `@matatbread/matbot-edit-session` is
-`plugins/edit-session`. So the disk is asked what it can answer — "does a package under `plugins/` call
-itself this?" — over the same two-deep root `discover_local` scans, and only an unclaimed name is a
-registry question. Otherwise `plugin add @matatbread/matbot-edit-session` in a full checkout would install
-a *published copy of code already on disk*: a second package, free to skew in version, shadowing the source
-being worked on.
+**A bare name is local if anything here declares it.** That is not the same as a *path* of that shape
+existing, which would be a coincidence (and in a checkout never happens:
+`@matatbread/matbot-edit-session` lives in `plugins/edit-session`). So matbot asks the disk what it can
+answer ("does a package under `plugins/` call itself this?"), using the same two-level scan as
+`discover_local`, and only a name nothing claims goes to the registry. Otherwise, in a full checkout,
+`plugin add @matatbread/matbot-edit-session` would install a *published copy of code already on disk*: a
+second package, free to drift to another version, hiding the source you are working on.
 
-**`plugin add` installs an npm plugin by its name, and nothing else.** A `@<range>` suffix, a tarball and a
-git URL are refused, saying what to do instead: which copy of a package a project carries is the project's
-decision, made with its own package manager — then `plugin add <name>`, or `plugin reload <name>` to run a
-version installed in place of one already loaded. Before anything is installed, `add` reads the manifest the
-name stands for — the copy already installed, else the registry's (`npm view`, so the project's `.npmrc`
-applies) — and refuses one without `matbotRuntime` including `node`, exactly as the http route does: the
-plugin tool installs plugins, and a plugin's own npm dependencies come with it. A package the project
-already has installed is configured as it is, with no package manager run; one it declares but has not
-installed, or a project with no `package.json` for the install to be recorded in, is refused.
+**`plugin add` installs an npm plugin by its name, and nothing else.** A `@<range>` suffix, a tarball and
+a git URL are refused, with a note saying what to do instead. Which version of a package a project
+carries is the project's decision, made with its own package manager; then `plugin add <name>`, or
+`plugin reload <name>` to run a version installed in place of one already loaded.
 
-The same fact runs the other way when a plugin is **recorded**: `plugin add` writes the canonical package
-name, not the path it was given, whenever that name resolves back to the directory just approved. The name
-works in a checkout and in an installed deployment; a path works in one working copy. A plugin the name
-cannot reach — under `.compiled-plugins/`, in a sibling checkout via `../` — keeps its path.
+Before installing anything, `add` reads the package's manifest (from the copy already installed, or else
+from the registry with `npm view`, so the project's `.npmrc` applies) and refuses a package whose
+`matbotRuntime` doesn't include `node`, exactly as the http route does. The plugin tool installs plugins,
+and a plugin's own npm dependencies come with it. A package the project already has installed is used
+as it is, with no package manager run. One the project declares but hasn't installed is refused, as is
+any install into a project with no `package.json` to record it in.
 
-Two rules close the model. **A plugin is always a package**: never raw source without a manifest, because
-matbot's own fields (`matbotRuntime`) live there. And **a bare specifier means host-provided** — the
-singletons `plugin-api` and `core` always resolve to the host's own copy, never to a second one fetched
-or installed alongside. matbot's version routinely exists on no registry, so a package manager could
-never be asked to supply it.
+**What gets written to `matbot.yaml`.** The same reasoning works the other way when a plugin is
+*recorded*. `plugin add` writes the package name, not the path it was given, whenever that name leads
+back to the directory you just approved. A name works both in a checkout and in an installed deployment;
+a path only works in one working copy. A plugin the name can't reach (one under `.compiled-plugins/`, or
+in a sibling checkout via `../`) keeps its path.
 
-That guarantee is a **link**, not a resolver rule: the two singletons are symlinked into
-`.plugins/node_modules` pointing at the host's own directories, which is the disk's version of the browser
-bundle's import map. It has to be something on disk, because everything that resolves from inside the cache
-must agree — the ESM resolver, `createRequire`, tsc — and because there is no anchor a module hook could use
-instead: `apps/cli` depends on `core`, not on `plugin-api`. Walking up is not enough either. An installed
-deployment happens to work (`.plugins/` sits under a project whose flat `node_modules/@matatbread/…` is
-above it); a pnpm workspace keeps its links inside each package, so a source checkout's root has no
-`@matatbread` for the walk to find.
+Two rules complete the picture:
 
-`npm:<name>` asks for the registry explicitly. What is recorded is the bare name, which is what a restart
-resolves, so it is refused when something local also answers to that name — the next start would load that
-instead of what was installed. A tarball or git URL still classifies as npm — nothing is importable at the far end until something unpacks or clones it — and
-`plugin add` refuses it, as above.
+- **A plugin is always a package**, never raw source without a manifest, because matbot's own fields
+  (`matbotRuntime`) live in the manifest.
+- **A bare import of a host singleton always means the host's copy.** `plugin-api` and `core` always
+  resolve to the host's own copy, never to a second one fetched or installed alongside it. matbot's own
+  version often exists on no registry at all, so a package manager could never be asked for it.
+
+That second guarantee is a **link**, not a resolver rule: the two singletons are symlinked into
+`.plugins/node_modules`, pointing at the host's own directories. It is the disk's version of the browser
+bundle's import map. It has to be something on disk because everything that resolves from inside the
+cache has to agree (the ESM resolver, `createRequire`, tsc), and there is nothing a module hook could
+anchor to instead, since `apps/cli` depends on `core` but not on `plugin-api`. Walking up the directory
+tree isn't enough either. An installed deployment happens to work (`.plugins/` sits inside a project
+whose flat `node_modules/@matatbread/…` is above it), but a pnpm workspace keeps its links inside each
+package, so a source checkout's root has no `@matatbread` for the walk to find.
+
+`npm:<name>` asks for the registry explicitly. What's recorded is the bare name, which is what a restart
+resolves, so it is refused when something local also answers to that name: the next start would load
+that instead of what was installed. A tarball or git URL still counts as npm (nothing at the far end can
+be imported until something unpacks or clones it), and `plugin add` refuses it, as above.
 
 ### Local plugins and their dependencies
 
-Adding a local plugin (`./my-plugin`, or any path resolving to a package) installs the **`dependencies`
-its own package.json declares**, so a plugin may wrap a third-party module. `plugin add` resolves them
-first and lists the resolved set — transitives included — in the same approval it asks for the install,
-then installs exactly that with npm (`--ignore-scripts`, and `--omit=peer` so the host's
-`plugin-api`/`core` are *linked* to the host's own copies rather than fetched from a registry as a second
-version). Declining installs nothing and leaves no lockfile, and an install that fails takes back what it
-wrote.
+Adding a local plugin (`./my-plugin`, or any path that leads to a package) installs the **`dependencies`
+declared in its own `package.json`**, so a plugin can wrap a third-party module.
 
-That is done only on **empty ground** — a plugin directory with no `node_modules` and no lockfile — because
-`npm ci` deletes a `node_modules` before installing and resolving a plan rewrites a lockfile, and neither is
-matbot's to replace in someone's plugin. A directory the author has installed into is theirs: if it has every
-declared dependency it is used as it is, and otherwise `add` refuses, naming what is missing and the command
-to finish the install with.
+Here is what `plugin add` does:
 
-Only registry ranges are handed to npm. A manifest carrying `workspace:`, `catalog:`, `link:`, `file:` or
-a URL range is left **entirely** alone — those say "something already resolves me", which is what every
-plugin inside this repo looks like — and `plugin add` says so rather than half-installing it.
+1. It works out the full set of packages to install, including indirect ones, and lists them in the same
+   approval prompt it shows for the plugin.
+2. If you approve, it installs exactly that set with npm, using `--ignore-scripts` (so installing runs
+   no code) and `--omit=peer` (so the host's `plugin-api` and `core` are *linked* to the host's own
+   copies rather than fetched from a registry as a second version).
+3. If you decline, nothing is installed and no lockfile is left behind. If the install fails, it undoes
+   what it wrote.
+
+matbot only does this on **empty ground**: a plugin directory with no `node_modules` and no lockfile.
+That's because `npm ci` deletes `node_modules` before installing, and planning an install rewrites the
+lockfile, and neither is matbot's to replace in someone else's plugin. A directory you have installed
+into yourself is yours. If it already has every declared dependency, it is used as it is; otherwise
+`add` refuses, naming what is missing and the command to finish the install with.
+
+Only registry version ranges are handed to npm. A manifest using `workspace:`, `catalog:`, `link:`,
+`file:` or a URL as a range is left **entirely** alone, because those say "something already resolves
+me" (which is what every plugin inside this repo looks like). `plugin add` says so, rather than
+half-installing it.
 
 ### The http route
 
-`add` accepts an `https://` URL or a `github:owner/repo[/sub][#ref]` shorthand for one. The install
-**must resolve a `package.json` with a `name`** — the URL itself, a directory containing one, or a code
-entry whose `package.json` is its *direct* sibling; absence is a hard error (no munged "index" names).
-Fetched code is mirrored under a matbot-writes / LLM-reads-only `.plugins/` cache next to `matbot.yaml`
-(kept separate from the read-write `.data/` tree).
+`add` accepts an `https://` URL, or a `github:owner/repo[/sub][#ref]` shorthand for one. The URL **must
+lead to a `package.json` with a `name`**: either the URL itself, a directory containing one, or a code
+file whose `package.json` sits *directly* beside it. If there's none, that is an error; matbot doesn't
+invent a name.
 
-**Node drives the module graph, fetching as it resolves.** Only the manifest and the entry are fetched up
-front; each further import is fetched when Node actually resolves it, by a module hook that maps the
-importing file back to where it came from. The hooks answer synchronously, in-thread, so the fetch itself
-runs on a worker the hook waits on — which is why an origin cannot be served by the very matbot process
-fetching from it. While it waits the process runs nothing else, so every fetch is bounded (30 s per request:
-`createAcquirer`'s `fetchTimeoutMs`, which the CLI reads from `MATBOT_FETCH_TIMEOUT_MS`) and an origin that never answers fails the import instead. So a **dynamic `import(variable)`**, a **root-relative**
-`/ms@2.1.3/…` specifier and an **absolute URL import** all work — none of which a scan of the source ahead
-of time can see. `import.meta.url` is still a `file:` URL, so `createRequire`, `fileURLToPath` and reading
-a sibling file behave normally, and the tree stays a real package the model can read.
+Fetched code is kept in a `.plugins/` cache next to `matbot.yaml`. matbot writes there and the model can
+only read it, and it is kept separate from the read-write `.data/` tree.
 
-**That tree is the cache.** A file already mirrored is read from disk and never re-fetched, so a restart
-makes no requests at all and works with no network. The trade is deliberate: a restart never picks up
-changed upstream source. `refresh` is the one path that does — it evicts
-the plugin's cached source, so the manifest and every file come from upstream, which is also how a moved
-entry or a renamed package is noticed.
+**Node drives the fetching, one import at a time.** Only the manifest and the entry module are fetched up
+front. Each further import is fetched when Node actually resolves it, by a module hook that maps the
+importing file back to where it came from. So imports that no scan of the source could predict all work:
+a **dynamic `import(variable)`**, a **root-relative** `/ms@2.1.3/…` specifier, and an **absolute URL
+import**. `import.meta.url` is still a `file:` URL, so `createRequire`, `fileURLToPath` and reading a
+sibling file behave normally, and the cached tree stays a real package the model can read.
 
-**A refresh drops the fetched half of that subtree, not all of it.** Dependencies installed into the
-plugin's cache directory (below) stay, and a refreshed manifest declaring a new one makes the same install
-offer `add` does — the fetch used to remove them, which made a refresh impossible for any fetched plugin
-with a dependency. The evicted source is set aside rather than deleted, so a refresh whose load then fails
-restores the copy that was working and loads that instead: a failed reload is a no-op, not an outage.
+The hooks have to answer synchronously, so each fetch runs on a worker the hook waits for. That is why
+a matbot process can't fetch a plugin from itself. While it waits the process does nothing else, so every
+fetch has a time limit (30 seconds per request: `createAcquirer`'s `fetchTimeoutMs`, which the CLI reads
+from `MATBOT_FETCH_TIMEOUT_MS`), and an origin that never answers fails the import rather than hanging.
 
-**Removing one takes its cache with it.** `plugin remove` deletes the plugin's source, the dependencies
-installed into it, a set-aside copy and its name link — all matbot's own, and derivable from the config
-entry — unless another configured plugin's files, or a provider's `module:`, live in the same directory. So a removed plugin is no
-longer importable by name, and no longer listed by `discover_local`, which lists what is cached. What `add`
-changed in the *project* is a different matter: an npm package it installed, or the `node_modules` and
-lockfile a local plugin's dependency install created. Nothing there says who put it there, so `add` records
-what it created as it creates it (`.plugins/.installs/`), and `remove` offers back exactly that — a package
-the project already declared is never touched.
+**The cached tree is the cache.** A file already fetched is read from disk and never fetched again, so a
+restart makes no requests at all and works offline. The trade-off is deliberate: a restart never picks
+up changed upstream source. `refresh` is the one way to do that. It clears the plugin's cached source,
+so the manifest and every file come from upstream again, which is also how a moved entry or a renamed
+package is noticed.
 
-**This route fetches one package's own files; its dependencies come one of three ways.** A bare import
-resolves from the plugin's cache directory, then the host, so:
+**A refresh replaces the fetched files, not the installed dependencies.** Dependencies installed into the
+plugin's cache directory (below) stay. If the refreshed manifest declares a new one, you get the same
+install offer `add` makes. (Refresh used to remove them, which made it impossible to refresh any fetched
+plugin with a dependency.) The old source is set aside rather than deleted, so if the refreshed copy
+fails to load, the working copy is restored and loaded instead. A failed reload changes nothing.
 
-- a third-party dependency its `package.json` declares is **installed into its cache directory** with npm,
-  planned from the manifest before anything is loaded — `add` lists every package (transitives included)
-  in the approval for the plugin itself, and a `refresh` whose new copy declares a new one offers it
-  before loading that copy; declined there, the working copy is restored;
-- a third-party dependency can instead be written as a **URL import**, fetched on demand and kept under
-  its URL (below) — the one spelling that also works in the browser, where nothing can be installed;
-- a dependency on **another matbot plugin** is met by adding that plugin to `plugins:` too, and one
-  declared in the manifest but present nowhere is reported at boot;
-- an import that resolves nowhere fails naming the specifier *and* the importer, because the resolution
-  genuinely happened rather than being predicted.
+**Removing a plugin takes its cache with it.** `plugin remove` deletes the plugin's source, the
+dependencies installed into it, any set-aside copy and its name link. All of those are matbot's own and
+can be worked out from the config entry, unless another configured plugin's files, or a provider's
+`module:`, live in the same directory. So a removed plugin can no longer be imported by name, and
+`discover_local` (which lists what is cached) no longer shows it.
+
+What `add` changed in the *project* is a different matter: an npm package it installed, or the
+`node_modules` and lockfile created for a local plugin's dependencies. Nothing there records who put it
+there, so `add` notes what it creates as it creates it (in `.plugins/.installs/`), and `remove` offers to
+undo exactly that. A package the project had already declared is never touched.
+
+**This route fetches the plugin's own files. Its dependencies arrive one of these ways.** A bare import
+is looked up in the plugin's cache directory first, then in the host, so:
+
+- a third-party dependency declared in its `package.json` is **installed into its cache directory** with
+  npm, planned from the manifest before anything loads. `add` lists every package (indirect ones
+  included) in the approval for the plugin itself. A `refresh` whose new copy declares a new dependency
+  offers it before loading that copy, and if you decline, the working copy is restored;
+- a third-party dependency can instead be written as a **URL import**, fetched when needed and cached
+  under its URL (below). That is the one form that also works in the browser, where nothing can be
+  installed;
+- a dependency on **another matbot plugin** is met by adding that plugin to `plugins:` as well. One
+  declared in the manifest but present nowhere is reported at startup;
+- an import that resolves nowhere fails, naming both the specifier *and* the importing file, because the
+  resolution really happened rather than being predicted.
 
 #### Boundaries worth knowing before you hit them
 
-- **Any source CDN, including the rewriting ones.** jsdelivr and unpkg serve source with bare imports
-  intact; esm.sh rewrites them to root-relative paths. Both work — the second used to be silently dropped.
-- **A URL import keeps its URL.** The module it names is not mirrored as a file: Node loads it under its
-  own URL (the one that answered, after any redirect), so its imports resolve as a browser would resolve
-  them and its `import.meta.url` is that URL in both hosts. It is cached under `.plugins/.urls/`, by hash.
-  Its bare imports are looked up from the cache, so they reach the host singletons and other fetched
-  plugins, as a bare import from your own files does. Pinning a version is still wise — an unpinned URL
-  is cached as whatever it first answered with — but it is no longer needed to make one load.
-- **`import.meta.url` is a path only for a Node-only plugin's own files.** In the browser your module is
-  a `blob:` URL, so a cross-runtime plugin must not read anything relative to it; declared `files` are for
-  the Node route.
-- **ESM only.** A CommonJS dependency reached by URL will not load. jsdelivr's default paths serve CJS for
-  many packages; `/+esm` and esm.sh are the ESM forms.
-- **A URL import is fetched at exactly that URL**, as a browser fetches it. Your plugin's own `./x.js` may
-  be served as `x.ts` and is found either way; a URL is not guessed at, and a miss names the `.ts` URL to
-  write instead.
+- **Any source CDN works, including ones that rewrite imports.** jsdelivr and unpkg serve source with bare
+  imports intact; esm.sh rewrites them to root-relative paths. Both work (the second used to be silently
+  dropped).
+- **A URL import keeps its URL.** The module isn't copied into the plugin's tree as a file. Node loads it
+  under its own URL (the one that answered, after any redirect), so its imports resolve as a browser would
+  resolve them, and its `import.meta.url` is that URL on both platforms. It is cached under
+  `.plugins/.urls/`, by hash. Its bare imports are looked up from the cache, so they reach the host
+  singletons and other fetched plugins, just as a bare import from your own files does. Pinning a version
+  is still wise (an unpinned URL is cached as whatever it first answered with), but it is no longer needed
+  to make one load.
+- **`import.meta.url` is a file path only for a Node-only plugin's own files.** In the browser your module
+  is a `blob:` URL, so a cross-runtime plugin must not read anything relative to it. Declared `files` are
+  for the Node route.
+- **ESM only.** A CommonJS dependency reached by URL won't load. jsdelivr's default paths serve CommonJS
+  for many packages; `/+esm` and esm.sh are the ESM forms.
+- **A URL import is fetched at exactly that URL**, as a browser would fetch it. Your plugin's own `./x.js`
+  may be served as `x.ts` and is found either way, but a URL isn't guessed at, and a miss names the `.ts`
+  URL to write instead.
 - **A fetched plugin's own file is never imported by its URL.** Its files load as `file:` modules, so the
-  same file under its URL would be a second copy with its own module state. The import is refused, naming
-  the one that reaches the single copy: a relative path from inside that plugin, its package name from
+  same file under its URL would be a second copy with its own module state. That import is refused, naming
+  the form that reaches the single copy: a relative path from inside that plugin, or its package name from
   another.
-- **A tarball or git URL is not this route** — it is a package manager's, and `plugin add` refuses it.
-- **Hot reload does not cross a hard-dependency edge.** To pick up a dependency's code changes, reload the
-  *dependent*, not the dependency. Unchanged by any of this, and documented in
-[architecture](design/architecture.md).
+- **A tarball or git URL is not this route.** It belongs to a package manager, and `plugin add` refuses it.
+- **Hot reload doesn't cross a hard dependency.** To pick up changes in a dependency's code, reload the
+  plugin that *depends on it*, not the dependency itself. See [architecture](design/architecture.md).
 
 ---
 
 ## Open-registry augmentation
 
-matbot's most distinctive API idea, and the one thing worth learning before anything else: **six
-different extension points are the same technique.** Learn it once and you can read all six.
+This is matbot's most distinctive API idea, and the one thing worth learning before anything else:
+**six different extension points all use the same technique.** Learn it once and you can read all six.
 
-Each is an empty (or near-empty) interface in `plugin-api` that your package *adds a key to* via
-`declare module`. TypeScript merges declarations across the whole program, so the interface ends up
-holding every loaded plugin's contribution — while `plugin-api` itself never changes, and never needs to
-know your package exists. Helper types then derive the real shapes from the merged registry.
+### The problem it solves
+
+matbot's core needs to know the *types* of things plugins add (a service's interface, a tool's result,
+a notification's shape), but the core can't know about plugins that haven't been written yet. If every
+new plugin needed a change to `plugin-api`, the core wouldn't really be open.
+
+### How it works
+
+Each extension point is an empty (or nearly empty) interface in `plugin-api`. Your package *adds a key to
+it* with `declare module`:
+
+```ts
+declare module '@matatbread/matbot-plugin-api' {
+  interface MatbotServices { Analytics?: Analytics }
+}
+```
+
+TypeScript merges every declaration of an interface across the whole program, so the interface ends up
+holding every loaded plugin's contribution. `plugin-api` itself never changes and never needs to know
+your package exists. Helper types then work out the real shapes from the merged interface.
+
+These are the six:
 
 | Registry | Key is | You add | So that |
 |---|---|---|---|
@@ -368,39 +613,35 @@ know your package exists. Helper types then derive the real shapes from the merg
 | `ProviderMeta` | your **package's namespace** | e.g. `google?: { … }` | core carries provider round-trip state opaquely and never changes when you add some |
 | `SessionTypes` | a **tool name** | nothing yourself: your tool's `sessionType(session)` answers, and the checker adds it for one check | a contract reads what a session holds (`session_data`'s entries by id), and a global function's check sees none of it |
 
-```ts
-declare module '@matatbread/matbot-plugin-api' {
-  interface MatbotServices { Analytics?: Analytics }
-}
-```
+### What follows from it
 
-Four properties follow from the technique, and explain most of the per-registry rules:
+Four things follow from the technique, and they explain most of the rules about each registry:
 
-- **The key is the identity.** There is no runtime type information at the boundary, so the string
-  key *is* the type's erasure-time stand-in. Name it after the thing, never after a role — hence
-  "the key is the interface name", and `Notifications` qualifying its keys with a package name (a
-  `kind` is globally scoped, and an importer cannot rename it out of a collision).
-- **It is open at runtime.** A plugin this build never compiled against — or a bridged remote server —
-  can contribute a key. So a `switch` over `Notification['kind']` must always `default`, and
-  exhaustiveness checking over these registries is unsound, unlike a closed union.
-- **Absence is a type, not an error.** `?:` is the entire mechanism by which "this may not be loaded"
-  reaches a call site. Degrade (`if (!services.Analytics) return;`); never fall back to loading it.
-- **Unregistered means loose, not broken.** An unknown tool name yields `unknown`, an unregistered
-  marker creator yields `data: unknown`. The base types stay permissive so the unions still work.
+- **The key is the identity.** Types are erased at run time, so there's no type information at the
+  boundary: the string key *stands in* for the type. Name it after the thing, never after a role. That
+  is why a service's key is its interface name, and why `Notifications` keys include a package name (a
+  `kind` is global, and nobody importing it can rename it to avoid a collision).
+- **It is open at run time.** A plugin this build never compiled against, or a remote server bridged in,
+  can contribute a key. So a `switch` over `Notification['kind']` must always have a `default`, and
+  exhaustiveness checking over these registries can't be trusted the way it can for a closed union.
+- **Absence is a type, not an error.** The `?:` is the whole mechanism by which "this may not be loaded"
+  reaches the code using it. Handle it by doing without (`if (!services.Analytics) return;`), and never
+  by loading the missing plugin yourself.
+- **Unregistered means loose, not broken.** An unknown tool name gives `unknown`, and an unregistered
+  marker creator gives `data: unknown`. The base types stay permissive so everything still type-checks.
 
-Each of the six declarations carries its own specifics. This is the shared shape underneath.
+Each of the six has specifics of its own, covered on its own page. This is the shared shape underneath.
 
 ### The same technique, one level down: result shapes
 
-A registry key is registered by *merging*, so it can only ever be declared once. That has a
-consequence worth knowing before you try to override a builtin tool: you **cannot** replace an
-existing `ToolContracts` arm. Declaring your own is `TS2717: Subsequent property declarations must
-have the same type`, and declaring nothing leaves you advertising a shape you do not return — worse
-than saying nothing, because an unregistered tool at least resolves to `unknown` and forces the caller
-to narrow.
+A key in a registry is added by *merging*, so it can only be declared once. That has a consequence
+worth knowing before you try to override a built-in tool: you **can't** replace an existing
+`ToolContracts` entry. Declaring your own gives `TS2717: Subsequent property declarations must have the
+same type`. Declaring nothing leaves you advertising a shape you don't return, which is worse than saying
+nothing, because an unregistered tool at least resolves to `unknown` and makes the caller check.
 
-So a builtin tool's result is a **named, exported interface**, and you extend the shape rather than
-the registry:
+So a built-in tool's result is a **named, exported interface**, and you extend that shape instead of the
+registry:
 
 ```ts
 declare module '@matatbread/matbot-plugin-api' {
@@ -408,23 +649,27 @@ declare module '@matatbread/matbot-plugin-api' {
 }
 ```
 
-`ToolContracts['plugin']` now carries your field everywhere it is read — `toolResult`, the `tool`
-proxy a generator calls, and the wire description the model sees — while an *undeclared* field is
-still rejected. It is an extension point, not a widening hole. `@matatbread/matbot-storage-google-drive`
-does exactly this to mark each plugin as Drive-synced or local.
+`ToolContracts['plugin']` now carries your field everywhere it is read (`toolResult`, the `tool` proxy
+that generated code calls, and the description the model sees), while a field nobody declared is still
+rejected. It is an extension point, not a hole. `@matatbread/matbot-storage-google-drive` does exactly
+this, to mark each plugin as Drive-synced or local.
 
-The same constraint is why a tool whose implementation a host builds (`plugin` and `provider`, which
-core makes over each host's own `ExtraPlugins`/`ProviderAdmin`) declares a single shared arm-union from
-`plugin-api` rather than one declaration apiece: two declarations of one key differ the moment the implementations do, and the
-surviving one is whichever the compiler happened to see first. `buildMatbotToolsDts` reports any such
-clash it finds rather than silently picking a winner.
+The same constraint is why a tool whose implementation each host builds (`plugin` and `provider`, which
+core makes over each host's own `ExtraPlugins` and `ProviderAdmin`) declares one shared union of entries
+in `plugin-api`, rather than one declaration per host. Two declarations of one key differ as soon as the
+implementations do, and the one that survives is whichever the compiler happened to see first.
+`buildMatbotToolsDts` reports any such clash it finds rather than silently picking a winner.
 
-The generated dts declares the **live tool registry**, not the source tree it scanned. The scan roots
-at `plugin-api`, at `core` (whose own tools no plugin owns) and at each loaded plugin, and then unions a
-glob of the monorepo `plugins/` tree onto it — the only view a static caller with no loaded set has,
-such as the web bundle's build — so its roots are a *superset* of what is actually loaded. A scanned root may supply a tool's **contract**;
-only the registry says the tool **exists**. Without that filter a generator composes
-`await tool.telegram_send({ text })` against a telegram frontend nobody loaded, typechecks clean, and
-throws `Tool "telegram_send" is not registered` at runtime — which no repair pass can fix, because the
-code is correct against the types it was shown. If you write your own generator, type it off
-`ToolTypeIndex`, which passes the live names for you.
+### The generated types describe what is loaded
+
+The generated `.d.ts` declares the **tools actually registered**, not the source tree it scanned. The
+scan starts from `plugin-api`, from `core` (whose own tools no plugin owns) and from each loaded plugin,
+then adds every plugin in the monorepo's `plugins/` tree. (That is the only view available to a caller
+with nothing loaded, such as the web bundle's build.) So the scan covers *more* than is loaded. A scanned
+package may supply a tool's **contract**, but only the registry says the tool **exists**.
+
+Without that filter, a code generator would write `await tool.telegram_send({ text })` against a telegram
+frontend nobody loaded. It would type-check cleanly and then throw `Tool "telegram_send" is not
+registered` at run time, and no repair pass could fix it, because the code is correct against the types
+it was shown. If you write your own generator, type it from `ToolTypeIndex`, which passes the live names
+for you.

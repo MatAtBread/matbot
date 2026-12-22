@@ -1,6 +1,6 @@
 # Hooks and triggers
 
-`CLAUDE.md` keeps the short form of these rules.
+Why hooks are organised by job, and why triggers (hooks stored as data and judged by a model) exist at all. For writing hooks, see [HOOKS.md](../HOOKS.md). [CLAUDE.md](../../CLAUDE.md) states these rules in short; this page explains them.
 
 ## Hooks
 

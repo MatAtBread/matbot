@@ -3,6 +3,33 @@
 What matbot defends, against whom, and where the edges are. It is written for whoever installs matbot,
 and for anyone writing a plugin that adds a privileged operation.
 
+matbot invites a model to call tools and write code, so the question this page answers is: *what stops
+an over-eager model doing something you didn't want?* The short answer is that privileged actions stop
+and ask you, through a channel the model can't use, and are refused when nobody is there to ask. The long
+answer, below, is about exactly where that protection ends, because it does end, and you should know
+where before you rely on it.
+
+## In short
+
+If you read nothing else:
+
+- **Put matbot behind authentication.** Anyone who can reach the web UI's port can use everything it
+  serves. matbot doesn't log anyone in; a reverse proxy or a private network does.
+  ([The threat model](#the-threat-model))
+- **The gates guard against the model, not against plugins.** They make a privileged action ask you
+  first. A plugin you install runs with matbot's full access, which is why installing one is itself a
+  gate. ([What is gated](#what-is-gated))
+- **For a hard boundary, use the operating system.** Run matbot as a dedicated, unprivileged user, in a
+  container, or with Node's `--permission` options. ([Deploying](#deploying))
+- **Decide about shells deliberately.** `bash` gives the model everything matbot's user can do, including
+  rewriting its own permissions. `docker-bash` is safer, not safe. ([Shells](#shells))
+- **If the model writes code, bound it.** With `function-tools`, load `function-runner-node` and
+  `gate-fs-node`, and deny writes to `.data/`. ([A default setup for function bodies](#a-default-setup-for-function-bodies))
+- **Prefer narrow standing answers.** An "always allow" applies everywhere, including background jobs
+  and the HTTP tool endpoint. ([What an answer can change](#what-an-answer-can-change))
+- **Keep secrets in the vault.** The `.env` vault keeps keys away from programs matbot starts, but code
+  with file access can still read the file. ([Secrets](#secrets))
+
 ## The threat model
 
 Three principles. A behaviour that breaches none of them is not a defect, however surprising it looks.

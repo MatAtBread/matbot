@@ -1,6 +1,6 @@
 # Turns and sessions
 
-Moved unchanged from `CLAUDE.md`, which keeps the short form of these rules.
+How sub-turns, parallel map-reduce, machine-written turns, detaching and session data work, and why each is built the way it is. [CLAUDE.md](../../CLAUDE.md) states these rules in short; this page explains them.
 
 ## Sub-turns (`single_turn`)
 

@@ -1,6 +1,6 @@
 # Storage
 
-Moved unchanged from `CLAUDE.md`, which keeps the short form of these rules.
+How stores and file stores are designed, including compare-and-swap writes and per-user partitioning. For writing a backend, see [STORAGE.md](../STORAGE.md). [CLAUDE.md](../../CLAUDE.md) states these rules in short; this page explains them.
 
 ## Storage
 

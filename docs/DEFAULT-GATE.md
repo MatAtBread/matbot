@@ -1,6 +1,14 @@
 # The default permission gate
 
-matbot's default permission policy, in `core` (`core/src/default-gate/`). A privileged operation asks a
+When something privileged is about to happen (a plugin install, a function importing a module, a
+request to a new web origin), matbot asks a *permission gate*. The gate itself only describes the
+action. A **policy** decides what to do about it. This page describes the policy matbot ships with: the
+one that asks you, offers to remember your answer, and applies what it remembered next time.
+
+You'll want this page when you're deciding how to answer a prompt, writing standing answers into
+`matbot.yaml` ahead of time, or tidying up answers you gave earlier with `gate_action`.
+
+It is matbot's default permission policy, in `core` (`core/src/default-gate/`). A privileged operation asks a
 permission gate; this policy decides what happens then. [SECURITY.md](SECURITY.md) lists the gates and the
 threat model they answer, and [TOOLS.md](TOOLS.md#declaring-a-gate) ("Declaring a gate") says how a plugin declares
 one. Why the policy is shaped as it is: [design/permission-gates.md](design/permission-gates.md).

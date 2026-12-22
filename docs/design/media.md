@@ -1,6 +1,6 @@
 # Media
 
-Moved unchanged from `CLAUDE.md`, which keeps the short form of these rules.
+Why images, PDFs and audio travel by two separate paths, and why a session only ever holds references to them. [CLAUDE.md](../../CLAUDE.md) states these rules in short; this page explains them.
 
 ## Media
 

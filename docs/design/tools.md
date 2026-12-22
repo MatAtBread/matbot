@@ -1,6 +1,6 @@
 # Tools
 
-Moved unchanged from `CLAUDE.md`, which keeps the short form of these rules.
+Why related operations share one tool with an `action` field, and how a tool call's input is validated. For writing a tool, see [TOOLS.md](../TOOLS.md). [CLAUDE.md](../../CLAUDE.md) states these rules in short; this page explains them.
 
 ## Tool design — multi-action tools
 

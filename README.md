@@ -2,45 +2,95 @@
 
 > *A thin, composable runtime that connects language models to tools and frontends.*
 
-Most LLM frameworks make choices for you. matbot doesn't. It's infrastructure: a minimal
-agentic loop, a plugin system, and the conviction that everything else — tools, storage,
-frontends, memory, identity — should be composable, hot-loadable, and replaceable without
-touching the core.
-
 **[Try it live in your browser →](https://matatbread.github.io/matbot/apps/web-bundle/dist/matbot.html)**
 *(No install. Just bring an API key.)*
 
 ---
 
+## What is matbot?
+
+A language model on its own can only reply to the text it is sent. To be a useful assistant it needs
+more around it: somewhere to keep the conversation, tools it can call, a way to talk to you, and rules
+about what it is allowed to do. That surrounding code is usually called a *harness*, and matbot is one.
+
+matbot keeps its own part small on purpose. Its core does three things:
+
+1. **It runs the conversation loop.** Send the conversation to the model, run any tools the model asks
+   for, send back the results, and repeat until the model has answered.
+2. **It manages plugins.** It loads them, connects what they offer, and unloads them again, all while
+   running.
+3. **It keeps track of who each piece of work is for,** so that storage, secrets and permissions always
+   apply to the right person.
+
+Everything else is a plugin that you add, remove or replace: the tools, where data is stored, the chat
+interface, which LLM you talk to, memory, skills and search. You can do that while matbot is running,
+and you can ask the model to do it for you.
+
+matbot is for people who would rather build their own assistant than adopt someone else's: choose the
+parts, see how each one works, and change what doesn't suit.
+
+---
+
 ## Why matbot?
 
-**It's a TypeScript-first node v24 service**, with no build-step, no config setup.
-All you need is an LLM (OpenAI, Anthropic, DeepSeek, Google Gemini, your own local LLM) with an API key.
+**It starts with nothing to set up.** matbot is TypeScript running directly on Node 24, with no build
+step and no config file to write. On first run it asks which LLM you want to use (OpenAI, Anthropic,
+DeepSeek, Google Gemini, or a local model) and you are chatting a minute later.
 
-**It also runs entirely in the browser.** matbot ships as a single self-contained HTML file —
-no server, no build step, no backend. The full runtime runs client-side, calling your LLM
-directly. Same core, same plugins, same UI as the Node build. This isn't a demo mode:
-it's a deliberate design choice that makes the browser a first-class, sandboxed deployment
-target. You can also use the `WebLLM` provider to run an LLM on your browser's GPU! No key or API endpoint needed!
+**It also runs entirely in your browser.** The whole runtime ships as one self-contained HTML file. There
+is no server and no backend: the page talks to your LLM directly. It is the same core, the same plugins
+and the same UI as the Node version, and it is a real way to run matbot, not a demo. The browser's own
+security sandbox also means a misbehaving model can't touch your files. With the `WebLLM` provider you can
+even run a model on your own GPU, with no API key at all.
 
-**Everything is a plugin.** Tools, frontends, storage backends, LLM providers, knowledge
-indexes, session editors — all plugins. None of them are hardcoded. The core is genuinely
-minimal: an agentic loop, plugin management, and a principal carrier. Everything else is
-optional. A basic set of plugins for file access is bundled so you can get started
-immediately, but every one can be replaced with your preferred setup.
+**Everything is a plugin, and plugins load while it runs.** Tools, frontends, storage, LLM providers,
+search, memory, session editing: none of it is hard-coded. You can go from a plain chatbot to one with a
+web UI, a shell, skills, memory and a Telegram frontend without restarting and without editing a config
+file, because the built-in `plugin` tool lets the model install what you ask for (after you approve it).
 
-**Plugins are hot-loaded.** Add, remove, or reload a plugin at runtime without
-restarting. The built-in `plugin` tool lets the LLM manage its own capabilities
-mid-session. You can go from a bare conversational bot to one with bash execution, a web
-UI, memory, skills and a Telegram frontend without ever touching a config file.
+**Security is part of the design, not an add-on.** Every piece of work knows whose behalf it runs on.
+Secrets are looked up when they are needed and never written into conversations. Anything privileged,
+such as installing code or letting model-written code import a module, stops and asks you first, and is
+refused if nobody is there to ask. [SECURITY.md](docs/SECURITY.md) explains what is protected, what isn't,
+and how to deploy.
 
-**Security is a first-class concern.** The principal carrier threads identity through
-every layer — tools, storage, knowledge index — without it needing to be in every
-signature. Credentials are resolved at runtime and never written to session storage.
-Privileged operations pass through permission gates that ask a human, and refuse when nobody
-can be asked. In the browser, the sandbox means even an overenthusiastic LLM can't touch your filesystem.
-Under node, [SECURITY.md](docs/SECURITY.md) sets out the threat model, and explains how to defend your host against an over-zealous LLM, what is protected, what
-remains open, and how to deploy.
+**It has a point of view about agents.** A language model is brilliant at judgement and poor at keeping
+track of state and steps. matbot moves as much of the bookkeeping as it can out of the model and into
+ordinary code, and lets the model write that code. [The ideas behind matbot](docs/IDEAS.md) explains this,
+and why the rest of the design follows from it.
+
+---
+
+## How it fits together
+
+A few words come up everywhere in matbot. Here is what they mean.
+
+| Term | What it is |
+|---|---|
+| **Machine** | One running matbot: the core plus whatever plugins are loaded. |
+| **Plugin** | An npm package that adds something to the machine: tools, an LLM provider, storage, a frontend, hooks, or a service for other plugins. |
+| **Session** | A conversation: its messages, the tool calls and their results, and notes plugins attach to it. Sessions can be saved or thrown away. |
+| **Turn** | One exchange: your message goes in, and the model's answer comes out, with any tool calls in between. |
+| **Tool** | A function the model can call, with a typed description of what it takes and what it returns. |
+| **Provider** | An adapter for one LLM API. You give each configured model a name (a *profile*) and switch between them freely. |
+| **Hook** | Code that steps in at a fixed point in a turn: before the model is called, before a tool runs, after the turn finishes, and so on. |
+| **Permission gate** | The check a privileged action makes before it goes ahead. The installation's policy decides, usually by asking you. |
+
+Here is what happens when you send a message:
+
+1. A **frontend** (the terminal, the web UI, Telegram) hands your message to the session's runner. If
+   the session is already busy, your message is queued behind what is running.
+2. **Hooks** get a look first. They can add context for this turn only, such as a relevant skill, or
+   stop the turn.
+3. The conversation goes to the **provider**, along with descriptions of the tools available.
+4. The model replies. If it asked for **tools**, each call is checked, run, and its result added to the
+   conversation. Then the model is called again with the results.
+5. When the model answers without asking for any more tools, the turn is saved to the **session**, and
+   follow-up hooks can react to it.
+6. Throughout, the frontend receives a stream of events (text as it is written, tool output as it runs)
+   and shows them to you.
+
+[ARCHITECTURE.md](docs/ARCHITECTURE.md) goes through this with diagrams.
 
 ---
 
@@ -53,29 +103,42 @@ npm i -g @matatbread/matbot-cli     # install the `matbot` command
 matbot
 ```
 
-matbot keeps its configuration (`matbot.yaml`) and data in the directory you run it in.
+matbot keeps its configuration (`matbot.yaml`) and its data in whichever directory you run it in, so
+make a directory for it first.
 
-The built-in `plugin` tool installs an npm plugin into that directory's `package.json`, so the directory
-needs one: `npm init -y` makes it. The plugin then has its own copy of `plugin-api` beside the CLI's,
-and matbot reports the two copies at each start; they work together (see
-[duplicate-singletons.md](docs/duplicate-singletons.md)). To have one copy, install the CLI into the
-project instead: `npm i @matatbread/matbot-cli` and run `npx matbot`.
+If you want to add plugins from npm, that directory also needs a `package.json` for them to be
+installed into: run `npm init -y` there. There is one wrinkle with a global or `npx` install: a plugin
+installed into your project gets its own copy of `plugin-api`, separate from the CLI's. The two work
+together, and matbot mentions it at each start (see
+[duplicate-singletons.md](docs/duplicate-singletons.md) if you are curious why). If you'd rather have
+a single copy, install the CLI into the project instead:
 
-### From source, which includes **all** the optional plugins and the web-bundler, or for development:
-> ```
-> git clone https://github.com/MatAtBread/matbot.git  # ...or fork your own
-> pnpm install
-> pnpm repl
-> ```
-> `pnpm repl` is the from-source alias for `matbot`. Run that way, pnpm's own `npm_config_*` environment
-> reaches the npm that `plugin add` runs to install a package's dependencies; npm warns about the keys it
-> does not know, and can behave differently from a plain `npm install` in the same directory. Running the
-> CLI directly (`node apps/cli/bin.js`, or an installed `matbot`) does not. The same is why a few install
-> tests can fail under `pnpm test` and pass under `node --test`.
+```sh
+npm i @matatbread/matbot-cli
+npx matbot
+```
 
-No config file needed — on first run matbot walks you through setting up a provider. After
-that, capabilities are added with the built-in `plugin` tool; each is its own npm package
-(see [What's in the box](#whats-in-the-box) for the catalogue):
+<details>
+<summary><b>Running from source</b> (includes every optional plugin and the web bundler)</summary>
+
+```sh
+git clone https://github.com/MatAtBread/matbot.git  # ...or fork your own
+cd matbot
+pnpm install
+pnpm repl
+```
+
+`pnpm repl` is the from-source equivalent of `matbot`. One thing to know: when run through pnpm, pnpm's
+own `npm_config_*` environment variables reach the `npm` that `plugin add` uses to install a plugin's
+dependencies. npm warns about the settings it doesn't recognise, and can behave slightly differently from
+a plain `npm install` in the same directory. Running the CLI directly (`node apps/cli/bin.js`) avoids
+this. It is also why a few install tests can fail under `pnpm test` and pass under `node --test`.
+
+</details>
+
+There's no config file to write. On first run matbot walks you through choosing a provider. After that,
+you add capabilities by asking for them. Each one is its own npm package (see
+[What's in the box](#whats-in-the-box) for the list):
 
 ```
 you: I'd like a browser UI — add the web frontend
@@ -90,44 +153,66 @@ The web frontend is live — open http://localhost:19778 in your browser.
 Your current session continues there; no restart needed.
 ```
 
-That last bit is the point: the plugin hot-loads, prints a URL, and you move seamlessly
-from the terminal into the web UI — same session, no interruption. (`plugin add` installs the
-package into your project alongside the CLI, so it resolves to the same core.)
+That last line is the point. The plugin loads straight away, prints its address, and you carry on the
+same conversation in the browser, with no restart and no interruption.
 
-> **No API key?** The `customer-services` provider is free, needs no key, and runs
-> without GPU support. It's not a real LLM, but it's useful for testing your setup
+> **No API key?** The `customer-services` provider is free and needs no key or GPU. It isn't a real
+> LLM, but it is handy for checking your setup works.
+
+[GETTING-STARTED.md](docs/GETTING-STARTED.md) takes you further, step by step.
 
 ---
 
 ## Quick start (Browser)
 
-Open [matbot.html](https://matatbread.github.io/matbot/apps/web-bundle/dist/matbot.html)
-in any modern browser. On first launch it asks for a provider (endpoint, model, API key —
-DeepSeek, Anthropic, OpenAI, or anything compatible). Then you're chatting. Sessions,
-skills, workspace files, and provider config all persist in browser storage across reloads.
+Open [matbot.html](https://matatbread.github.io/matbot/apps/web-bundle/dist/matbot.html) in any modern
+browser. On first launch it asks for a provider: an endpoint, a model and an API key, for DeepSeek,
+Anthropic, OpenAI or anything compatible. Then you are chatting. Your sessions, skills, files and provider
+settings are kept in the browser's storage, so they are still there when you come back.
 
 ---
 
 ## What's in the box
 
-### Core
+### Built into the core
 
-- Agentic loop with tool-call / tool-result handling
-- Plugin lifecycle: add, remove, reload, discover local plugins
-- Provider management: add and switch LLM profiles live
-- Principal carrier: ambient identity threaded through every layer
-- Vault: secret resolution with `${NAME}` placeholders
-- Permission gate: privileged operations ask first, and can remember the answer ([DEFAULT-GATE.md](docs/DEFAULT-GATE.md))
-- `single_turn`: run a prompt apart from the conversation and get back what it said. Without tools it is one request to a model, for classification or summarization. With `tools: true` it is a full agent turn in the same session, with its tools and permissions, returning its text and the tool calls it made. One turn per call: several at once are several calls, which a function body runs together
-- Basic implementations for storage (files) and UI (CLI) are created by "apps" like the CLI.
+These are always there, even with no plugins loaded:
+
+- **The agent loop**: calling the model, running the tools it asks for, and feeding the results back.
+- **Plugin management**: add, remove and reload plugins while running, and find plugins already on disk
+  (the built-in `plugin` tool).
+- **Provider management**: add LLM profiles and switch between them while running (the built-in
+  `provider` tool).
+- **Identity**: every piece of work carries the identity of whoever it is for, without anyone having to
+  pass it along.
+- **A vault for secrets**: configuration refers to a secret as `${NAME}`, and the vault supplies the
+  value only when it is used.
+- **Permission gates**: privileged actions ask first, and can remember your answer
+  ([DEFAULT-GATE.md](docs/DEFAULT-GATE.md)).
+- **`single_turn`**: run a prompt on the side, apart from the conversation, and get back the answer.
+  Without tools, it's one call to a model, which is useful for classifying or summarising. With
+  `tools: true`, it's a full agent turn in the same session, with that session's tools and permissions,
+  and it returns the text plus the tool calls it made. Each call runs one turn; to run several at once,
+  make several calls (a function body can run them side by side).
+
+The core doesn't store anything or draw any UI itself. An *app*, such as the CLI or the browser bundle,
+chooses a storage backend and a frontend when it starts a machine.
 
 ### Plugins
 
-Install and try out the plugins as you please. Some, like providers, are loaded when needed, so you don't need to add them.
+Everything else is a plugin. You don't need to install them in advance: ask for one in conversation and
+matbot offers to install it. Provider plugins are loaded automatically when a profile names them.
 
-Each plugin's **disposition** (`matbotDisposition` in its package.json) says what it is for; the loader
-ignores it. **Runs on** is its declared runtime, and **Needs** the plugins it depends on, which it installs
-with itself. The `plugin` tool's `list` action reports what each loaded plugin contributes.
+If you're not sure where to begin, these make a good first set: `workspace` (files the model can read and
+write), `frontend/web` (a browser UI), `sessions` (list and reopen saved conversations) and `skills`
+(reusable instructions the model can look up when it needs them).
+
+Each plugin is labelled with a **disposition**. *Standard* plugins need nothing extra, cost nothing until
+you configure them, and carry no documented security risk. *Optional* plugins are for when you want that
+feature, and some have a cost or a risk. *Examples* show how something could be built, but aren't meant
+for real use as they are. **Runs on** says whether it works in Node, the
+browser or both, and **Needs** lists the plugins it brings with it. Once matbot is running, the `plugin`
+tool's `list` action shows what each loaded plugin contributes.
 
 <!-- plugin-table:start (generated by scripts/plugin-table.mjs from each package.json) -->
 **Standard** — Needs nothing beyond its runtime, weighs nothing until configured, and is not a documented security hazard.
@@ -196,26 +281,30 @@ with itself. The `plugin` tool's `list` action reports what each loaded plugin c
 | [`whoami`](plugins/whoami) | browser, node |  | Report the security principal that originated the current operation (`whoami`). |
 <!-- plugin-table:end -->
 
-The built-in `plugin` and `provider` tools (add/remove/reload plugins, manage LLM profiles) are always
-loaded — see [Core](#core) above.
+The built-in `plugin` and `provider` tools (add, remove and reload plugins; manage LLM profiles) are
+always loaded. See [Built into the core](#built-into-the-core) above.
 
-### Recommended for more secure operation
+---
 
-None of these is loaded by default, because none is needed to run matbot. Each one narrows what a
-model can get wrong, or get away with:
+## Staying safe
 
-| Plugin | Why |
+A fresh matbot loads very little, and its safety features are plugins too. That can seem backwards, so
+here is the reasoning: none of these is needed to *run* matbot, and each one has a cost or only matters
+once you use certain other plugins. What each does is narrow what a model can get wrong, or get away
+with. If you are doing anything beyond experimenting, load them.
+
+| Plugin | What it protects against |
 |---|---|
-| `json-validation` | Refuses a tool call whose params do not match the tool's schema — a wrong type, a missing field, a value outside its set — before the tool runs, and tells the model what to fix. Node and browser |
-| `ts-validation` | The same check against the tool's TypeScript contract, which is stricter than its schema: it also refuses a property the contract does not declare, so `session_id` mis-sent for `sessionId` is a reported mistake rather than a call the tool reads as "no session given". Loads beside `json-validation`; a call either refuses is refused. Node only, and installs `tool-types` itself |
-| `tool-types` (or `caching-tool-types`) | Types the code `function-tools` and `skill-compiler` generate, and refuses what it must not do before it runs: casts that hide a wrong shape, globals and modules the runner withholds, and reaching past the runner (`ESCAPE-GATE`) |
-| `gate-fs-node` | A body granted `node:fs` can otherwise read and write every file the matbot process can, the `.env` vault and `.data` included. This puts each path it names to the permission gate, reading, writing and changing permissions separately. Node only; needs `function-runner-node` |
-| `function-runner-node` | Runs `tool_function` bodies: bounds their run time, withholds `process` and friends, puts every `import(…)`, `fetch` and `WebSocket` to a permission gate, and refuses code built from a string. Without it a body runs unbounded and ungated. One implementation of the `FunctionRunner` seam: a runner that runs each body in a child process is a more secure one, not currently part of this repo |
+| `json-validation` | A tool call whose parameters don't match the tool's schema (a wrong type, a missing field, a value outside the allowed set). The call is refused before the tool runs, and the model is told what to fix. Node and browser |
+| `ts-validation` | The same check against the tool's TypeScript contract, which is stricter than its schema. It also refuses a property the contract doesn't declare, so `session_id` sent instead of `sessionId` becomes a reported mistake, rather than a call the tool reads as "no session given". Loads beside `json-validation`; if either refuses a call, it is refused. Node only, and brings `tool-types` with it |
+| `tool-types` (or `caching-tool-types`) | Type-checks the code that `function-tools` and `skills_compiler` generate, and refuses code that tries what it mustn't before it runs: casts that hide a wrong shape, globals and modules the runner withholds, and attempts to reach past the runner (`ESCAPE-GATE`) |
+| `gate-fs-node` | Without it, a function body allowed to use `node:fs` can read and write every file the matbot process can, including the `.env` vault and `.data`. This puts each path it touches to the permission gate, asking separately about reading, writing and changing permissions. Node only; needs `function-runner-node` |
+| `function-runner-node` | Runs `tool_function` bodies in a controlled way: it limits their running time, withholds `process` and similar globals, sends every `import(…)`, `fetch` and `WebSocket` to a permission gate, and refuses code built from a string. Without it a body runs with no limits and nothing gated. It is one implementation of the `FunctionRunner` seam; a runner that runs each body in a separate process would be more secure, and isn't currently part of this repo |
 
-`tool-types` and `function-runner-node` matter only where model-written code runs — in practice, with
-`function-tools` loaded, which is the route by which model-written text runs as code without a plugin
-install. Without `function-tools` there is no body to run, and `tool-types` is then only what
-`ts-validation` checks against.
+`tool-types` and `function-runner-node` only matter where model-written code runs. In practice that means
+when `function-tools` is loaded, because that is how text the model writes becomes code that runs without
+a plugin install. Without `function-tools` there is no function body to run, and `tool-types` is then
+just what `ts-validation` checks against.
 
 ```yaml
 plugins:
@@ -225,122 +314,130 @@ plugins:
   - '@matatbread/matbot-function-runner-node'   # Node; only meaningful with function-tools
 ```
 
-**Shells deserve a decision of their own.** `bash` is inherently insecure: it runs as matbot's user,
-with nothing gated about what a command does, including rewriting the stored gate answers.
-`docker-bash` is safer but not safe. It keeps the project read-only and the gate answers out of reach,
-but what it protects depends on the Docker installation underneath it (rootful Docker makes matbot's
-user root-equivalent on the host). As shipped, its container also reaches the network and the host,
-runs as root inside, and has no resource limits. See [SECURITY.md](docs/SECURITY.md#shells).
+### Shells deserve a decision of their own
 
-**Permission gates start closed, and the user decides what opens them.** A privileged act (installing
-a plugin, reaching an origin, a function importing a module) asks a human, and is refused when nobody can
-be asked. What model-written code may do beyond that is what a user has permitted: each "Always allow…"
-answer widens it from then on, for every route including background jobs and the HTTP tool endpoint, and
-"Always deny" refuses that exact act from then on without asking. To forbid something more broadly,
-don't load the plugin that does it, or see
-[SECURITY.md](docs/SECURITY.md#what-an-answer-can-change) for the other ways.
+`bash` is inherently insecure. It runs as matbot's own user, and nothing gates what a command does,
+including rewriting your stored permission answers.
 
-**These are one strategy, not the only one.** Everything is a plugin, so each of these is a choice
-an installation can replace — by hand, or by asking the model to write the replacement. The node
-runner, for instance, runs bodies in matbot's own process and stops a body reaching past the gates,
-but cannot stop code written to interfere with matbot; a `FunctionRunner` that runs each body in a
-child process, or a context of its own, is a different strategy behind the same seam, and needs no
-change anywhere else. [SECURITY.md](docs/SECURITY.md) says what each of these does and does not
-cover, which is what a replacement would be measured against.
+`docker-bash` is safer, but not safe. It keeps the project read-only and the permission answers out of
+reach, but what it protects depends on the Docker installation underneath it: rootful Docker makes
+matbot's user equivalent to root on the host. As shipped, its container can also reach the network and
+the host, runs as root inside, and has no resource limits. See [SECURITY.md](docs/SECURITY.md#shells).
+
+### Permissions start closed, and you decide what opens them
+
+A privileged action (installing a plugin, contacting a new web origin, a function importing a module)
+asks you, and is refused if nobody can be asked. What model-written code may do beyond that is exactly
+what you have allowed. Each "Always allow…" answer widens it from then on, for every way into matbot,
+including background jobs and the HTTP tool endpoint. "Always deny" refuses that exact action from then
+on without asking. To forbid something more broadly, don't load the plugin that does it, or see
+[SECURITY.md](docs/SECURITY.md#what-an-answer-can-change) for the other options.
+
+### These are one strategy, not the only one
+
+Because everything is a plugin, each of these is a choice your installation can replace, by hand or by
+asking the model to write the replacement. The Node function runner, for example, runs bodies inside
+matbot's own process. It stops a body reaching past the gates, but it can't stop code written
+deliberately to interfere with matbot. A `FunctionRunner` that runs each body in a separate process is a
+different strategy behind the same seam, and nothing else would need to change.
+[SECURITY.md](docs/SECURITY.md) says what each of these covers and what it doesn't, which is what a
+replacement would be measured against.
 
 ---
 
 ## The browser build
 
-The browser build deserves its own section because it's not a cut-down version — it's a
-deliberate deployment target.
+The browser build gets its own section because it isn't a cut-down version. It is a deployment target
+in its own right.
 
-matbot's platform-neutral core and browser-safe plugins are type-stripped and bundled
-into a single `matbot.html`. It runs entirely in-page: no server, no CORS proxy, no
-service worker. The same web UI used by the Node web frontend is reused here, with an
-in-process transport instead of HTTP+SSE.
+matbot's platform-neutral core and its browser-safe plugins are bundled into a single `matbot.html`,
+with the TypeScript types stripped out. It runs entirely inside the page: no server, no CORS proxy, no
+service worker. It uses the same web UI as the Node web frontend, talking to the runtime directly in the
+page instead of over HTTP.
 
-**What the browser build gives you:**
-- **Zero install** — open a URL, bring an API key, start working
-- **Sandboxed by default** — browser security restrictions limit blast radius if your LLM goes rogue
-- **Persistent** — sessions, skills, provider config, and workspace files survive page reloads
-- **Portable** — loadable from a `file://` URL or any static host
+**What it gives you:**
+- **Zero install.** Open a URL, bring an API key, start working.
+- **Sandboxed by default.** The browser's security restrictions limit the damage if your LLM goes rogue.
+- **Persistence.** Sessions, skills, provider settings and workspace files survive page reloads.
+- **Portability.** It loads from a `file://` URL or any static web host.
 
-**What it doesn't have (since they require Node specific interfaces):**
-- Bash / Docker execution
+**What it doesn't have** (each needs something only Node provides):
+- Bash or Docker execution
 - Stdio MCP servers
 - SQLite storage
 
-For evaluating or just basic personal use, the browser build is the right starting point.
+For trying matbot out, or for basic personal use, the browser build is the best place to start.
+[WEB-BUNDLE.md](docs/WEB-BUNDLE.md) explains how it works.
 
 ---
 
 ## Composing tools in code
 
-> **LLMs are better at writing code than running it.**
+> **LLMs are better at writing code than at running it.**
 
-A long chain of one-at-a-time tool calls is where models drift: every round-trip is a chance to lose
-the thread, and the orchestration gets re-derived from scratch each turn. Writing a *single function*
-that calls those same tools is something models do far more reliably — so matbot lets them do exactly
-that, and leans hard on dynamically-generated TypeScript types to keep them honest.
+A long chain of one-at-a-time tool calls is where models drift. Every round trip is a chance to lose the
+thread, and the plan is worked out again from scratch on every turn. Writing *one function* that calls
+the same tools is something models do far more reliably. So matbot lets them do exactly that, and uses
+generated TypeScript types to keep them honest.
 
-**The type surface is live.** The [`tool-types`](plugins/tool-types/README.md)
-plugin derives a `.d.ts` of every *currently-loaded* tool from its declared contract — inputs **and**
-results. Multi-action tools become overload sets, so `await tool.workspace_action({ action: 'read', name })`
-narrows to the exact result type for that action. The model isn't guessing what a call returns; it's
-reading it off the types.
+**The types always match what is loaded.** The [`tool-types`](plugins/tool-types/README.md) plugin
+produces a `.d.ts` for every tool loaded *right now*, from each tool's declared contract, covering both
+inputs and results. A tool with several actions becomes a set of overloads, so
+`await tool.workspace_action({ action: 'read', name })` has exactly the result type of the `read` action.
+The model doesn't have to guess what a call returns; it reads it from the types.
 
-**The model writes functions that compose tools.** With `function-tools`, the model authors a
-TypeScript function that calls several tools in one pass — `tool_function` with `define` persists it as
-a new named tool (reusable next turn), `lambda` runs it once. There's no build step: the TypeScript is
-erased at runtime by the host's stripper, exactly as matbot's own plugins are.
+**The model writes functions that combine tools.** With `function-tools`, the model writes a TypeScript
+function that calls several tools in one pass. `tool_function` with `define` saves it as a new named tool
+it can reuse later; `lambda` runs it once. There's no build step: the types are stripped at run time,
+just as they are for matbot's own plugins.
 
-**Procedures compile to code.** `skill-compiler` turns a written-out markdown procedure (a *skill*)
-into an executable TypeScript tool plugin — a fuzzy prose playbook becomes a deterministic,
-re-runnable tool.
+**Procedures compile into code.** `skills_compiler` turns a procedure written out in markdown (a
+*skill*) into a TypeScript tool plugin. A loosely worded playbook becomes a tool that does the same thing
+the same way every time.
 
-**Hallucinated shapes can't reach runtime.** Every piece of generated code is graded by a real
-TypeScript compiler running in a worker thread — including a *cast gate* that rejects `as any` /
-`as unknown as T` escape hatches exactly like type errors, because a cast is the one hole a made-up
-shape could slip through. Diagnostics are annotated and handed back to the model to repair. A tool
-that type-checks is a tool whose calls resolve to the shapes the model expected.
+**Made-up shapes can't reach run time.** Every piece of generated code is checked by a real TypeScript
+compiler running in a worker thread. That includes a *cast gate*, which rejects `as any` and
+`as unknown as T` exactly like type errors, because a cast is the one hole an invented shape could slip
+through. Errors are annotated and handed back to the model to fix. A tool that type-checks is one whose
+calls return the shapes the model expected.
 
-> **Bonus feature: much lower cost**
-Tools created by `tool_function` and `skill_compiler` are MUCH more efficient in terms of tokens because
-- The cost of generating the code is done once, up-front, and re-used for free. Even if a tool uses a
-`single_turn` tool for LLM classification or summarization, it does so in a low-context, low cost environment.
-The same holds when it hands a step to an agent with tools (`tools: true`), or fans several out at once
-from a function body: each one starts from just the context the code gives it, not the whole conversation.
-Your compiled skills and functional tools don't have to be dumb!
-- Tools which render large volumes of data and aggregate it for presentation to another tool
-_doesn't require that the LLM tokenises all your data_. This is huge win when your tools are
-orchestrating work based on external data sources, especially repeatedly.
+> **Bonus: much lower cost**
+>
+> Tools made by `tool_function` and `skills_compiler` use far fewer tokens:
+> - The cost of writing the code is paid once, up front, and every later run is free. Even when such a
+>   tool uses `single_turn` to have a model classify or summarise something, that call starts from just
+>   the context the code gives it, not the whole conversation. The same goes for handing a step to an
+>   agent with tools (`tools: true`), or running several of them at once from a function body. Compiled
+>   skills and function tools don't have to be dumb.
+> - When a tool gathers a large amount of data and passes it to another tool for processing, *the model
+>   never has to read that data*. That is a big saving when tools work over external data sources,
+>   especially repeatedly.
 
-The payoff: fewer round-trips, deterministic re-runs, and the model's discretion over things it can't
-actually know — a tool's return shape, a required parameter — compiled away instead of re-guessed every
-turn.
+The payoff is fewer round trips, the same result on every run, and the things the model can't actually
+know (what a tool returns, which parameter is required) settled once in code instead of guessed again on
+every turn.
 
 ---
 
 ## Writing a plugin
 
-The plugin API is a TypeScript interface. A minimal tool plugin — declaring its **typed call
-contract** so the tool is type-safe end to end:
+A plugin is an npm package whose entry module exports a constant called `plugin`. Here is a complete
+one, which gives the model a `hello` tool:
 
 ```ts
 import type { MatbotPluginSpec, Tool, ToolContract, ToolResultOf } from '@matatbread/matbot-plugin-api';
 import { PLUGIN_API_VERSION } from '@matatbread/matbot-plugin-api';
 
-// The single source of truth for what `hello` accepts and returns. Augment ToolContracts
-// exactly as you would MarkerData / MatbotServices — keyed by the tool's name.
+// The one place that says what `hello` accepts and returns. You add it to matbot's ToolContracts
+// interface, keyed by the tool's name, the same way you'd add to MarkerData or MatbotServices.
 declare module '@matatbread/matbot-plugin-api' {
   interface ToolContracts {
     hello: ToolContract<string, { name: string }>;   // ToolContract<Result, Params>
   }
 }
 
-// Binding `Tool<ToolResultOf<'hello'>>` ties the executor to that contract: the compiler now
-// checks every `result` you yield against it, so the tool and its declared type can't drift.
+// Typing the tool as `Tool<ToolResultOf<'hello'>>` ties it to that contract: the compiler now checks
+// every `result` you yield against it, so the tool and its declared type can't drift apart.
 const myTool: Tool<ToolResultOf<'hello'>> = {
   name: 'hello',
   description: 'Greet someone.',
@@ -363,72 +460,86 @@ export const plugin: MatbotPluginSpec = {
 };
 ```
 
-That one augmentation pays off everywhere: callers recover the concrete result from `invokeTool` +
-`toolResult` instead of `unknown`, and the typed `tool` proxy that [code-composed tools](#composing-tools-in-code)
-call knows exactly what `hello` returns. Multi-action tools register a **union of arms** — one
-`ToolContract<Result, Params>` per action — so the result narrows by the params passed; see
-[TOOLS.md](docs/TOOLS.md#typed-results-toolcontracts) for that pattern.
+There are three parts:
 
-Add it to your config — or just tell the LLM:
+1. **The contract** (`declare module …`) says what the tool takes and returns. Declaring it once pays
+   off everywhere: code that calls `hello` gets back a `string` rather than `unknown`, the typed `tool`
+   object that [code-composed tools](#composing-tools-in-code) use knows the result type, and (with
+   `tool-types` loaded) the model is shown the contract in the tool's description.
+2. **The tool** has a name, a description for the model, a JSON schema for its input, and an `execute`
+   function. `execute` is an async generator: it can `yield` progress and output as it goes, and finishes
+   by yielding a `result`.
+3. **The `plugin` export** lists what the plugin contributes. Here it's one tool; it could also be a
+   provider, a storage backend, hooks, or a `setup()` function that registers services for other plugins.
+
+A tool with several actions declares one `ToolContract<Result, Params>` per action, and the result type
+follows from the parameters passed. [TOOLS.md](docs/TOOLS.md#typed-results-toolcontracts) shows how.
+
+To try it, put it in a package, add it to your config, or just tell the model:
 
 ```
 Add the local plugin called my-plugin
 ```
 
-Plugins can provide tools, frontends, LLM adapters, storage backends, knowledge indexes,
-hooks, or entirely new concepts (memory systems, LLM routing, background cognition — all
-shipped as first-party plugins in this repo).
+[DEVELOPING.md](docs/DEVELOPING.md) walks through this from an empty directory to a working, reloadable
+plugin. Plugins can add tools, frontends, LLM adapters, storage backends, knowledge indexes, hooks, or
+entirely new ideas: memory systems, LLM routing and background cognition all ship as plugins in this repo.
 
 ---
 
 ## More about matbot
 
-The documentation, by what you are doing. Every page is in [docs/](docs) unless it says otherwise.
+**New here?** A good order to read in: this page, then [The ideas behind matbot](docs/IDEAS.md), then
+[GETTING-STARTED](docs/GETTING-STARTED.md). If you want to build something, go on to
+[ARCHITECTURE](docs/ARCHITECTURE.md) and [DEVELOPING](docs/DEVELOPING.md).
+
+All pages are in [docs/](docs) unless they say otherwise.
 
 **Using matbot**
 
 | Page | What's in it |
 |---|---|
-| [GETTING-STARTED](docs/GETTING-STARTED.md) | Installation, the CLI, `matbot.yaml`, worked examples |
-| [SECURITY](docs/SECURITY.md) | The threat model: what the permission gates protect, against whom, what remains open, how to deploy |
-| [DEFAULT-GATE](docs/DEFAULT-GATE.md) | The default permission policy: who is asked, how answers are stored and scoped |
-| [WEB-BUNDLE](docs/WEB-BUNDLE.md) | matbot in one HTML file, with no server: setup, storage, and how the bundle is built |
+| [GETTING-STARTED](docs/GETTING-STARTED.md) | A guided first run, then `matbot.yaml`, the CLI and worked examples |
+| [SECURITY](docs/SECURITY.md) | The threat model: what the permission gates protect, against whom, what remains open, and how to deploy |
+| [DEFAULT-GATE](docs/DEFAULT-GATE.md) | The default permission policy: who is asked, and how answers are stored and scoped |
+| [WEB-BUNDLE](docs/WEB-BUNDLE.md) | matbot in one HTML file with no server: setup, storage, and how the bundle is built |
 | [PER-USER-PLUGINS](docs/PER-USER-PLUGINS.md) | Serving several people: a process each, or one process that gates and partitions per user |
-| [UPGRADING](docs/UPGRADING.md) | What to run before moving an installation to a new version |
+| [UPGRADING](docs/UPGRADING.md) | What to do before moving an installation to a new version |
 
 **Extending matbot (writing a plugin)**
 
 | Page | What's in it |
 |---|---|
-| [DEVELOPING](docs/DEVELOPING.md) | Start here: the plugin contract, loading plugins, augmenting the open registries |
-| [TOOLS](docs/TOOLS.md) | Writing a tool: contracts, typed results, gates, prompting the user |
+| [DEVELOPING](docs/DEVELOPING.md) | Start here: your first plugin step by step, then the plugin contract, loading, and the open registries |
+| [TOOLS](docs/TOOLS.md) | Writing a tool: contracts, typed results, errors, permission gates, asking the user |
 | [PROVIDERS](docs/PROVIDERS.md) | Writing an LLM adapter |
 | [STORAGE](docs/STORAGE.md) | Writing a storage backend |
 | [FRONTENDS](docs/FRONTENDS.md) | Writing a frontend |
-| [SSE-CLIENTS](docs/SSE-CLIENTS.md) | Writing a UI client for the web frontend's streams |
-| [HOOKS](docs/HOOKS.md) | The hook channels, and markers |
-| [SERVICES](docs/SERVICES.md) | Offering and using services, notifications, the knowledge index |
+| [SSE-CLIENTS](docs/SSE-CLIENTS.md) | Writing a UI client for the web frontend's event streams |
+| [HOOKS](docs/HOOKS.md) | Stepping into a turn with hooks, and attaching markers |
+| [SERVICES](docs/SERVICES.md) | What a plugin is given, offering and using services, settings, notifications, the knowledge index |
 | [MEDIA](docs/MEDIA.md) | How images, PDFs and audio reach a model |
 
 **Embedding matbot in your own program**
 
 | Page | What's in it |
 |---|---|
-| [EMBEDDING](docs/EMBEDDING.md) | Standing a machine up from `core` and a host package |
+| [EMBEDDING](docs/EMBEDDING.md) | Building a machine from `core` and a host package, step by step |
 | [host-node](host-node/README.md), [host-web](host-web/README.md) | What each host package offers |
-| [duplicate-singletons](docs/duplicate-singletons.md) | Why two copies of `plugin-api` break a machine, and how to find them |
-| [examples/](examples) | Small programs using matbot as a dependency |
+| [duplicate-singletons](docs/duplicate-singletons.md) | Why two copies of `plugin-api` can break a machine, and how to find them |
+| [examples/](examples) | Small programs that use matbot as a dependency |
 
-**Design** — why matbot is the way it is
+**Design**: why matbot is the way it is
 
 | Page | What's in it |
 |---|---|
+| [IDEAS](docs/IDEAS.md) | The ideas behind matbot, in plain terms: start here |
+| [ARCHITECTURE](docs/ARCHITECTURE.md) | A visual tour of the core, the plugin seams, and a turn |
+| [docs/design/](docs/design) | The detailed reasoning behind each rule, one page per subsystem |
 | [CLAUDE.md](CLAUDE.md) | The hard rules, for anyone (human or AI) changing the code |
-| [docs/design/](docs/design) | The reasoning behind each rule, one page per subsystem |
-| [ARCHITECTURE](docs/ARCHITECTURE.md) | A visual tour of the core, the plugin seams and a turn |
 | [RELEASING](docs/RELEASING.md) | Versioning and publishing |
 
-**Reference** — generated from the code
+**Reference**: generated from the code
 
 | Page | What's in it |
 |---|---|
@@ -437,7 +548,7 @@ The documentation, by what you are doing. Every page is in [docs/](docs) unless 
 | [API-REFERENCE](docs/API-REFERENCE.md) | Every export of `plugin-api`, `core` and the host packages |
 | [CHANGELOG](CHANGELOG.md) | What changed in each release |
 
-**Background** — ideas and history
+**Background**: ideas and history
 
 | Page | What's in it |
 |---|---|
@@ -451,7 +562,8 @@ The documentation, by what you are doing. Every page is in [docs/](docs) unless 
 
 - Node 24.12+
 - pnpm 10+ (only to run from source; a project install uses npm)
-- An LLM API key (Anthropic, OpenAI-compatible, Google Gemini, DeepSeek, Ollama, …)
+- An LLM API key (Anthropic, OpenAI-compatible, Google Gemini, DeepSeek, Ollama, …), or the keyless
+  `customer-services` or WebLLM providers to try things out
 
 ---
 

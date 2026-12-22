@@ -1,6 +1,6 @@
 # Accounting and failures
 
-`CLAUDE.md` keeps the short form of these rules.
+How matbot records what each model call cost and on whose behalf, and how a failure is reported so that whoever asked can decide whether to try again. For the practical side, see [Writing a tool](../TOOLS.md#when-things-go-wrong). [CLAUDE.md](../../CLAUDE.md) states these rules in short; this page explains them.
 
 ## Accounting
 

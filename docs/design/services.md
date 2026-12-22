@@ -1,6 +1,6 @@
 # Services
 
-Moved unchanged from `CLAUDE.md`, which keeps the short form of these rules.
+How plugins offer services to one another, how a service can be swapped while matbot runs, and how a session is written safely from outside its turns. For using services, see [SERVICES.md](../SERVICES.md). [CLAUDE.md](../../CLAUDE.md) states these rules in short; this page explains them.
 
 ## Open-registry augmentation
 

@@ -1,7 +1,25 @@
 # Writing a storage backend plugin
 
-For plugin authors writing a storage backend. The plugin contract is in [DEVELOPING.md](DEVELOPING.md); the design is [design/storage.md](design/storage.md).
+A storage backend decides where matbot keeps everything it saves: conversations, plugin settings,
+skills, files. The CLI uses the filesystem by default, the browser build uses IndexedDB and the browser's
+private file system, and plugins offer SQLite and Google Drive. You'd write a new backend to keep matbot's
+data somewhere else, such as a database you already run.
 
+A backend provides two things:
+
+- **Stores**: named collections of JSON documents (one for sessions, one for each plugin's settings, and
+  so on), each with get, set, compare-and-swap, delete and query.
+- **A file store**: for files the model or the user works with, including attachments.
+
+The rest of matbot only ever sees those two interfaces, so a backend can be swapped while matbot runs and
+nothing else needs to notice.
+
+This page is for plugin authors. The plugin contract is in [DEVELOPING.md](DEVELOPING.md); the design is
+in [design/storage.md](design/storage.md).
+
+---
+
+## Step 1: The backend and its plugin
 
 ```ts
 import type { MatbotPluginSpec, StorageBackend, Store, FileStore } from '@matatbread/matbot-plugin-api';
@@ -30,17 +48,30 @@ export const plugin: MatbotPluginSpec = {
 };
 ```
 
-When listed in `matbot.yaml`, `open()` is called before any `setup()` runs. When
-hot-loaded at runtime, `setup()` calls `register('StorageBackend', backend)`, which
-transparently re-targets all existing `Store` and `FileStore` proxy references.
+## Step 2: Understand the two ways it is loaded
 
-**Your `FileStore` holds attachments too.** An attachment is a file in the namespace `session-media`, so
-there is no second interface: persist the `opts` you are handed (`sessionId`, `messageId`, `namespace`,
-`allowed`) and report them, so `query` can find a session's files by `sessionId`. The one thing to get right is that `put(name, …)` and `put(undefined, …)` are
-different operations — a named put is addressable and upserts, an anonymous one mints a fresh id — and
-media always takes the anonymous path. See [MEDIA.md](MEDIA.md).
+A backend can arrive at two different moments, which is why the plugin has both `open()` and `setup()`:
 
-## `Store<T>` interface
+- **Listed in `matbot.yaml`:** matbot calls `open()` *before any plugin's `setup()` runs*, so that every
+  plugin starts on your backend from the beginning.
+- **Added while matbot runs:** there is no "before" any more, so `setup()` opens the backend itself and
+  calls `register('StorageBackend', backend)`. Every existing `Store` and `FileStore` reference other
+  plugins hold is a proxy, so they all switch to your backend at once, without noticing.
+
+The `instanceof` check in `setup()` avoids opening a second copy when `open()` already ran.
+
+## Step 3: The file store, attachments included
+
+**Your `FileStore` holds attachments too.** An attachment is just a file in the `session-media`
+namespace, so there is no second interface to write. Save the `opts` you are given (`sessionId`,
+`messageId`, `namespace`, `allowed`) and report them back, so that `query` can find a session's files by
+`sessionId`.
+
+The one thing to get right: `put(name, …)` and `put(undefined, …)` are different operations. A named
+put can be addressed by name and replaces what was there. An anonymous put creates a new file with a
+fresh id. Media always uses the anonymous form. See [MEDIA.md](MEDIA.md).
+
+## Step 4: The `Store<T>` interface
 
 ```ts
 interface Store<T extends { id: string; version: string }> {
@@ -52,45 +83,85 @@ interface Store<T extends { id: string; version: string }> {
 }
 ```
 
-A failure that may clear on its own (the medium is busy or unreachable) should be thrown as
-`withFailure(e, 'unavailable')`, and one the caller may not do as `denied`. The runner passes the class on
-in the turn's `error`, so a person or a model can decide whether to send it again; it never retries for
-them. `storage-sqlite` classifies `SQLITE_BUSY` this way, in one wrapper rather than at every statement.
+### Compare-and-swap
 
-All writes are compare-and-swap where concurrent updates are possible — `cas(id, expectedVersion,
-next)`, never a bare `set`. The **one place CAS is not sufficient** is a session with a turn in
-flight: the runner commits its own in-memory copy with an unconditional `set`, so it clobbers a
-correct CAS without ever comparing versions. A live session's document belongs to the runner; write
-it from a hook, a UI route or a background job only through `SessionRunner.write`, which runs the write
-between that session's turns (see [Persisting work computed after a turn](HOOKS.md#persisting-work-computed-after-a-turn)).
+Every document has a `version`. `cas(id, expectedVersion, next)` writes only if the document is still at
+the version the caller read, and reports a conflict otherwise. Anything that might be written by two
+parties at once must be written with `cas`, never a bare `set`, so that one write can't silently undo
+another.
 
-`StoreQuery` is a deliberately minimal grammar designed to translate to a real backend (SQL
-`WHERE`, Elasticsearch `bool`, Mongo `find`, IndexedDB cursor) rather than be interpreted by an
-embedded engine: a closed `Filter` AST (a union discriminated by `op` — `eq/neq/lt/lte/gt/gte`,
-`in/nin`, `exists`, `stringContains`, `stringStartsWith`, `stringMatches`, `arrayContains`, composed with `and/or/not`), `sort`,
-`limit`, and an opaque `cursor`. The cursor is **self-contained** — it carries the query, sort,
-page size, and position, so a caller pages by sending only a previous result's `cursor` back; this
-is what makes consecutive pages a disjoint cover (each page re-applies the same sort, so the total
-order never shifts under you). A present `cursor` means more pages follow; an absent one means done.
-**`limit: 0` is the count form** and every backend must honour it: run the filter, report `total`,
-materialise no document and issue no cursor (a zero-length page never advances the offset, so a
-cursor would page forever on the same empty slice). It is a page size of zero rather than a separate
-`count` flag because that is already what the word means in a native query too — fetch no rows,
-report how many there were — so a pushdown backend compiles it to `SELECT COUNT(*)` and an
-in-memory one gets it for free from `executeQuery`. Comparisons are type-strict; null and absent are a single
-"missing" state queried only via `exists`. The in-memory reference evaluator (`executeQuery` in
-`@matatbread/matbot-plugin-api/storage-base`) compiles the AST to a composed-closure predicate; a backend may
-instead compile the same AST to its native query. **`@matatbread/matbot-storage-sqlite` is the worked
-example** (`plugins/storage/sqlite/src/query-sql.ts`): one `WHERE` fragment per `op`, `json_extract`
-for the field and `json_type` for its type, the field path *bound* rather than interpolated, and
-`limit: 0` compiled to `SELECT COUNT(*)`. Write that compiler against a conformance corpus — the same
-queries run through both backends, asserting the same documents in the same order
-(`apps/cli/test/query-sql-conformance.test.ts`) — because a native query language will disagree with
-the grammar by default at four points, each of which silently returns plausible rows: SQL's
-three-valued logic (`NOT NULL` is NULL, so a row *missing* the field is dropped from a negated
-predicate the grammar says it matches), the erasure of a JSON boolean to 0/1 by a value accessor
-(defeating type-strictness), NULL ordering being a property of the sort *direction* where the
-grammar's missing-last is a property of the *value*, and the `id` tiebreaker that makes the order
-total. Full-text and vector search are **not** part of
-`Store` — they live on `KnowledgeIndex`. See `Filter`, `StoreQuery`, and `StoreQueryError` in the
-API types (`plugin-api/src/store-query.ts`).
+There's **one place where `cas` isn't enough**: a session while a turn is running. The runner saves its
+own in-memory copy of the session with an unconditional `set`, which overwrites even a correct `cas`
+write without comparing versions. So a running session's document belongs to the runner. Write it from a
+hook, a UI route or a background job only through `SessionRunner.write`, which runs the write between
+that session's turns (see
+[Saving work you computed after a turn](HOOKS.md#saving-work-you-computed-after-a-turn)).
+
+### Reporting failures
+
+When a failure might clear up on its own (the medium is busy or unreachable), throw it as
+`withFailure(e, 'unavailable')`. When the caller isn't allowed to do what it asked, use `denied`. The
+runner passes the class on in the turn's `error`, so a person or a model can decide whether to try
+again; matbot never retries on their behalf. `storage-sqlite` classifies `SQLITE_BUSY` this way, in one
+wrapper rather than at every statement.
+
+## Step 5: Queries
+
+`StoreQuery` is a deliberately small query language. It is designed to be *translated* into a real
+backend's own queries (SQL `WHERE`, an Elasticsearch `bool`, a Mongo `find`, an IndexedDB cursor), rather
+than interpreted by an engine of matbot's own. You can do either:
+
+- **Evaluate it in memory.** `executeQuery` in `@matatbread/matbot-plugin-api/storage-base` is the
+  reference implementation. It compiles a query into a predicate and does everything below for you.
+- **Compile it to your backend's native queries**, so the database does the filtering. That is faster,
+  and harder to get exactly right.
+
+### What a query contains
+
+- **A filter**: a closed set of operations, distinguished by `op`: `eq`, `neq`, `lt`, `lte`, `gt`,
+  `gte`, `in`, `nin`, `exists`, `stringContains`, `stringStartsWith`, `stringMatches` and
+  `arrayContains`, combined with `and`, `or` and `not`.
+- **`sort`**, **`limit`**, and an opaque **`cursor`** for paging.
+
+Comparisons are type-strict: `1` doesn't equal `"1"`. `null` and an absent field are the same single
+"missing" state, and can only be tested with `exists`. Full-text and vector search are **not** part of
+`Store`; they belong to the `KnowledgeIndex`. See `Filter`, `StoreQuery` and `StoreQueryError` in the API
+types (`plugin-api/src/store-query.ts`).
+
+### Paging
+
+The cursor is **self-contained**: it carries the query, the sort, the page size and the position. A
+caller gets the next page by sending back only the previous result's `cursor`. Because each page applies
+the same sort again, the order can't shift between pages, so consecutive pages never overlap and never
+skip anything. A `cursor` in a result means there are more pages; no `cursor` means that was the last.
+
+### Counting: `limit: 0`
+
+**`limit: 0` asks for a count**, and every backend must support it: apply the filter, report `total`,
+return no documents and no cursor. (A cursor on an empty page would never move forward, and would page
+for ever over the same nothing.) It is a page size of zero rather than a separate `count` flag because
+that is already what it means in a native query: fetch no rows, say how many there were. So a backend
+that compiles queries turns it into `SELECT COUNT(*)`, and an in-memory one gets it for free from
+`executeQuery`.
+
+### Compiling queries for a real database
+
+**`@matatbread/matbot-storage-sqlite` is the worked example** (`plugins/storage/sqlite/src/query-sql.ts`).
+It generates one `WHERE` fragment per `op`, uses `json_extract` for the field and `json_type` for its
+type, *binds* the field path rather than pasting it into the SQL, and turns `limit: 0` into
+`SELECT COUNT(*)`.
+
+Write such a compiler against a **conformance suite**: the same queries run through both your backend
+and the in-memory one, checking that they return the same documents in the same order
+(`apps/cli/test/query-sql-conformance.test.ts` does this for SQLite). That matters because a native query
+language disagrees with the grammar, by default, in four places, and each one quietly returns plausible
+but wrong results:
+
+1. **SQL's three-valued logic.** `NOT NULL` is `NULL`, so a row *missing* the field is dropped from a
+   negated condition that the grammar says it matches.
+2. **Booleans turned into numbers.** A value accessor can turn a JSON boolean into 0 or 1, which defeats
+   type-strict comparison.
+3. **Where missing values sort.** In SQL, where `NULL`s go depends on the sort *direction*; in the
+   grammar, missing values always sort last.
+4. **Ties.** The grammar breaks ties by `id`, so the order is always complete. A native sort without that
+   tiebreaker can return equal rows in any order, and paging over them goes wrong.

@@ -1,11 +1,48 @@
 # Hooks and markers
 
-For plugin authors. The design is [design/hooks-and-triggers.md](design/hooks-and-triggers.md) and [design/turns.md](design/turns.md).
+A **hook** is code that steps in at a fixed point in a turn: before the model is called, before a tool
+runs, after the turn is saved, and so on. Hooks are how a plugin changes what happens in a conversation
+without being a tool the model has to choose to call. If you think of the model as the part that
+computes, hooks are the interrupts: something happens, and ordinary code runs in response, involving the
+model only if it decides to. (See [The ideas behind matbot](IDEAS.md#1-the-model-is-a-component-not-the-computer).)
+
+A **marker** is a note a plugin attaches to a session: a link, a status, a record of something that
+happened. Frontends can show markers and audits can read them, but the model never sees them.
+
+This page covers both, for plugin authors. The design is in
+[design/hooks-and-triggers.md](design/hooks-and-triggers.md) and [design/turns.md](design/turns.md).
+
+---
 
 ## Pipeline hooks
 
-Hooks intercept the turn pipeline. A handler that returns nothing is a pure observer.
-`priority` orders within a channel (lower first, default 50).
+### Where each hook fires
+
+Here is a turn, with the point at which each hook fires:
+
+```
+your message arrives
+  │
+  ├─ screen        once, before the first model call: add context, change the session, or stop the turn
+  │
+  ├─┬─ contribute  before every model call: adjust what is sent (never saved)
+  │ │
+  │ │  …the model replies, and asks for tools…
+  │ │
+  │ ├─ toolcall    before each tool runs: allow, reject, or abort
+  │ ├─ validate    as each tool starts: is the input acceptable? (on every route, not only the model's)
+  │ │    …the tool runs…
+  │ └─ toolresult  after each tool runs: redact or transform the result
+  │   (repeat while the model asks for tools)
+  │
+  └─ followup      after the turn is saved: queue another turn, or retract this one and redo it
+```
+
+### Registering a hook
+
+Register hooks from your plugin's `setup()` with `services.hooks.register(…)`. A handler that returns
+nothing is a pure observer: it watches without changing anything. When several hooks share a channel,
+`priority` sets the order (lower runs first; the default is 50).
 
 ```ts
 type Hook =
@@ -26,26 +63,32 @@ type Hook =
 | `followup` | After the turn commits | `resubmit` a robo turn (head-enqueued, runs next), `retractAndRerun` the turn just committed, and/or append durable `markers` |
 | `validate` | Before each tool runs, through **every** door (the model's path, `POST /tools/:name`, `invokeTool`) and on `tools.validate` | Return errors to refuse the call, `[]` to say it is valid, nothing for no opinion. Every `validate` hook is asked and any refusal refuses, so validators co-exist without referring to each other |
 
-**`validate` replaced the `ToolCallValidator` service**, removed in 0.5.0. A service key holds one value,
-so a second validator had to capture the first and delegate to it — depending on load order, and on the
-other plugin.
+**Why `validate` is a hook and not a service.** It replaced the `ToolCallValidator` service, removed in
+0.5.0. A service key holds one value, so a second validator had to capture the first and pass calls on
+to it, which made it depend on load order and on the other plugin. As a hook, every validator is asked
+and any refusal wins, so validators can sit side by side without knowing about each other.
 
-**`screen`'s `deferred` verdict** lets a hook race expensive work — a classifier — against
-generation instead of gating on it: return immediately, hand back a `DeferredScreen`, and the runner
-restarts the turn in-situ if the verdict fires before commit. A hook that would rather block until
-the verdict just returns `ephemeral` as usual. `triggers` does both: it waits up to its
-`classifierGraceMs` setting (0 unless set) and hands back a `deferred` for a slower verdict.
+**Racing a slow check: `screen`'s `deferred` verdict.** Some checks are slow (a classifier is a model
+call), and making every turn wait for one would make every turn slower. Instead, a `screen` hook can
+return immediately with a `DeferredScreen`, and let the model start answering. If the verdict arrives
+before the turn is saved and says something should change, the runner restarts the turn on the spot. A
+hook that would rather wait for its verdict just returns `ephemeral` as usual. `triggers` does both: it
+waits up to its `classifierGraceMs` setting (0 unless set), and hands back a `deferred` for anything
+slower.
 
-**`followup`'s `retractAndRerun`** is the inverse of `resubmit`: rather than appending a robo turn
-after the response, it *supersedes* it. The pump pops the committed turn back to (and excluding) the
-last user message, stashes the popped content in a durable retraction marker (LLM-elided, so a
-frontend can render it struck-through and a post-mortem can audit it), then re-runs that same user
-turn with `context` folded in ephemerally — or `durable` blocks folded onto the re-run's user
-message, for a correction that should outlive the redo. It is self-terminating by design: a
-well-formed trigger fires on a *curable* defect that the injected context dissolves on the redo, and
-`resubmitDepth` caps an ill-formed one.
+**Redoing a turn: `followup`'s `retractAndRerun`.** This is the opposite of `resubmit`. Rather than adding
+a new machine-written turn after the response, it *replaces* the response:
 
-Example — redact secrets from tool results:
+1. The pump removes the saved turn, back to (but not including) the last user message.
+2. It keeps what it removed in a retraction marker. The model never sees it, but a frontend can show it
+   struck through, and anyone reviewing the session later can see what happened.
+3. It runs the same user turn again, with `context` added for this run only, or with `durable` blocks
+   added to the user message, for a correction that should last beyond the redo.
+
+This is designed to stop by itself. A well-made trigger fires on a defect that the added context *fixes*,
+so the redo doesn't trigger it again. For a badly made one, `resubmitDepth` puts a cap on it.
+
+Example: redact secrets from tool results.
 
 ```ts
 services.hooks.register({
@@ -57,33 +100,34 @@ services.hooks.register({
 });
 ```
 
-**Authorship vs role.** A `followup` resubmission is machine-authored but carried as
-`role: 'user'` so the model responds to it. The per-block `origin?: 'robo'` on
-`MessageContent` records authorship for *presentation only* — it is never sent to the
-model.
+**Who wrote it, and who it is from.** A `followup` resubmission is written by the machine, but it is sent
+with `role: 'user'` so that the model responds to it. The per-block `origin?: 'robo'` on `MessageContent`
+records that it was machine-written, for *display only*; it is never sent to the model.
 
-### Persisting work computed after a turn
+### Saving work you computed after a turn
 
-The runner holds **one in-memory copy** of the session for the extent of a turn and commits it at
-every exit with an unconditional `store.set` (`end()`, `core/src/runner.ts`). So while a turn is in
-flight the runner *owns* the document, and any other writer of that session is clobberable —
-including one that compare-and-swaps, because the clobberer does not compare versions. Post-commit
-the pump is likewise the sole writer, which is what makes its own unconditional appends safe.
+This section is about a trap that is easy to fall into, and how to avoid it.
 
-That leaves a real question with two wrong answers. Say a plugin summarises a long conversation and
-wants the summary to live on the session as a marker; the summarisation is an LLM call, so it cannot
-be done inline without the user paying for it.
+While a turn runs, the runner holds **one in-memory copy** of the session, and when the turn ends it
+saves that copy with an unconditional `store.set` (`end()`, `core/src/runner.ts`). So during a turn the
+runner *owns* the session document, and anything else that writes to it can be overwritten. That
+includes a careful compare-and-swap write, because the runner's own save doesn't compare versions. After
+the turn is saved, the pump is likewise the only writer, which is what makes its own appends safe.
 
-- **Await it inside `followup`** and the pump blocks. The hold spans the *whole queue*
-  (`machineBusy` in `session-runner.ts`), so the user's next message waits on your summarisation.
-  Correct, and silently slow.
-- **Fire and forget from `followup`** and the write races the next turn's `end()` and loses.
+Now suppose a plugin summarises long conversations and wants to store the summary on the session as a
+marker. Summarising is a model call, so it can't happen inside the turn without the user waiting for it.
+There are two obvious ways to do it, and both are wrong:
+
+- **Wait for it inside `followup`**, and the pump stops until it's done. The hold covers the *whole
+  queue* (`machineBusy` in `session-runner.ts`), so the user's next message waits for your summary.
+  Correct, but silently slow.
+- **Start it from `followup` without waiting**, and its write races the next turn's save, and loses.
   Silently.
 
-The answer is neither: compute detached, then hand the *write* to the session's runner.
+The right way is to do the work on the side, then hand just the *write* to the session's runner.
 `services.run.write(sessionId, attempt, lost)` makes the runner the session's one writer: it runs
-`attempt` between that session's turns, in the order writes arrive, and no turn of the session starts
-until it has finished. Other sessions' turns do not delay it.
+`attempt` between that session's turns, in the order writes arrive, and no turn of that session starts
+until it has finished. Other sessions' turns aren't delayed.
 
 ```ts
 services.hooks.register({
@@ -105,9 +149,9 @@ once finished, whether or not it wrote; `lost` is logged if every attempt loses.
 `write` returns, and the returned `deferred` says whether it is waiting for a turn — which may be the
 caller's own, so never await `done` from inside a turn of that session.
 
-The latency objection does not transfer, because what is handed over is the *write*, not the work:
-the session's next turn waits for a store round-trip, not for an LLM call. Keep it that way. A slow
-`attempt` is the blocking `followup` again by another route.
+The delay problem doesn't come back, because what you hand over is the *write*, not the work: the
+session's next turn waits for one store round trip, not for a model call. Keep it that way. A slow
+`attempt` is the blocking `followup` all over again.
 
 Two practical notes:
 
@@ -125,9 +169,11 @@ belongs *on* the session.
 
 ## Markers
 
-A marker is an opaque annotation attached to a session — a cross-reference, a status, a
-link — that a frontend can render but the LLM never sees. Markers are persisted with the
-session, elided from provider submission, and preserved by compaction.
+A marker is a note attached to a session: a cross-reference, a status, a link. A frontend can show it,
+but the model never sees it. Markers are saved with the session, left out of what is sent to the model,
+and kept when a session is compacted.
+
+To define one, add its data shape to `MarkerData`, keyed by a creator name of your own:
 
 ```ts
 declare module '@matatbread/matbot-plugin-api' {

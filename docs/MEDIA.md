@@ -1,6 +1,16 @@
 # Media: submission, storage and delivery
 
-What **matbot core** implements when an image, PDF or audio clip has to reach a model, and what it
+Models can read images, PDFs and audio, and they reach a model in two ways. A **person attaches** one
+to a message (a screenshot dropped into the web UI, a photo sent to the Telegram bot). Or a **tool
+shows** one to the model (the workspace tool displaying a chart it found). This page explains how each
+travels: how it is submitted, where it is stored, how it is sent to the model, and how a UI gets the
+bytes back to display.
+
+The design follows from one rule: a conversation records *references* to media, never the media itself.
+That keeps sessions small, lets the same file be used many times, and means an attachment is just a file
+in the file store, which every storage backend already knows how to hold.
+
+In detail, this page covers what **matbot core** implements when an image, PDF or audio clip has to reach a model, and what it
 deliberately leaves to you. The first-party plugins are the worked examples, named throughout. None of them
 is privileged, and every one is a template for rolling your own. Why it is built this way is in
 [design/media.md](design/media.md).

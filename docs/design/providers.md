@@ -1,6 +1,6 @@
 # Providers
 
-Moved unchanged from `CLAUDE.md`, which keeps the short form of these rules.
+How provider profiles and aliases are modelled, and why Anthropic thinking blocks are stored exactly as they arrive. For writing an adapter, see [PROVIDERS.md](../PROVIDERS.md). [CLAUDE.md](../../CLAUDE.md) states these rules in short; this page explains them.
 
 ## Provider model
 

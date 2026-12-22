@@ -1,6 +1,6 @@
 # Architecture
 
-`CLAUDE.md` keeps the short form of these rules.
+Where each piece of code belongs and why, how plugins are found and loaded, and how a machine is assembled at startup. For a visual tour, see [ARCHITECTURE.md](../ARCHITECTURE.md). [CLAUDE.md](../../CLAUDE.md) states these rules in short; this page explains them.
 
 ### Package placement
 
