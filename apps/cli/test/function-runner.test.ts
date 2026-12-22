@@ -14,7 +14,9 @@ import { createVmFunctionRunner } from '@matatbread/matbot-function-runner-node'
 // loops, that the daemon's own loop never waits on it, and the abort wiring.
 
 const stripper = { strip: (s: string) => stripTypeScriptTypes(s) };
-const runner = createVmFunctionRunner(200);
+const runner = createVmFunctionRunner(2000);
+// Only for a body that must be stopped: under load a worker can miss 200ms of heartbeats while doing nothing wrong.
+const strict = createVmFunctionRunner(200);
 const LIMIT = /did not get back to its event loop/;
 
 function machineWith(tools: Tool[] = []): MatbotMachine {
@@ -41,7 +43,8 @@ async function last(events: AsyncIterable<ToolEvent>): Promise<ToolEvent | undef
 }
 
 const bounded = { TypeScriptStripper: stripper, FunctionRunner: runner };
-const lambda = (src: string) => buildAsyncFn(bounded, src, ['args']);
+const lambda = (src: string, host: CompileHost = bounded) => buildAsyncFn(host, src, ['args']);
+const strictly = { TypeScriptStripper: stripper, FunctionRunner: strict };
 
 function pingTool(): Tool & { calls: () => number } {
   let calls = 0;
@@ -67,7 +70,7 @@ for (const [where, src] of [
   ['after an await', '(args: {}): Promise<number> { await tool.ping({}); let d = 1; while (d > 0) { d = d; } return d; }'],
 ] as const) {
   test(`a loop that never yields ${where} is stopped at the limit, and the daemon never waits on it`, async () => {
-    const fn = await lambda(src);
+    const fn = await lambda(src, strictly);
     const started = Date.now();
     let ev: ToolEvent | undefined;
     const ticks = await ticksDuring((async () => { ev = await last(runFunction(machineWith([pingTool()]), ctxFor(), fn, [{}])); })());
@@ -84,13 +87,14 @@ test('a body keeps the globals it had, and its input is its own data', async () 
 });
 
 test('awaiting is not work: a call slower than the limit completes', async () => {
-  const ev = await last(runFunction(machineWith(), ctxFor(), await lambda("(args: {}): Promise<string> { await new Promise(r => setTimeout(r, 600)); return 'slow but fine'; }"), [{}]));
+  const second = { TypeScriptStripper: stripper, FunctionRunner: createVmFunctionRunner(1000) };
+  const ev = await last(runFunction(machineWith(), ctxFor(), await lambda("(args: {}): Promise<string> { await new Promise(r => setTimeout(r, 1500)); return 'slow but fine'; }", second), [{}]));
   assert.deepEqual(ev, { type: 'result', value: 'slow but fine' });
 });
 
 test('a package export is bounded too, being run in the worker', async () => {
   const spin = 'export function spin(args: {}): number { for (;;) {} }';
-  const spinning = await buildPackageFn(bounded, spin, parsePackage('P', spin));
+  const spinning = await buildPackageFn(strictly, spin, parsePackage('P', spin));
   assert.match(message(await last(runFunction(machineWith(), ctxFor(), exportFn(spinning, 'spin'), [{}]))), LIMIT);
 
   const ok = 'function double(n: number): number { return n * 2; }\nexport function twice(args: { n: number }): number { return double(args.n); }';
@@ -147,7 +151,8 @@ test('aborting ends the call, and stops the body with it', async () => {
   setTimeout(() => ac.abort(), 50);
   const started = Date.now();
   assert.match(message(await last(runFunction(machineWith([ping]), ctxFor(ac.signal), fn, [{}]))), /Cancelled/);
-  assert.ok(Date.now() - started < 1000, 'returned promptly after the abort');
+  // Unaborted it never returns, so the bound need only be finite.
+  assert.ok(Date.now() - started < 5000, 'returned promptly after the abort');
   const atAbort = ping.calls();
   await new Promise(r => setTimeout(r, 60));
   assert.equal(ping.calls(), atAbort, 'no tool was started after the abort');
@@ -170,7 +175,7 @@ test('a stopped run is logged, naming the tool, session, call and definition; an
   // that froze every session is found only by reading one session's activity spans.
   const warn = t.mock.method(console, 'warn', () => { /* captured */ });
   const src = '(args: {}): Promise<number> { let d = 1; while (d > 0) { d = d; } return d; }';
-  assert.match(message(await last(runFunction(machineWith(), ctxFor(), await lambda(src), [{}], { tool: 'tool_function lambda', source: src }))), LIMIT);
+  assert.match(message(await last(runFunction(machineWith(), ctxFor(), await lambda(src, strictly), [{}], { tool: 'tool_function lambda', source: src }))), LIMIT);
   assert.equal(warn.mock.callCount(), 1);
   const line = String(warn.mock.calls[0]?.arguments[0]);
   for (const part of ['[function-tools] stopped tool_function lambda', 'session s1', 'call c1', 'Stopped after', '(args: {}): Promise<number>']) {

@@ -9,6 +9,7 @@ import { createModuleWrapperRegistry, createVmFunctionRunner } from '@matatbread
 import * as realFs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { until } from './fixtures/until.ts';
 
 // Issue #114: a body's tool calls run under the calling turn's signal, and run to completion like any
 // promise whether or not the body awaited them. Stopping them when the body settled was tried and removed:
@@ -16,7 +17,7 @@ import * as path from 'node:path';
 // signal of its own; only an ABANDONED body (its caller stopped reading) has its later calls refused.
 
 const stripper = { strip: (s: string) => stripTypeScriptTypes(s) };
-const runner = createVmFunctionRunner(200);
+const runner = createVmFunctionRunner(2000);
 const lambda = (src: string) => buildAsyncFn({ TypeScriptStripper: stripper, FunctionRunner: runner }, src, ['args']);
 
 function machineWith(tools: Tool[]): MatbotMachine {
@@ -63,8 +64,11 @@ const failing: Tool = {
   executor: { async *execute() { await new Promise(r => setTimeout(r, 5)); yield { type: 'error', message: 'failed' }; } },
 };
 
-const within = <T>(p: Promise<T>, ms: number, what: string): Promise<T> =>
-  Promise.race([p, new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`${what} within ${ms}ms`)), ms))]);
+const within = <T>(p: Promise<T>, ms: number, what: string): Promise<T> => {
+  let timer: NodeJS.Timeout;
+  const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`${what} within ${ms}ms`)), ms); });
+  return Promise.race([p, late]).finally(() => clearTimeout(timer));
+};
 
 // A call that finishes after `ms`, unless its signal aborts first.
 function sleeper(ms: number): Tool & { finished: () => number; aborted: () => number } {
@@ -95,21 +99,22 @@ test('calls a body left running finish after it returns, and nothing is logged',
   const fn = await lambda("(args: {}): Promise<string> { void Promise.all([1, 2, 3].map(() => tool.sleep({}))); return 'started'; }");
   assert.deepEqual(await last(runFunction(machineWith([sleep]), ctxFor(turn.signal), fn, [{}], { tool: 'fanout', source: 'x' })),
                    { type: 'result', value: 'started' });
-  await new Promise(r => setTimeout(r, 60));
+  await until(() => sleep.finished() + sleep.aborted() === 3);
   assert.equal(sleep.finished(), 3, 'every call ran to completion');
   assert.equal(sleep.aborted(), 0);
   assert.equal(warn.mock.callCount(), 0);
 });
 
 test('a Promise.race loser runs on unless the body gives it a signal', async () => {
-  const sleep = sleeper(20);
+  // Far enough behind `quick` (5ms) that a stall between the two calls cannot make it the winner.
+  const sleep = sleeper(300);
   const plain = await lambda('(args: {}): Promise<unknown> { return Promise.race([tool.sleep({}), tool.quick({})]); }');
   assert.deepEqual(await last(runFunction(machineWith([sleep, quick]), ctxFor(new AbortController().signal), plain, [{}])),
                    { type: 'result', value: 'quick' });
-  await new Promise(r => setTimeout(r, 60));
+  await until(() => sleep.finished() + sleep.aborted() === 1);
   assert.equal(sleep.finished(), 1, 'the loser finished');
 
-  const stopped = sleeper(20);
+  const stopped = sleeper(5000);
   const withSignal = await lambda(`(args: {}): Promise<unknown> {
     const ac = new AbortController();
     const won = await Promise.race([toolInContext({ signal: ac.signal }).sleep({}), tool.quick({})]);
@@ -118,7 +123,7 @@ test('a Promise.race loser runs on unless the body gives it a signal', async () 
   }`);
   assert.deepEqual(await last(runFunction(machineWith([stopped, quick]), ctxFor(new AbortController().signal), withSignal, [{}])),
                    { type: 'result', value: 'quick' });
-  await new Promise(r => setTimeout(r, 60));
+  await until(() => stopped.finished() + stopped.aborted() === 1);
   assert.equal(stopped.aborted(), 1, 'the body stopped its own loser');
   assert.equal(stopped.finished(), 0);
 });
@@ -131,7 +136,7 @@ test("the turn's abort still stops a call the body left running", async () => {
                    { type: 'result', value: 'early' });
   assert.equal(wait.started(), 1);
   turn.abort();
-  await within(wait.stopped, 1000, 'the call saw the turn abort');
+  await within(wait.stopped, 5000, 'the call saw the turn abort');
 });
 
 test('a failed call left alone is handled, and one awaited still rejects', async (t) => {
@@ -156,7 +161,7 @@ test('a call a timer makes after the body has settled runs: it was scheduled, no
   const counted: Tool = { ...quick, executor: { async *execute() { ran++; yield { type: 'result', value: 'quick' }; } } };
   assert.deepEqual(await last(runFunction(machineWith([counted]), ctxFor(new AbortController().signal), fn, [{}])),
                    { type: 'result', value: 'done' });
-  await new Promise(r => setTimeout(r, 40));
+  await until(() => ran === 1);
   assert.equal(ran, 1, 'the late call ran');
 });
 
