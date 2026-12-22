@@ -49,7 +49,8 @@ const plugins: Panel<TypedCall> = {
           do: 'Add the plugin $selected and say in one sentence what happened.' }] } },
   ],
   verbs: [{ name: 'Install', icon: '+', input: { spec: { prompt: 'Package name, path or URL' } },
-            ephemeral: true, do: 'Install the plugin $input.spec and say in one sentence what happened.' }],
+            ephemeral: true, do: 'Install the plugin $input.spec and say in one sentence what happened.' },
+          { name: 'Browse registry', icon: '🔍', do: { tool: 'plugin', params: { action: 'discover_remote' } }, url: 'page' }],
 };
 
 // Grouped by adapter, the one long field, or by endpoint. An alias's row is its target's, under its own name: it shows the

@@ -38,6 +38,7 @@ const CALLS: [string, unknown][] = [
   ['profile_action',   { action: 'list' }],
   ['plugin',           { action: 'list' }],
   ['plugin',           { action: 'discover_local' }],
+  ['plugin',           { action: 'discover_remote' }],
   ['workspace_action', { action: 'list' }],
   ['workspace_action', { action: 'delete', name: 'f' }],
   ['workspace_action', { action: 'write', name: 'f', content: 'x', encoding: 'base64' }],

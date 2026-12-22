@@ -51,25 +51,34 @@ export function runCommand(cmd: string, args: string[], cwd: string): Promise<st
  * manager, because every one of them reads the same registry configuration and only npm's answer is plain
  * JSON on stdout; stderr is kept apart, where npm writes its notices.
  */
-export function registryManifest(name: string, cwd: string): Promise<Record<string, unknown>> {
+export async function registryManifest(name: string, cwd: string): Promise<Record<string, unknown>> {
+  const { code, out, err } = await npm(['view', name, '--json'], cwd);
+  let body: unknown;
+  try { body = JSON.parse(out); } catch { body = undefined; }
+  const error = (body as { error?: { code?: unknown; summary?: unknown } } | undefined)?.error;
+  if (code !== 0 || error !== undefined || body === null || typeof body !== 'object' || Array.isArray(body)) {
+    throw new Error(error?.code === 'E404'
+      ? `there is no package "${name}" in the registry npm is configured for`
+      : `npm could not read "${name}" from the registry: ${typeof error?.summary === 'string' ? error.summary : (err || out).trim() || `exit code ${String(code)}`}`);
+  }
+  return body as Record<string, unknown>;
+}
+
+/** The URL of the registry npm is configured for in `cwd`, its `.npmrc` included. */
+export async function npmRegistry(cwd: string): Promise<string> {
+  const { code, out, err } = await npm(['config', 'get', 'registry'], cwd);
+  if (code !== 0) throw new Error(`npm could not say which registry it is configured for: ${(err || out).trim() || `exit code ${String(code)}`}`);
+  return out.trim();
+}
+
+function npm(args: string[], cwd: string): Promise<{ code: number | null; out: string; err: string }> {
   return new Promise((resolve, reject) => {
     const out: string[] = [], err: string[] = [];
-    const child = spawn('npm', ['view', name, '--json'], { cwd, shell: process.platform === 'win32' });
+    const child = spawn('npm', args, { cwd, shell: process.platform === 'win32' });
     child.stdout?.on('data', (d: Buffer) => out.push(d.toString()));
     child.stderr?.on('data', (d: Buffer) => err.push(d.toString()));
     child.on('error', reject);
-    child.on('close', code => {
-      let body: unknown;
-      try { body = JSON.parse(out.join('')); } catch { body = undefined; }
-      const error = (body as { error?: { code?: unknown; summary?: unknown } } | undefined)?.error;
-      if (code !== 0 || error !== undefined || body === null || typeof body !== 'object' || Array.isArray(body)) {
-        reject(new Error(error?.code === 'E404'
-          ? `there is no package "${name}" in the registry npm is configured for`
-          : `npm could not read "${name}" from the registry: ${typeof error?.summary === 'string' ? error.summary : (err.join('') || out.join('')).trim() || `exit code ${String(code)}`}`));
-        return;
-      }
-      resolve(body as Record<string, unknown>);
-    });
+    child.on('close', code => resolve({ code, out: out.join(''), err: err.join('') }));
   });
 }
 

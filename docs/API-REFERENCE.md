@@ -9,7 +9,7 @@ declaration, which is the full reference. Which package a reader imports is set 
 
 ## `@matatbread/matbot-plugin-api`
 
-360 exports.
+362 exports.
 
 | Name | Kind | Signature — summary |
 |---|---|---|
@@ -258,6 +258,8 @@ declaration, which is the full reference. Which package a reader imports is set 
 | [`RegistryChange`](../plugin-api/src/notify.ts) | interface | A process-global registry gained or lost a member. |
 | [`RegistryChangeKind`](../plugin-api/src/notify.ts) | const |  |
 | [`rejectingPrompt`](../plugin-api/src/invoke-tool.ts) | const |  |
+| [`RemotePlugin`](../plugin-api/src/types/builtin-tools.ts) | interface | One plugin a registry has, found by `plugin discover_remote`. |
+| [`RemotePlugins`](../plugin-api/src/types/builtin-tools.ts) | interface | What `plugin discover_remote` found, and where. |
 | [`removalProblem`](../plugin-api/src/provider-alias.ts) | function | `(entries: ReadonlyMap<string, ProviderEntry>, name: string): string \| undefined` — Why `name` cannot be removed from `entries`, or `undefined` if it can. |
 | [`renderToolCheck`](../plugin-api/src/types/typescript.ts) | function | `(report: ToolCheckReport): string` — A {@link ToolCheckReport} as the text an author — usually a model repairing its own code — reads: each finding's annotated block, then the overflow summary as a TRAILING LINE. |
 | [`renderToolCheckOmitted`](../plugin-api/src/types/typescript.ts) | function | `(omitted: { count: number; byLabel: Record<string, number>; }): string` — The overflow summary alone — one line, for a consumer laying the findings out itself. |
@@ -417,7 +419,7 @@ declaration, which is the full reference. Which package a reader imports is set 
 | [`AssembledMachine`](../core/src/assemble.ts) | interface |  |
 | [`assembleMachine`](../core/src/assemble.ts) | function | `(opts: AssembleOptions): AssembledMachine` — Stand a machine up: the swappable services and their boot defaults, the stores, the registries, the deferred storage swap and mount table, the session runner and the core tools. |
 | [`AssembleOptions`](../core/src/assemble.ts) | interface |  |
-| [`createPluginTool`](../core/src/plugin-tool.ts) | function | `(extras: ExtraPlugins): Tool<DiscoveredPlugin[] \| PluginActionResult \| PluginListResult>` — The `plugin` tool, over a host's {@link ExtraPlugins}. |
+| [`createPluginTool`](../core/src/plugin-tool.ts) | function | `(extras: ExtraPlugins): Tool<DiscoveredPlugin[] \| PluginActionResult \| PluginListResult \| RemotePlugins>` — The `plugin` tool, over a host's {@link ExtraPlugins}. |
 | [`createProviderTool`](../core/src/provider-tool.ts) | function | `(admin: ProviderAdmin): Tool<ProviderActionResult \| ProviderListResult>` |
 | [`createSerialUsageCarrier`](../core/src/machine/usage-context.ts) | function | `(): UsageCarrier` — A carrier for realms with no async-context isolation (the browser, tests): a single module-global sink, set on `run` and restored once `fn` settles. |
 | [`getFailedPlugins`](../core/src/registry.ts) | function | `(): readonly FailedPlugin[]` — Plugins the loader skipped rather than loaded — the graceful-but-not-silent record. |
@@ -461,7 +463,7 @@ declaration, which is the full reference. Which package a reader imports is set 
 
 ## `@matatbread/matbot-host-node/fetch`
 
-40 exports.
+41 exports.
 
 | Name | Kind | Signature — summary |
 |---|---|---|
@@ -492,6 +494,7 @@ declaration, which is the full reference. Which package a reader imports is set 
 | [`materializeRemote`](../host-node/src/fetch/remote-cache.ts) | function | `(spec: string, dotPlugins: string, resolveBase: string, forceRefresh?: boolean): Promise<MaterializedRemote>` — Put a remote plugin's ENTRY on disk and return where it landed, plus what its manifest declares that nothing here satisfies. |
 | [`mirroredRemoteEntry`](../host-node/src/fetch/remote-cache.ts) | function | `(spec: string, dotPlugins: string): Promise<string \| undefined>` — The local file a remote specifier's entry is mirrored at, read from the mirrored tree alone: undefined unless its manifest and entry are both already there. |
 | [`mirrorPath`](../host-node/src/fetch/cache-layout.d.ts) | function | `(url: string, dotPlugins: string): string` |
+| [`npmRegistry`](../host-node/src/fetch/provision.ts) | function | `(cwd: string): Promise<string>` — The URL of the registry npm is configured for in `cwd`, its `.npmrc` included. |
 | [`planProvision`](../host-node/src/fetch/provision.ts) | function | `(dir: string): Promise<ProvisionPlan>` — Ask npm what this directory's declared dependencies resolve to, writing only a lockfile — no package is fetched into place, so a plan can be presented for approval and then abandoned. |
 | [`planRemoteProvision`](../host-node/src/fetch/provision.ts) | function | `(pkg: Record<string, unknown>, pkgRoot: string): Promise<ProvisionPlan \| undefined>` — Plan a FETCHED plugin's declared dependencies before any of its code is on disk, so they are listed in the approval for the plugin itself rather than offered after a load that was always going to fail. |
 | [`pluginFingerprint`](../host-node/src/fetch/fingerprint.ts) | function | `(entry: string, projectDir: string): Promise<string \| undefined>` |

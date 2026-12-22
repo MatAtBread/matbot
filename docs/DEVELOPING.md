@@ -387,6 +387,7 @@ plugin({ action: 'reload',         specifier: '@matatbread/matbot-tool-bash' }) 
 plugin({ action: 'refresh',        specifier: '@matatbread/matbot-tool-bash' })  // fetch again, then reload
 plugin({ action: 'list' })                                                       // configured + loaded, with matbotRuntime
 plugin({ action: 'discover_local' })                                             // scan plugins + the .plugins cache
+plugin({ action: 'discover_remote' })                                            // search the npm registry `add` installs from
 plugin({ action: 'store-key',      key: 'SOME_API_KEY' })                        // supply a missing secret (value entered out-of-band)
 ```
 

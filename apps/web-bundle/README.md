@@ -95,7 +95,7 @@ Note the MCP split: the stdio `@matatbread/matbot-tool-mcp` is Node-only, but th
 plugin is cross-runtime and bundled; only its `background-jobs-node` specialization is Node-only. See
 [WEB-BUNDLE.md](../../docs/WEB-BUNDLE.md) for the three-layer plugin model.
 
-Built-in tools `plugin` (list/add/remove/reload/refresh/discover_local/store-key) and `provider`
+Built-in tools `plugin` (list/add/remove/reload/refresh/discover_local/discover_remote/store-key) and `provider`
 (list/add/update/remove/alias) are present too, so the model can manage plugins and provider profiles at
 runtime. They are core's, the same tools the CLI has: each host supplies only where it keeps what they
 change — the CLI `matbot.yaml`, this bundle its own storage and vault.

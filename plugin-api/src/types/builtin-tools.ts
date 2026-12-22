@@ -121,6 +121,33 @@ export interface DiscoveredPlugin {
   configuredVia: 'plugins' | 'providers' | null;
 }
 
+/** One plugin a registry has, found by `plugin discover_remote`. Its `name` is what `add` takes. */
+export interface RemotePlugin {
+  name:          string;
+  /** The version `add` would install: the registry's `latest`. */
+  version:       string;
+  /** Its publisher's words, as is everything here. */
+  description:   string;
+  matbotRuntime: readonly Runtime[];
+  /** Whether `matbotRuntime` includes this host's. */
+  runsHere:      boolean;
+  /** The range of plugin-api it peer-depends on. */
+  pluginApi?:    string;
+  /** The registry account that published it, where the registry says. */
+  publisher?:    string;
+}
+
+/** What `plugin discover_remote` found, and where. */
+export interface RemotePlugins {
+  registry: string;
+  /** Where a person can browse the same registry. */
+  page:     string;
+  /** Those not already loaded. */
+  plugins:  RemotePlugin[];
+  /** Packages the search named whose manifest could not be read, so may or may not be plugins. */
+  unread?:  string[];
+}
+
 /** Result of the mutating `plugin` actions. `installationMessage` is the loaded plugin's own greeting. */
 export interface PluginActionResult {
   message:              string;
@@ -136,6 +163,7 @@ export interface PluginActionResult {
 export type PluginToolContract =
   | ToolContract<PluginListResult,    { action: 'list' }>
   | ToolContract<DiscoveredPlugin[],  { action: 'discover_local' }>
+  | ToolContract<RemotePlugins,       { action: 'discover_remote' }>
   | ToolContract<PluginActionResult,  { action: 'add';       specifier: string }>
   | ToolContract<PluginActionResult,  { action: 'remove';    specifier: string }>
   | ToolContract<PluginActionResult,  { action: 'reload';    specifier: string }>
@@ -292,6 +320,9 @@ export interface ExtraPlugins {
   /** What could be added: the host's own answer, since where plugins are (a directory, a bundle, a registry)
    *  is the host's. Absent, the tool says it has none to offer. */
   discover?(): Promise<readonly DiscoveredPlugin[]>;
+  /** The URL of the npm registry `add` installs a package name from, which `discover_remote` searches. Absent,
+   *  the tool says it has none to search. */
+  registry?(): Promise<string>;
   /** What adding `specifier` takes here, worked out before the user is asked: anything refused is refused
    *  before then. Absent, the specifier is recorded and loaded as it is. */
   install?(specifier: string): Promise<PluginInstall>;

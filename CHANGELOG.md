@@ -127,6 +127,12 @@ to 1.0.0, run it once on 0.6.2; the steps are in [docs/UPGRADING.md](docs/UPGRAD
 - **`queryFileNamespace(files, namespace, query)`** in `plugin-api`: a model's query over one namespace of the
   file store, as `workspace_action` and `media_action` answer it, with `FILTER_GRAMMAR` and
   `SCOPED_QUERY_PAGING`, the text a description states the grammar with.
+- **`plugin discover_remote` lists the plugins the npm registry has** (#141), as `discover_local` does those the
+  host has: each one's latest version, description, runtimes, plugin-api range and publisher, whether it runs
+  here, and which registry answered. It asks the registry `add` installs from, on any runtime: the CLI's is the
+  one npm is configured for in the project, the web bundle's npmjs. `ExtraPlugins` gains an optional
+  `registry()`, without which the action says there is none to search. A registry that needs a login is not
+  supported.
 - **`resolvePage(query)`** in `/storage-base`: the page a query or its cursor asks for, validated, for a
   backend answering `query` itself.
 
@@ -162,6 +168,7 @@ to 1.0.0, run it once on 0.6.2; the steps are in [docs/UPGRADING.md](docs/UPGRAD
 - **frontend-web** draws what a compaction hid as a collapsed block, filled in when first opened.
 - **workspace, media-query, tool-store** — one statement of the query grammar in their descriptions, which
   gives workspace and media `arrayContains`.
+- **control-ui** — the Plugins panel's Browse registry opens the registry's own page of plugins in a new tab.
 - **control-ui** — `view` and `run` refuse a `where` that is not a condition, naming where in it; a row with
   no value for a placeholder its link's `where` uses has no link.
 - **more-panels is gone: function-tools describes the Functions panel, and tool-store a panel per store.**

@@ -7,7 +7,7 @@ export {
 export type { Classified, MaterializedRemote, RemoteManifest } from './remote-cache.js';
 export {
   planProvision, applyProvision, discardProvision, planRemoteProvision, applyRemoteProvision, discardRemoteProvision,
-  removeProvisioned, localProvision, registryManifest, isRegistryRange, runCommand,
+  removeProvisioned, localProvision, registryManifest, npmRegistry, isRegistryRange, runCommand,
 } from './provision.js';
 export type { ProvisionPlan } from './provision.js';
 export { mirrorPath } from './cache-layout.js';

@@ -22,6 +22,8 @@ export function localExtraPlugins(
   const settings = makePluginSettings(backend.createStore<SettingsDoc>('settings'), NAMESPACE);
   return {
     discover,
+    // npmjs whatever a registry elsewhere holds: a package name is fetched from jsDelivr, which serves npmjs's.
+    registry: async () => 'https://registry.npmjs.org',
     // A plugin built into the bundle is recorded by its package name, which the import map answers on every
     // boot; its synthetic id names a per-load blob that does not survive one. A fetched plugin's URL is kept.
     async install(specifier: string) {
@@ -30,7 +32,7 @@ export function localExtraPlugins(
     },
     description:
       'In this browser there is no config file and no package manager. A specifier is the package name of a ' +
-      'plugin built into this page (`discover_local` lists them), a package name to fetch from npm through a CDN, ' +
+      'plugin built into this page (`discover_local` lists them), a package name to fetch from npm through a CDN (`discover_remote` lists them), ' +
       'or a URL to raw source: a package.json, a directory containing one, or a code entry with one as its direct ' +
       'sibling. The package.json must declare a "name". Added plugins are kept in this browser\'s storage.',
     async list() {

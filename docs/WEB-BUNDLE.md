@@ -116,7 +116,7 @@ The browser has no `matbot.yaml`. Its `matbot.web.json` is the analogue, and plu
 
 3. **Remote — a URL or an npm name.** `plugin add https://…` fetches raw `.ts`, type-strips it in-page
    (sucrase from a CDN), and loads it; a package name the bundle does not have is fetched the same way
-   from npm through jsDelivr. Requires http (not `file://`) and the network.
+   from npm through jsDelivr, and the `plugin` tool's **`discover_remote`** lists what npm has. Requires http (not `file://`) and the network.
 
 ### Why baked-but-idle matters: persistence
 

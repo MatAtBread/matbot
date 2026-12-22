@@ -66,7 +66,7 @@ export class DrivePluginSet {
  *    original (local) tool**. That covers plugins installed locally before Drive was connected *and*
  *    this Google Drive plugin itself (it lives in the local extras, not the Drive set — a Drive
  *    remove couldn't uninstall it, it'd just reload next boot). Delegation, not a silent no-op.
- *  - `discover_local` → the original's: what could be added is the host's to say.
+ *  - `discover_local`/`discover_remote` → the original's: what could be added is the host's to say.
  *  - `list` → annotates each loaded plugin with whether it's Drive-synced or local-only.
  */
 export function createSyncedPluginTool(services: MatbotMachine, driveSet: DrivePluginSet, original: Tool | null): Tool {
@@ -84,7 +84,7 @@ export function createSyncedPluginTool(services: MatbotMachine, driveSet: DriveP
         const { action, specifier } = input as { action?: string; specifier?: string };
 
         // What there is to add is the host's to say, not Drive's.
-        if (action === 'discover_local' && original) { yield* original.executor.execute(input, ctx); return; }
+        if ((action === 'discover_local' || action === 'discover_remote') && original) { yield* original.executor.execute(input, ctx); return; }
 
         if ((action === 'remove' || action === 'reload' || action === 'refresh') && specifier && original) {
           const drive = await driveSet.list();

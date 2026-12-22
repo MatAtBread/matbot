@@ -4,7 +4,7 @@ import { fileURLToPath }    from 'node:url';
 import path                 from 'node:path';
 import { classifySpecifier, fetchRemoteManifest, canonicalLocalSpecifier, materializeRemote, releaseRemote,
          restoreRemote, discardRestore, mirrorPath, type RemoteManifest } from '@matatbread/matbot-host-node/fetch';
-import { planProvision, applyProvision, discardProvision, removeProvisioned, localProvision, registryManifest,
+import { planProvision, applyProvision, discardProvision, removeProvisioned, localProvision, registryManifest, npmRegistry,
          planRemoteProvision, applyRemoteProvision, discardRemoteProvision, runCommand, detectPackageManager, addFlags,
          type ProvisionPlan } from '@matatbread/matbot-host-node/fetch';
 import { writeInstallRecord, readInstallRecord, dropInstallRecord, declaredDependencies, isPackageName,
@@ -34,6 +34,7 @@ export function cliPlugins(configPath: string): ExtraPlugins {
     // The CLI's own layout: a project with a `plugins/` directory, as this monorepo is, and the `.plugins/`
     // cache. An embedder with another layout supplies its own, or none.
     discover: () => discoverPlugins(configPath),
+    registry: () => npmRegistry(projectDir),
     install: specifier => prepareInstall(specifier, configPath),
     uninstall: (specifier, ctx) => uninstall(specifier, configPath, ctx),
     refetch: specifier => prepareRefetch(specifier, projectDir, dotPlugins),
