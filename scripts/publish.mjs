@@ -31,6 +31,7 @@
 //   node scripts/publish.mjs --no-git    # skip tag pushing; with --check or --dry-run, also the clean-tree gate
 //   node scripts/publish.mjs --otp 123456  # one 2FA code for the whole batch
 //   node scripts/publish.mjs --release v0.4.15  # also move+push the umbrella tag and retarget the GitHub release
+//   node scripts/publish.mjs --registry http://host:4873  # rehearse against another registry: no tags, no --align, no --release
 //   node scripts/publish.mjs --align     # move the harness and every changed package to the release version, rebuild the web bundle
 
 import { execFileSync, execFile } from 'node:child_process';
@@ -41,7 +42,7 @@ import { promisify } from 'node:util';
 import path from 'node:path';
 import {
   compareVersions, highestVersion, planRelease, renameTopSection, addGuard, PUBLISH_GUARD, PUBLISH_GUARD_ENV, readTree, diffTrees,
-  parseChangeset, classifyChangeset, isPublishConflict, mapLimit,
+  parseChangeset, classifyChangeset, isPublishConflict, mapLimit, NPMJS, parseRegistry, registryEnv,
 } from './publish-lib.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -57,7 +58,14 @@ if (argv.includes('--release') && !/^v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(rel
   throw new Error(`--release needs a tag like v0.4.15, got ${release ?? 'nothing'}`);
 }
 
-const REGISTRY = 'https://registry.npmjs.org';
+const REGISTRY = argv.includes('--registry') ? parseRegistry(argv[argv.indexOf('--registry') + 1]) : NPMJS;
+// Any other registry is a rehearsal. What a release records — package tags, the umbrella tag, the version
+// numbers `--align` derives from what is published — must come from npmjs alone.
+const rehearsal = REGISTRY !== NPMJS;
+const skipTags = skipGit || rehearsal;
+const target = rehearsal ? REGISTRY : 'npm';
+if (rehearsal && alignOnly) throw new Error('--align takes its versions from what npmjs holds; it cannot be combined with --registry');
+if (rehearsal && release) throw new Error('--release moves and pushes the release tag; it cannot be combined with --registry');
 // npm's read path is a CDN; a just-published version can 404 for a while. Long enough to outlast
 // that, short enough that a genuine failure doesn't hang a release. A brand-new package's FIRST
 // version is the slow case — measured at over two minutes — so it gets its own budget.
@@ -183,15 +191,17 @@ async function registryState(pkgs) {
 function checkAuth(problems, advisories) {
   try {
     const who = run('npm', ['whoami', '--registry', REGISTRY], { stdio: ['ignore', 'pipe', 'ignore'] }).trim();
-    console.log(`   ${c.green('✓')} authenticated to npm as ${c.bold(who)}`);
+    console.log(`   ${c.green('✓')} authenticated to ${target} as ${c.bold(who)}`);
     return who;
   } catch {
     if (checkOnly || alignOnly) {
-      advisories.push(`not authenticated to npm — fine for ${alignOnly ? '--align' : '--check'}, which only reads the registry`);
+      advisories.push(`not authenticated to ${target} — fine for ${alignOnly ? '--align' : '--check'}, which only reads the registry`);
       return null;
     }
-    problems.push(
-      'npm rejected the stored credentials (E401). The token in ~/.npmrc is missing, expired or revoked.\n' +
+    problems.push(rehearsal
+      ? `${REGISTRY} rejected the stored credentials, or there are none for it.\n` +
+        `     Fix: \`npm login --auth-type=legacy --registry ${REGISTRY}\`, then re-run.`
+      : 'npm rejected the stored credentials (E401). The token in ~/.npmrc is missing, expired or revoked.\n' +
       '     Fix: `npm login --registry https://registry.npmjs.org` (or refresh the granular token and\n' +
       '     update //registry.npmjs.org/:_authToken), then re-run. Note npm is phasing out classic\n' +
       '     tokens that bypass 2FA for direct publishing, which expires them without warning.',
@@ -200,9 +210,21 @@ function checkAuth(problems, advisories) {
   }
 }
 
+// A `@matatbread:registry` line in an .npmrc outranks the registry a command is given, so it would send the
+// publish somewhere other than the registry every check here reads.
+function checkScopedRegistry(problems) {
+  for (const cmd of ['npm', 'pnpm']) {
+    const scoped = run(cmd, ['config', 'get', '@matatbread:registry'], { stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    if (!scoped || scoped === 'undefined' || scoped.replace(/\/+$/, '') === REGISTRY) continue;
+    problems.push(`${cmd} is configured with @matatbread:registry=${scoped}, which overrides ${REGISTRY} for these packages.\n` +
+      '     Fix: remove that line from the .npmrc (yours or this repo\'s) that sets it, then re-run.');
+  }
+}
+
 const OTP_REQUIRED = /EOTP|ERR_PNPM_OTP|one-time pass|otp required|requires additional authentication/i;
 
 function otpAdvice(who) {
+  if (rehearsal) return `${REGISTRY} demands a one-time code for writes: re-run with \`--otp <code>\`.`;
   return 'the registry demands a 2FA one-time code for writes (EOTP), and a batch publish has no way to prompt for one.\n' +
     `     Fix (permanent): create a Granular Access Token at https://www.npmjs.com/settings/${who ?? '<user>'}/tokens\n` +
     '     with Read/Write on the @matatbread scope, and put it in ~/.npmrc as\n' +
@@ -228,7 +250,7 @@ function checkGit(problems) {
 
 // A tag created by an earlier run and never pushed is a release the remote does not know about.
 function checkRemoteTags(pkgs, advisories) {
-  if (skipGit) return;
+  if (skipTags) return;
   let remote;
   try {
     remote = new Set(run('git', ['ls-remote', '--tags', 'origin'], { stdio: ['ignore', 'pipe', 'ignore'] })
@@ -412,7 +434,9 @@ async function checkContent(pkgs, state, problems, advisories) {
         const commit = why.startsWith('only on npm') ? '' : lastCommit(p, f);
         return `       ${f}  ${c.dim(`${why}${commit ? ` — last touched by ${commit}` : ''}`)}`;
       });
-      problems.push(`STALE: ${p.name}@${p.version} differs from npm. It must move to the release version (see VERSIONS).\n${lines.join('\n')}`);
+      problems.push(`STALE: ${p.name}@${p.version} differs from ${target}. ${rehearsal
+        ? `Fix: \`npm unpublish ${p.name}@${p.version} --registry ${REGISTRY}\`, then re-run.`
+        : 'It must move to the release version (see VERSIONS).'}\n${lines.join('\n')}`);
     });
     // One line, not one per package: after any harness bump most plugins land here, and a wall of
     // advisories is how the one blocking STALE below gets scrolled past.
@@ -468,6 +492,8 @@ function checkRelease(pkgs, differs, state, problems) {
     console.log(`   ${c.green('✓')} release ${c.bold(plan.version)}: the harness and every changed package carry it`);
     return plan;
   }
+  // A rehearsal registry holds earlier rehearsals, which must not decide a version: STALE says what to do there.
+  if (rehearsal && pkgs.some(p => differs.has(p.name) && state.get(p.name).present)) return plan;
   const lines = plan.moves.map(m => `       ${m.name}  ${m.from} → ${m.to}${harness.includes(m.name) ? c.dim('  (harness)') : ''}`);
   problems.push(`VERSIONS: release ${plan.version} — the harness and every package being released must carry it:\n${lines.join('\n')}\n` +
     '     Fix: `pnpm version-align` (rewrites these versions and rebuilds the web bundle), commit, re-run.');
@@ -584,14 +610,15 @@ function checkStandaloneInstall(problems) {
   const cli = path.join(root, 'apps', 'cli');
   try {
     run('node', ['--import', './register.js', '--test', 'test/standalone-install.test.ts'], {
-      cwd: cli, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, MATBOT_STANDALONE_FROM_NPM: '1' },
+      cwd: cli, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, MATBOT_STANDALONE_FROM_NPM: '1', MATBOT_STANDALONE_REGISTRY: REGISTRY },
     });
     console.log(`   ${c.green('✓')} npm i @matatbread/matbot-cli installs, runs and adds a plugin, as this release would publish it`);
   } catch (err) {
     const out = `${err.stdout ?? ''}`.split('\n').filter(l => !/stderr:/.test(l) && /npm error (peer|Could not|ERESOLVE)|AssertionError|Error:/.test(l)).slice(0, 8);
     problems.push('STANDALONE INSTALL: `npm i @matatbread/matbot-cli` in an empty directory fails against this release.\n' +
       out.map(l => `     ${l.trim()}`).join('\n') +
-      '\n     Reproduce: MATBOT_STANDALONE_FROM_NPM=1 node --import ./register.js --test test/standalone-install.test.ts (in apps/cli).');
+      `\n     Reproduce: MATBOT_STANDALONE_FROM_NPM=1 ${rehearsal ? `MATBOT_STANDALONE_REGISTRY=${REGISTRY} ` : ''}` +
+      'node --import ./register.js --test test/standalone-install.test.ts (in apps/cli).');
   }
 }
 
@@ -600,7 +627,8 @@ function checkStandaloneInstall(problems) {
 function publishBatch() {
   if (dryRun) return console.log(c.dim('   --dry-run: skipping `changeset publish`'));
   try {
-    run('pnpm', ['exec', 'changeset', 'publish', ...(otp ? ['--otp', otp] : [])], { stdio: 'inherit' });
+    run('pnpm', ['exec', 'changeset', 'publish', ...(rehearsal ? ['--no-git-tag'] : []), ...(otp ? ['--otp', otp] : [])],
+      { stdio: 'inherit', env: registryEnv(process.env, REGISTRY) });
   } catch {
     // Not fatal on its own — RECONCILE reads the registry to find out what actually landed.
     console.log(c.yellow('   `changeset publish` exited non-zero; reconciling against the registry'));
@@ -619,13 +647,13 @@ async function isPublished(pkg, attempts = 1) {
 
 async function publishOne(pkg) {
   if (dryRun) { console.log(c.dim(`   --dry-run: would publish ${pkg.name}@${pkg.version}`)); return 'dry'; }
-  const args = ['publish', '--no-git-checks', '--access', 'public', ...(otp ? ['--otp', otp] : [])];
+  const args = ['publish', '--no-git-checks', '--access', 'public', '--registry', REGISTRY, ...(otp ? ['--otp', otp] : [])];
   // With no code supplied, hand the child the terminal so pnpm can prompt for one (and so its
   // browser-auth flow is usable); piping is what turns a promptable OTP into
   // ERR_PNPM_OTP_NON_INTERACTIVE.
   const stdio = otp || !process.stdin.isTTY ? ['ignore', 'pipe', 'pipe'] : 'inherit';
   try {
-    run('pnpm', args, { cwd: pkg.dir, stdio });
+    run('pnpm', args, { cwd: pkg.dir, stdio, env: registryEnv(process.env, REGISTRY) });
     return 'published';
   } catch (err) {
     const output = `${err.stdout ?? ''}${err.stderr ?? ''}`;
@@ -653,7 +681,7 @@ const tagOf = pkg => `${pkg.name}@${pkg.version}`;
 // itself, so anything RECONCILE pushed would otherwise go untagged — and a tag nobody pushed
 // records it only on the machine the release was cut on.
 function ensureTags(pkgs) {
-  if (skipGit || dryRun) return;
+  if (skipTags || dryRun) return;
   for (const pkg of pkgs) {
     const tag = tagOf(pkg);
     try {
@@ -696,7 +724,7 @@ function moveRelease(tag) {
 }
 
 function finish(pkgs) {
-  if (skipGit) return;
+  if (skipTags) return;
   step('✓', 'Tags');
   ensureTags(pkgs);
   if (release) moveRelease(release);
@@ -709,7 +737,9 @@ const advisories = [];
 const pkgs = workspacePackages();
 
 step(1, 'Preflight');
+console.log(`   registry: ${c.bold(REGISTRY)}${rehearsal ? c.yellow('  (rehearsal: no tags are created or pushed)') : ''}`);
 const who = checkAuth(problems, advisories);
+checkScopedRegistry(problems);
 checkGit(problems);
 checkRemoteTags(pkgs, advisories);
 checkLockfile(problems);
@@ -777,7 +807,7 @@ if (canaryResult === 'failed') {
   console.log(`\n${c.red(c.bold('Stopped before the batch'))} — the first package failed, so the other ${missing().length - 1} would too.`);
   process.exit(1);
 }
-console.log(`   ${c.green('✓')} canary ${{ exists: 'already on npm', 'exists-pending': 'landed, npm not yet readable' }[canaryResult] ?? 'published'} — proceeding with the batch`);
+console.log(`   ${c.green('✓')} canary ${{ exists: `already on ${target}`, 'exists-pending': `landed, ${target} not yet readable` }[canaryResult] ?? 'published'} — proceeding with the batch`);
 
 publishBatch();
 
@@ -817,8 +847,8 @@ if (!outstanding.length) console.log(`   ${c.green('✓')} nothing left behind b
 for (const pkg of outstanding) {
   const result = await publishOne(pkg);
   if (result === 'published') console.log(`   ${c.green('✓')} ${pkg.name}@${pkg.version} ${c.dim('(retried individually)')}`);
-  if (result === 'exists') console.log(`   ${c.green('✓')} ${pkg.name}@${pkg.version} ${c.dim('(already on npm)')}`);
-  if (result === 'exists-pending') console.log(`   ${c.green('✓')} ${pkg.name}@${pkg.version} ${c.dim('(landed, npm not yet readable)')}`);
+  if (result === 'exists') console.log(`   ${c.green('✓')} ${pkg.name}@${pkg.version} ${c.dim(`(already on ${target})`)}`);
+  if (result === 'exists-pending') console.log(`   ${c.green('✓')} ${pkg.name}@${pkg.version} ${c.dim(`(landed, ${target} not yet readable)`)}`);
   if (result === 'otp') {
     // Every remaining package will fail identically; 44 more copies of the same error helps nobody.
     console.log(`\n${c.red(c.bold('Stopped: '))}${otpAdvice(who)}`);
@@ -834,12 +864,12 @@ outstanding = await settle(VERIFY_ATTEMPTS, 'retrying');
 const landed = pkgs.length - outstanding.length;
 console.log(`\n${c.bold('── Result')}`);
 if (!outstanding.length) {
-  console.log(`   ${c.green(c.bold(`✓ all ${pkgs.length} packages are on npm`))}`);
+  console.log(`   ${c.green(c.bold(`✓ all ${pkgs.length} packages are on ${target}`))}`);
   finish(pkgs);
   process.exit(0);
 }
 console.log(`   ${c.green(`${landed}/${pkgs.length} published`)} — ${c.red(`${outstanding.length} missing:`)}`);
 for (const p of outstanding) console.log(`   ${c.red('✗')} ${p.name}@${p.version}  ${c.dim(p.rel)}`);
-console.log(c.dim('\n   Re-run `pnpm publish-all` — it resumes from live registry state and skips what landed.'));
+console.log(c.dim('\n   Re-run the same command — it resumes from live registry state and skips what landed.'));
 console.log(c.dim('   If npm is merely slow, `pnpm publish-check` will show them as published shortly.'));
 process.exit(1);

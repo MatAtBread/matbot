@@ -96,6 +96,37 @@ rather than on release night. `--allow-unpublished` stops a bumped-but-unpublish
 counting as a failure there. The script's decision logic lives in `scripts/publish-lib.mjs`, tested
 in `apps/cli/test/publish-lib.test.ts`.
 
+## Rehearsing against another registry
+
+`--registry <url>` sends a whole run (every read, the publish itself and the standalone install test) to
+another registry, such as a local [Verdaccio](https://verdaccio.org). Without it the target is npmjs.
+
+```
+npm login --auth-type=legacy --registry http://localhost:4873
+pnpm publish-check --registry http://localhost:4873
+pnpm publish-all   --registry http://localhost:4873
+```
+
+A rehearsal runs the same checks as a release, a clean tree included, but creates and pushes no tags. It
+refuses `--release` and `--align`, because tags and version numbers must come from npmjs.
+
+**Use the option, not an environment variable.** npm and changesets read `npm_config_registry`; pnpm ignores
+it and reads `pnpm_config_registry`. Setting only the first checks one registry and publishes to the other.
+The script sets both, for npmjs too. It also refuses to run if an `.npmrc` sets `@matatbread:registry` to
+anything but the target, since that line would win.
+
+To rehearse the same version again after changing the code, unpublish it from the rehearsal registry (the
+**STALE** report gives the command). Do not bump the version.
+
+To install what was rehearsed, put this in the `.npmrc` of the project you are testing in:
+
+```
+@matatbread:registry=http://localhost:4873/
+```
+
+Browser pages are not covered: they load `host-web` and plugins from jsDelivr, which serves only what is on
+npmjs.
+
 ## The credential must be a granular access token
 
 `npm login` writes a **browser-session** token. npm accepts it for reads — `npm whoami` is happy —

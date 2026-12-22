@@ -4,6 +4,22 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
+// ── target registry ──────────────────────────────────────────────────────────
+
+export const NPMJS = 'https://registry.npmjs.org';
+
+export function parseRegistry(value) {
+  if (!/^https?:\/\//.test(value ?? '') || !URL.canParse(value)) throw new Error(`--registry needs an http(s) URL, got ${value ?? 'nothing'}`);
+  return value.replace(/\/+$/, '');
+}
+
+// Both names, always: npm and changesets read only `npm_config_registry`, pnpm only `pnpm_config_registry`.
+// Setting one alone checks one registry and publishes to another. Any other casing the caller has is dropped.
+export function registryEnv(env, registry) {
+  const rest = Object.entries(env).filter(([k]) => !/^p?npm_config_registry$/i.test(k));
+  return { ...Object.fromEntries(rest), npm_config_registry: `${registry}/`, pnpm_config_registry: `${registry}/` };
+}
+
 // ── versions ─────────────────────────────────────────────────────────────────
 
 const SEMVER = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;

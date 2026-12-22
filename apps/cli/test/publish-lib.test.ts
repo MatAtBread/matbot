@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import {
   compareVersions, highestVersion, nextFreePatch, planRelease, renameTopSection, addGuard, PUBLISH_GUARD, PUBLISH_GUARD_ENV, readTree, diffTrees, classifyManifestChange,
-  parseChangeset, classifyChangeset, isPublishConflict, mapLimit, admits,
+  parseChangeset, classifyChangeset, isPublishConflict, mapLimit, admits, NPMJS, parseRegistry, registryEnv,
 } from '../../../scripts/publish-lib.mjs';
 
 async function fixture(files: Record<string, string>) {
@@ -261,4 +261,15 @@ test('installing the guard does not make a package differ from npm, but another 
   const own = manifest({ scripts: { prepublishOnly: 'tsc' } });
   assert.equal(addGuard(own), own, 'a package\'s own prepublishOnly is never replaced');
   assert.equal(classifyManifestChange(own, manifest()), 'changed');
+});
+
+test('a registry is an http(s) URL, kept without its trailing slash', () => {
+  assert.equal(parseRegistry('http://localhost:4873/'), 'http://localhost:4873');
+  assert.equal(parseRegistry(`${NPMJS}/`), NPMJS);
+  for (const bad of [undefined, '--check', 'localhost:4873']) assert.throws(() => parseRegistry(bad), /--registry needs/);
+});
+
+test('npm and pnpm are always sent to the same registry, whatever the caller had set', () => {
+  const env = registryEnv({ PATH: '/bin', PNPM_CONFIG_REGISTRY: 'http://other/', npm_config_registry: 'http://other/' }, NPMJS);
+  assert.deepEqual(env, { PATH: '/bin', npm_config_registry: `${NPMJS}/`, pnpm_config_registry: `${NPMJS}/` });
 });

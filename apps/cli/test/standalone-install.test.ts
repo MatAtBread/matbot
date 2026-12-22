@@ -23,6 +23,7 @@ const run = promisify(execFile);
 const root = join(import.meta.dirname, '..', '..', '..');
 const ADDED = '@matatbread/matbot-tool-whoami';
 const fromNpm = process.env.MATBOT_STANDALONE_FROM_NPM === '1';
+const source  = process.env.MATBOT_STANDALONE_REGISTRY ?? 'https://registry.npmjs.org';
 
 interface Workspace { dir: string; manifest: { name: string; version: string; dependencies?: Record<string, string>; peerDependencies?: Record<string, string> } }
 
@@ -54,12 +55,12 @@ function closure(all: Map<string, Workspace>, roots: string[]): Workspace[] {
 }
 
 async function published(name: string, version: string): Promise<Buffer | undefined> {
-  const res = await fetch(`https://registry.npmjs.org/${name}/${version}`);
+  const res = await fetch(`${source}/${name.replace('/', '%2f')}/${version}`);
   if (res.status === 404) return undefined;
-  if (!res.ok) throw new Error(`npm answered ${res.status} for ${name}@${version}`);
+  if (!res.ok) throw new Error(`${source} answered ${res.status} for ${name}@${version}`);
   const { dist } = await res.json() as { dist: { tarball: string } };
   const tgz = await fetch(dist.tarball);
-  if (!tgz.ok) throw new Error(`npm answered ${tgz.status} for ${dist.tarball}`);
+  if (!tgz.ok) throw new Error(`${source} answered ${tgz.status} for ${dist.tarball}`);
   return Buffer.from(await tgz.arrayBuffer());
 }
 
