@@ -3,9 +3,10 @@
 ## The hazard
 
 `@matatbread/matbot-plugin-api` and `@matatbread/matbot-core` are **host-shared singletons**: the
-host and every plugin must resolve to *one* physical copy. When they don't — a skewed install where
-a plugin bundles its own copy at a version that doesn't dedupe with the host's — two copies load at
-once, and anything carried at module scope **splits**: the host writes one copy's state, a plugin
+host and every plugin must resolve to *one* physical copy of plugin-api, and the host and its
+host-support package (`host-node`, `host-web`) to one of core (no plugin depends on core). When they
+don't — a skewed install where a plugin bundles its own copy at a version that doesn't dedupe with the
+host's — two copies load at once, and anything carried at module scope **splits**: the host writes one copy's state, a plugin
 reads the other's, and the two never agree.
 
 This is easy to hit in practice. Caret ranges on `0.x` versions (`^0.1.8` ≡ `>=0.1.8 <0.2.0`) don't
@@ -70,7 +71,7 @@ copy of plugin-api than the one the guard came from.
 
 - **Never rely on `instanceof` for a plugin-api/core error across the host↔plugin boundary.** Use
   the `isXError` guard. (`instanceof Error` is fine — that class isn't ours.)
-- **Don't add module-level mutable state to plugin-api/core that a plugin can reach.** If it's reachable, put it in a `globalSlot`. Host-only state (e.g. core's plugin registry, the loader's freshness counter) is exempt — plugins never import core's main entry, only `services` and the author-facing subpaths — but say so in a comment.
+- **Don't add module-level mutable state to plugin-api/core that a plugin can reach.** If it's reachable, put it in a `globalSlot`. Host-only state (e.g. core's plugin registry, the loader's freshness counter) is exempt — no plugin imports core; plugins reach the machine only through `services` — but say so in a comment.
 - **New typed error?** Add it to `errors.ts` as interface + `xError()` factory + `isXError()` guard, and a `MatbotErrorKind` member. Don't reach for a class.
 
 ## Known latent (not yet converted)

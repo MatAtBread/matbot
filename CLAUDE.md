@@ -39,7 +39,7 @@ plugin-api/        — @matatbread/matbot-plugin-api: MatbotPlugin, MatbotServic
 core/              — @matatbread/matbot-core: agentic loop, hook dispatch, plugin loader, security
                      (VaultImpl, Principal origin), knowledge
                      (LookupKnowledgeIndex), boot assembly (`assembleMachine` — see "Boot
-                     assembly" below), the machine's own state (`machine/`: swap proxies, mount table,
+                     assembly" in docs/design/architecture.md), the machine's own state (`machine/`: swap proxies, mount table,
                      usage carrier, quiescent edge), the default PermissionGate policy + `gate_action`
                      (`default-gate/` — see "Permission gates"). Its root exports what a host stands a
                      machine up with; tests reach the rest by a deep path
@@ -77,7 +77,7 @@ plugins/            — one directory per package, flat but for the frontend/pro
     tool-store/    — store_action: named persistent stores with generated CRUD tools
     panel-example/ — example: a control-ui panel over another plugin's tool (sessions')
     edit-session/  — session_edit tool (cut/fork/split/compact)
-    sessions/      — session_action: list/get/rename/hide/append/detach; read state (`Session.readAt`, added by
+    sessions/      — session_action: list/query/get/rename/hide/unhide/append/detach; read state (`Session.readAt`, added by
                      augmentation, so core carries none of it) and each session's `state` for a list
     session-data/  — session_data: intermediate results kept in a session as markers, read back by id
     media-query/   — media_action query: session media (what people attached) from the FileStore's side,
@@ -103,7 +103,7 @@ plugins/            — one directory per package, flat but for the frontend/pro
       telegram/    — Telegram bot frontend
       control-ui/  — FrontendControlUI: a registry of JSON panel descriptions (list a tool's results, act on a
                      row) that every frontend renders its own way; control_ui list/show/hide/check/view/run (its README).
-                     Describes the core panels; a plugin describes its own (triggers, workspace, media-query, function-tools, tool-store)
+                     Describes the core panels; a plugin describes its own (triggers, workspace, media-query, function-tools, tool-store, storage-profiles)
       control-ui-types/— the grammar, service and tool types alone, not a plugin (no matbotRuntime): what a
                      plugin describing its panel depends on, by `import type`, so nothing of it loads
     providers/
@@ -145,6 +145,49 @@ ignores: the placement check holds dependencies to it, and the README's plugin t
 
 ---
 
+## Package placement
+
+Where every piece of code belongs. The reasoning is in [architecture](docs/design/architecture.md);
+`pnpm check:placement` checks the rules, and a rule the code breaks fails it.
+
+**What each package holds**
+- **`core` implements the machine**: the runtime, registries, hook dispatch, boot assembly
+  (`assembleMachine`) and the default policies. Platform-neutral only: no Node or browser API. No plugin
+  imports it.
+- **`plugin-api` describes the machine to plugins, and carries the stateless helpers they call.** It is
+  the only matbot package a plugin needs (as a peer dependency), and it never imports `core`. One root
+  entry plus subpaths for one kind of plugin (`./providers-base`, `./storage-base`).
+- **A host-support package (`host-node`, `host-web`) holds platform-specific code that any embedder on
+  that platform may want, and nothing else**: carriers, module hooks or in-page stripping, plugin loading
+  and fetching. Both offer the same shape (`createHost`, `installCarriers`). Everything in it is optional.
+  It is not an app, not `core` and not a plugin, and no plugin imports it.
+- **An app owns its environmental choices**: where configuration, secrets and the plugin list come from
+  (`.env` and `matbot.yaml`; `localStorage`; a remote service), with the setup, UI and tools tied to them.
+  An embedder is an app in this sense. App code another embedder on the same platform would need, and that
+  is not an environmental choice, belongs in that platform's host-support package.
+- **Plugins share code as ordinary dependencies**: code used by one family lives in the plugin that owns
+  it, and the others import it (as `mcp` imports `mcp-http`); otherwise it is an ordinary npm package.
+- **A `-types` package** exists only when a consumer needs the types without the code
+  (`control-ui-types`).
+
+**Placing a piece of code**: ask in order, and stop at the first yes.
+1. Does it hold machine state or assemble a machine, **and** is it platform-neutral? → `core`.
+2. Is it an environmental choice (where configuration, secrets or the plugin list come from)? → the app.
+3. Is it platform-specific, and wanted by any embedder on that platform? → that platform's host-support
+   package.
+4. Is it used by one family of plugins that has an owner? → the owning plugin.
+5. Is it stateless and of general use to plugins? → `plugin-api`.
+6. Otherwise → the plugin that uses it.
+
+Being platform-neutral alone does not put code in `core`.
+
+**Invariants**
+- One import path per name: no package re-exports another package's API.
+- A package root exports what its audience uses; a name used only inside its package and by its tests is
+  not exported from the root, and tests reach it by a deep path.
+- Runtime state goes through the machine (`services`), never a module import; state that must survive two
+  copies of a package is anchored on `globalThis`.
+
 ---
 
 ## Rules most tasks need
@@ -152,20 +195,7 @@ ignores: the placement check holds dependencies to it, and the README's plugin t
 Each rule's reasoning is in the design doc named after it (see *Design docs* below). Read that doc before
 changing the subsystem a rule governs.
 
-**Package placement** ([architecture](docs/design/architecture.md))
-- `core` implements the machine, for every platform. `plugin-api` describes it to plugins and carries the
-  stateless helpers they call; it is the only matbot package a plugin needs, and it never imports `core`.
-  No plugin imports `core`.
-- A host-support package (`host-node`, `host-web`) holds platform-specific code that any embedder on that
-  platform may want. Platform-neutral code goes to `core`. Environmental choices (where configuration,
-  secrets and the plugin list come from) go to the app.
-- To place code, stop at the first yes: holds machine state or assembles a machine, and is
-  platform-neutral → `core`; an environmental choice → the app; platform-specific and wanted by any
-  embedder on that platform → its host package; used by one plugin family with an owner → that plugin;
-  stateless and of general use to plugins → `plugin-api`; otherwise → the plugin that uses it.
-- One import path per name: no package re-exports another package's API. A root exports what its
-  audience uses; tests reach the rest by a deep path.
-- `pnpm check:placement` checks these, and a rule the code breaks fails it.
+**Package placement**: see the *Package placement* section above, before adding or moving any code.
 
 **Plugins and services** ([services](docs/design/services.md))
 - A plugin's `setup()` is handed `MatbotMachine` = `MatbotServices & MatbotRuntime`. Offer an optional
@@ -176,7 +206,7 @@ changing the subsystem a rule governs.
   never fall back to loading it. A plugin that specialises another imports it with a hard `package.json`
   dependency. Offer loosely; depend tightly.
 - The open registries (`MatbotServices`, `ToolContracts`, `Notifications`, `MarkerData`, `ProviderMeta`,
-  `SessionTypes`) are extended by `declare module` augmentation, and the key is the type's identity.
+  `SessionTypes`, `PermissionGates`) are extended by `declare module` augmentation, and the key is the type's identity.
   Always `default` a `switch` over them: exhaustiveness is unsound there.
 - No plugin imports `core`, `host-node` or `host-web`; those are for embedders. What a plugin needs of the
   machine is on what `setup()` is handed.
@@ -229,7 +259,8 @@ changing the subsystem a rule governs.
 **Messages and media** ([turns and sessions](docs/design/turns.md), [media](docs/design/media.md))
 - Markers are persisted, elided from provider submission, and preserved by compaction.
 - What persists of media is always a reference (`file-ref`). Tool media (`model-content`) is never persisted.
-- Anthropic thinking blocks are stored and round-tripped verbatim; never strip them.
+- Anthropic thinking blocks are stored verbatim with their signatures; never strip them from a session. The
+  adapter does not send earlier ones back (the neutral format cannot prove a signature valid for the next request).
 
 **Providers** ([providers](docs/design/providers.md))
 - A profile's `module` is the adapter's package name. Secrets are `${NAME}`, resolved by the `Vault`, and
@@ -245,7 +276,7 @@ The reasoning behind the rules, moved here from this file unchanged. A reference
 
 | File | Sections | Read before touching |
 |---|---|---|
-| [architecture](docs/design/architecture.md) | Package placement · Acquisition vs. management · The `/host` boundary · Boot assembly · Plugin hot-reload | where code goes, plugin loading, `assembleMachine`, `/host` exports |
+| [architecture](docs/design/architecture.md) | Package placement · Acquisition vs. management · What a host uses · Boot assembly · Plugin hot-reload | where code goes, plugin loading, `assembleMachine`, what core's root exports |
 | [providers](docs/design/providers.md) | Provider model · Thinking blocks (Anthropic) | an adapter, aliases, `ProviderMeta` |
 | [configuration](docs/design/configuration.md) | Default plugin settings · Data layout | settings, `default_settings:`, `.data/`, `.plugins/` |
 | [services](docs/design/services.md) | Open-registry augmentation · Service registry (context switch and the deferred `StorageBackend` swap, session writes, the mount table, discovery vs. direct dependency) · Knowledge subsystem | the registry, swap-members, the quiescent edge, `SessionRunner.write`, `services.mounted` |

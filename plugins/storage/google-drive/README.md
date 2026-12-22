@@ -20,14 +20,14 @@ between machines and browsers.
   - `Vault`: secrets as one document in the Drive `vault` namespace (see *Vault (secrets) also sync*).
 - **Uses:**
   - `StorageBackend`: if Drive is already the one in force, setup does nothing.
-  - `tools`: to find the `plugin` tool it shadows.
+  - `tools` and `createPluginTool`: to find the `plugin` tool it shadows, and to build its own.
   - `providers` and `createProviderTool`: for the Drive-synced provider profiles.
 
 ## Tools
 
 It registers two tools under names that already exist, so there is still one of each:
 
-- `plugin`: the browser plugin tool with a Drive-synced plugin set (see *A Drive-synced plugin set*).
+- `plugin`: core's plugin tool (`createPluginTool`) over a Drive-synced plugin set (see *A Drive-synced plugin set*).
 - `provider`: the provider tool with Drive-synced profiles (see *Drive-synced provider profiles*).
 
 ## Gates
@@ -140,7 +140,7 @@ matching the localStorage vault.)
 Plugins follow you across machines too. Rather than ship a second, look-alike tool (which the model
 would pick between at random), this plugin **shadows the built-in `plugin` tool** — same name, so the
 model and the frontend `/tools` path see exactly one `plugin` tool and can't tell the difference. It
-reuses the browser plugin tool verbatim, but backs persistence with a **Drive** manifest instead of
+reuses core's plugin tool (`createPluginTool`) verbatim, but backs persistence with a **Drive** manifest instead of
 IndexedDB. So once Drive is connected, `plugin add X` installs `X` now **and** on every browser where
 Drive is connected.
 

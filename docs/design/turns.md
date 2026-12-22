@@ -404,7 +404,7 @@ outermost first). The runner stamps the call it made (`tool`, the registering `p
 `makeToolBox` stamps each nested call it makes (`tool`, `plugin`), ahead of the frames its own callees
 added; `single_turn` hands a sub-turn's markers back still carrying the frames its runner stamped. The
 stored block is built from `creator` and `data` alone, so a `by` on the event a tool yields is never read,
-and the frames a nested call carries up ride on a symbol only `/host` writes (`withCallFrames`), which JSON
+and the frames a nested call carries up ride on a symbol only `withCallFrames` (plugin-api) writes, which JSON
 cannot carry and so model-authored data never can.
 
 It exists because a reader often needs to know who WROTE a record without trusting the record: an entry

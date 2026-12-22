@@ -110,8 +110,9 @@ imports as Node resolves them. It cannot live in core, because every line of it 
 acquisition is `host-web`'s `createHost` (fetch → type-strip → `blob:`), and both hosts hand the neutral
 loader the same pre-resolved `{ spec, importSpec }`.
 
-`createAcquirer({ projectDir, cacheDir, appDir? })` is the whole configuration: where specifiers resolve,
-where fetched plugins are kept, and the application's own install. It knows nothing of `matbot.yaml`. It is
+`createAcquirer({ projectDir, cacheDir, appDir?, fetchTimeoutMs?, prefetchBudgetMs? })` is the whole
+configuration: where specifiers resolve, where fetched plugins are kept, the application's own install, and
+how long a fetch may take. It knows nothing of `matbot.yaml`. It is
 `createHost`'s `acquire`, and its `locate` the resolver's; an embedder that wants none of it leaves `acquire`
 out and loads only what is already installed. What stays the CLI's is configuration: the `plugin` and
 `provider` tools record what was acquired in `matbot.yaml`, and the CLI's cache is `.plugins/` beside it.

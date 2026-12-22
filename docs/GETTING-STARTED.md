@@ -16,21 +16,27 @@ big-picture overview see [README.md](../README.md); for writing plugins see
 
 ## Installation
 
-matbot loads plugins from the project it runs in, so install it **into a project**, not
-globally. A `-g` or bare `npx` install runs, but the CLI then lives in a different
-`node_modules` than any plugin you `plugin add` — two copies of the core, which breaks the
-singleton contract. A local install keeps the CLI and its plugins in one tree:
-
 ```sh
-mkdir my-matbot && cd my-matbot
-npm i @matatbread/matbot-cli
+npx @matatbread/matbot-cli          # run it without installing
+# or
+npm i -g @matatbread/matbot-cli     # install the `matbot` command
 ```
 
-npm makes the `package.json`. If a directory above this one already has one, npm installs into that
-project instead: run `npm init -y` first to keep matbot here.
+matbot keeps its configuration (`matbot.yaml`, `.env`) and data (`.data/`) in the directory you run
+it in.
 
-Run it with `npx matbot` (the locally-installed bin) or via an npm script. From source, for
-development:
+The `plugin` tool installs an npm plugin into that directory's `package.json`, and refuses when there
+is none: run `npm init -y` there first. A plugin installed beside a global or `npx` CLI has its own
+copy of `plugin-api`, and matbot reports the two copies at each start. They work together (shared
+state is anchored on `globalThis`; see [duplicate-singletons.md](duplicate-singletons.md)), but they
+can drift to different versions. To keep one copy, install the CLI into the project and run its bin:
+
+```sh
+npm i @matatbread/matbot-cli
+npx matbot
+```
+
+From source, for development:
 
 ```sh
 git clone https://github.com/MatAtBread/matbot
@@ -50,8 +56,9 @@ matbot --session <id>              # resume an existing session
 matbot start                       # headless server mode (waits for a frontend plugin)
 ```
 
-> The examples write `matbot` for brevity. With a project install, invoke it as
-> `npx matbot …` (or via an npm script); from source, substitute `pnpm repl` / `pnpm start`.
+> The examples write `matbot`, the command a global install provides. Without one, invoke it as
+> `npx @matatbread/matbot-cli …`, or `npx matbot …` with a project install; from source, substitute
+> `pnpm repl` / `pnpm start`.
 > All three run the same entrypoint.
 
 Sessions are **ephemeral by default** — nothing is written to disk unless you pass
@@ -100,17 +107,20 @@ import is still gated.
 A body can compute and call tools. It can also import a node module — but not silently:
 the first time it tries, you are asked, by name:
 
-> Allow function **"fetch_prices"** to import **node:fs/promises**?
+> Allow function "fetch_prices" to import **node:fs/promises**? It gets whatever that module can do, with matbot's full access.
 >
 > ```
 >   1) Deny  (default)
->   2) Allow
->   3) Always allow function "fetch_prices" to import node:fs/promises
->   4) Always allow function "fetch_prices" to import anything under node:fs/
->   5) Always allow function "fetch_prices" to import any node builtin
->   6) Always allow ANY function to import node:fs/promises
->   7) Always allow every tool_function.import
+>   2) Always deny
+>   3) Allow
+>   4) Always allow function "fetch_prices" to import node:fs/promises
+>   5) Always allow function "fetch_prices" to import anything under node:fs/
+>   6) Always allow function "fetch_prices" to import any node builtin
+>   7) Always allow ANY function to import node:fs/promises
+>   8) Always allow every tool_function.import
 > ```
+>
+> (In a turn of a saved conversation, *for this turn* and *for this session* forms of these are listed too.)
 
 Answer with the number — in the terminal a select is listed and numbered once its options
 no longer fit on the prompt line, while short ones still read `[yes/NO]` and take a prefix.
@@ -149,8 +159,8 @@ only — what *for this session* at a prompt stores.) A subject names the parts 
 fails its type-check, saying why, rather than failing at its first call. "Always deny" at the
 prompt stores the same kind of answer, for that one function and module.
 
-The time limit is also readable and writable at run time, with `function_runner_config`:
-`get` reports what is in effect, `set` takes `timeoutMs`, and `clear` puts it back to what the
+The limits are also readable and writable at run time, with `function_runner_config`:
+`get` reports what is in effect, `set` takes `timeoutMs` and `memoryMb`, and `clear` puts them back to what the
 yaml above says. A change applies from the next run, and you are asked before it is written.
 It is an ordinary setting override, so it **wins over the yaml** and applies to the whole
 process. If you need a bound that nothing running can lift, the runner is a plugin — write your
@@ -181,12 +191,14 @@ Available provider types:
   5. chatjimmy  (@matatbread/matbot-provider-chatjimmy)
 
 Choose a type [1-5]: 1
-Provider name: deepseek
+Provider name (how this LLM key is named in /home/you/my-matbot/matbot.yaml and presented to you): deepseek
 Model name: deepseek-v4-flash
-Endpoint URL: https://api.deepseek.com/anthropic
-API key: ************************************
+Endpoint URL (blank for the adapter's default): https://api.deepseek.com/anthropic
+API key: sk-...
 
-Configuration written to ~/matbot/matbot.yaml
+Testing https://api.deepseek.com/anthropic… reachable
+
+Configuration written to /home/you/my-matbot/matbot.yaml
 ```
 
 > **No API key?** Try option 4 — `customer-services` is a free built-in provider that
@@ -212,7 +224,7 @@ with `--config`). Everything in it is optional — matbot will prompt for what i
 ```yaml
 providers:
   claude:
-    module: ./plugins/providers/anthropic
+    module: @matatbread/matbot-provider-anthropic
     endpoint: https://api.anthropic.com
     model: claude-sonnet-4-6
     credentials:
@@ -222,7 +234,7 @@ providers:
       temperature: 0.7
 
   deepseek:
-    module: ./plugins/providers/anthropic
+    module: @matatbread/matbot-provider-anthropic
     endpoint: https://api.deepseek.com/anthropic
     model: deepseek-v4-flash
     credentials:
@@ -352,8 +364,8 @@ default_settings:
     classifierProvider: fast-haiku
   @matatbread/matbot-cognition:
     innerVoiceProvider: fast-haiku
-    dream:
-      maxItems: 5
+    dream-time:
+      maxMergesPerPass: 5
 ```
 
 Keys are plugin **package names** — the name `plugin list` reports, which is not necessarily
@@ -390,8 +402,8 @@ A gate says *what* is being asked and what happens when nobody can be asked; the
 (core's default gate — see [DEFAULT-GATE.md](DEFAULT-GATE.md)) asks, offers to remember the answer, and honours what it
 remembered. It is built in — like the `plugin` and `provider` tools, it is there on every install,
 including a minimal one with an empty `plugins:` list, and needs no config line. Interactively that is
-allow or deny, *this time*, *for this session* or *always*, for the act or a broader subject the call site
-offers — dropdowns ending in Allow and Deny buttons in the web UI, and *Deny* / *Allow* / *Allow … for this session* / *Always
+allow or deny, *this time*, *for this turn*, *for this session* or *always*, for the act or a broader subject the call site
+offers — dropdowns ending in Allow and Deny buttons in the web UI, and *Deny* / *Always deny* / *Allow* / *Allow … for this session* / *Always
 allow "<subject>"* / *Always allow every `<gate>`* as buttons elsewhere; non-interactively — a boot, an HTTP install — each call site's own stated answer
 applies, which for a tool collision is "overwrite" (what lets a deliberate override win with nobody
 there to answer) and for everything else is "no".
@@ -417,11 +429,12 @@ overwrites — and `{}` allows every subject of that gate. Anything else asks. A
 `get` lists the answers in force — nothing on a fresh install, since a gate nobody has answered is
 simply not reported; pass a `gate` to ask about one by name.
 
-The gate ids are `tools.overwrite` (subject: the tool name, or `<plugin> *` for any tool from that
-plugin — what spares a reload of a plugin that replaces a built-in from asking again), `plugin.add` /
-`plugin.provision-deps` / `plugin.remove` / `plugin.npm-uninstall` / `plugin.remove-provisioned` / `plugin.load`,
+The gate ids are `tools.overwrite` (subject parts `tool` and `plugin`; `{ plugin: … }`, any tool from that
+plugin, is what spares a reload of a plugin that replaces a built-in from asking again), `tools.robo-submit`,
+`plugin.add` / `plugin.load` / `plugin.reload` / `plugin.provision-deps` / `plugin.remove` /
+`plugin.npm-uninstall` / `plugin.remove-provisioned`,
 `provider.add` / `provider.add-unverified` / `provider.add-unlisted` / `provider.update` /
-`provider.update-unverified` / `provider.update-unlisted` / `provider.remove`, and `mcp_action.add` / `mcp_action.remove`. A tool's ids are qualified with the
+`provider.update-unverified` / `provider.update-unlisted` / `provider.remove` / `provider.alias`, and `mcp_action.add` / `mcp_action.remove`. A tool's ids are qualified with the
 name it is *registered* under, so one answer covers both the node and browser implementations of a
 tool. The list is open: a plugin can declare ids of its own, and an id the policy does not recognise
 is asked about rather than allowed.
@@ -472,7 +485,7 @@ With the default filesystem storage backend, all runtime state lives in `.data/`
   settings/    — per-plugin key-value settings
   skills/      — skill documents (skills plugin)
   triggers/    — trigger documents (triggers plugin)
-  schedules/   — recurring background job definitions (background plugin)
+  jobs/        — background job definitions (background-jobs plugin)
   knowledge/   — KnowledgeIndex entries (persist-ki-bge plugin)
   bash-cwd/    — default working directory for bash tool execution
   files/       — file store blobs; workspace_action writes go here
@@ -494,7 +507,7 @@ Purely conversational — one provider, no plugins.
 # matbot.yaml
 providers:
   deepseek:
-    module: ./plugins/providers/anthropic
+    module: @matatbread/matbot-provider-anthropic
     endpoint: https://api.deepseek.com/anthropic
     model: deepseek-v4-flash
     credentials:
@@ -522,7 +535,7 @@ Adds bash execution, HTTP requests, workspace files, and a browser-accessible ch
 # matbot.yaml
 providers:
   claude:
-    module: ./plugins/providers/anthropic
+    module: @matatbread/matbot-provider-anthropic
     endpoint: https://api.anthropic.com
     model: claude-sonnet-4-6
     credentials:
@@ -531,11 +544,14 @@ providers:
       maxTokens: 8192
 
 plugins:
-  - ./plugins/bash
-  - ./plugins/http
-  - ./plugins/workspace
-  - ./plugins/frontend/web
+  - @matatbread/matbot-tool-bash
+  - @matatbread/matbot-tool-http
+  - @matatbread/matbot-tool-workspace
+  - @matatbread/matbot-frontend-web
 ```
+
+A package named under `plugins:` must be installed in the project; `plugin add` installs one and adds it
+here. A name that is not installed is skipped at startup with a warning.
 
 ```sh
 matbot
@@ -552,7 +568,7 @@ Open the URL in your browser — the same session continues in the web UI.
 ```yaml
 providers:
   deepseek:
-    module: ./plugins/providers/anthropic
+    module: @matatbread/matbot-provider-anthropic
     endpoint: https://api.deepseek.com/anthropic
     model: deepseek-v4-flash
     credentials:
@@ -561,12 +577,12 @@ providers:
       maxTokens: 16384
 
 plugins:
-  - ./plugins/skills
-  - ./plugins/triggers
-  - ./plugins/rumsfeld
-  - ./plugins/cognition
-  - ./plugins/sessions
-  - ./plugins/frontend/web
+  - @matatbread/matbot-skills
+  - @matatbread/matbot-triggers
+  - @matatbread/matbot-rumsfeld
+  - @matatbread/matbot-cognition
+  - @matatbread/matbot-sessions
+  - @matatbread/matbot-frontend-web
 ```
 
 ```sh
@@ -584,5 +600,5 @@ internal job — the triggers classifier, skills' content analysis, cognition's 
 not new profiles to stand up: to point one at a cheaper/faster (or, for the inner voice, a
 different-lineage) model, pin it to an existing provider with the relevant config tool —
 `triggers_config`, `skills_config`, or `cognition_config` (action `set`). A provider named
-`skills-classifier` is no longer picked up by name (since 0.5.0); pin it with `triggers_config` or
+`skills-classifier` is not picked up by name; pin it with `triggers_config` or
 `default_settings: { '@matatbread/matbot-triggers': { classifierProvider: skills-classifier } }`.

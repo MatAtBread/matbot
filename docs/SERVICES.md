@@ -5,7 +5,7 @@ For plugin authors: what `setup()` is handed, and the services plugins offer one
 ## Services available in `setup()`
 
 `setup(services)` receives a `MatbotMachine` — the intersection of two interfaces. **`MatbotRuntime`**
-is the fixed plumbing that is always present and never registerable (`complete`, `createStore`, the
+is the fixed plumbing that is always present and never registerable (`singleTurn`, `createStore`, the
 `hooks`/`tools`/`systemContext`/`providers` registries, plugin lifecycle, the registry API itself).
 **`MatbotServices`** is the bucket of services keyed by interface name — the surface third-party plugins
 augment (`StorageBackend?`, `KnowledgeIndex`, `Vault`, plus what plugins add), and, less its one derived key
@@ -27,7 +27,7 @@ interface MatbotRuntime {
   plugins(): readonly MatbotPlugin[];               // every plugin loaded now
   createPluginTool(extras: ExtraPlugins): Tool;     // core's `plugin` tool over a host's extra plugins
   createProviderTool(admin: ProviderAdmin): Tool;   // core's `provider` tool over a host's provider store
-  onContextQuiesce(flush: Quiescer): void;          // run work at the next quiescent edge
+  onContextQuiesce(flush: Quiescer): () => void;    // run work at the next quiescent edge; returns its unregister
 
   readonly TypeScriptStripper: TypeScriptStripper;   // host-provided, per-platform TS type-stripper
   readonly mounted:         Mounted;                 // react to a registry service (re)mounting / unloading
@@ -60,8 +60,8 @@ interface MatbotServices {
 ```
 
 Registered services and built-in members share one access surface: read them all as
-`services.InterfaceName`. `get(key)` still works, but a member read is the idiom — a member
-read of a key the object doesn't carry transparently falls back to the registry. Assignment
+`services.InterfaceName` — a member read of a key the object doesn't carry transparently falls back
+to the registry. Assignment
 (`services.X = …`) throws; `register()` is the only write path.
 
 A few members worth calling out:
@@ -74,15 +74,15 @@ A few members worth calling out:
 - **`isSubAgent()`** — `true` when this process is a background sub-agent (spawned by another
   matbot), not a top-level interactive run. Use it to suppress work that must be singular per bot
   identity — e.g. a frontend's long-poll loop, which would otherwise contend with the foreground
-  process on the same upstream connection. The signal is platform-sourced (the Node entry reads it
-  from the environment; the browser realm has no sub-agent notion and returns `false`).
+  process on the same upstream connection. The signal is the host's (`createHost`'s `isSubAgent`, which
+  the CLI answers from its environment); a host that gives none answers `false`.
 - **`mounted`** (`Mounted`) — subscribe to a registry service (re)mounting or being unloaded. Only
   needed if your `setup()` reads another service's *current state* to build cached/derived state (e.g.
   skills/triggers caching the `StorageBackend`'s documents, cognition seeding from the `SkillManager`);
   a pure map that resolves its dependency per-invocation through the member/proxy subscribes to
   nothing. `mounted.invalidate?.(key)` is the producer's side: it says a service is the same object but
   what it holds changed wholesale (a restore into the live backend), and is delivered to that key's
-  observers as a remount. See CLAUDE.md's *mount table* for the full contract.
+  observers as a remount. See *the mount table* in [design/services.md](design/services.md) for the full contract.
 - **`Notifier`** — the one fan-out for every "something changed" fact. Always present; see
   [Notifications](#notifications) below.
 
@@ -112,8 +112,8 @@ services.Analytics?.track(event);
 The registry is for **loose negotiation between independent parties** — the consumer neither
 knows nor cares who (if anyone) provides the capability, and degrades gracefully when it is
 absent. When one plugin is a *specialization* of another (it depends on it by construction),
-import and construct it directly with a hard `package.json` dependency instead. See CLAUDE.md
-for the full distinction and for the five swap-aware keys (`StorageBackend`, `KnowledgeIndex`,
+import and construct it directly with a hard `package.json` dependency instead. See
+[design/services.md](design/services.md) for the full distinction and for the five swap-aware keys (`StorageBackend`, `KnowledgeIndex`,
 `Vault`, `Notifier`, `PermissionGate`) — each carries a host boot default and reverts to it when the
 plugin that registered one is unloaded. For any key, unloading a plugin withdraws only its own
 registration: if another plugin had registered over it, that one stays; if it had displaced another

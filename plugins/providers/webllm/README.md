@@ -53,7 +53,7 @@ None.
 
 ## Settings
 
-None as plugin settings. A profile in `matbot.yaml` supplies `model` and `parameters`.
+None as plugin settings. A profile supplies `model` and `parameters`.
 
 The browser bundle's setup wizard offers it as a self-contained adapter with `Qwen3-4B-q4f16_1-MLC`.
 Configured by hand:

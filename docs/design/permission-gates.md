@@ -67,8 +67,7 @@ the host checks: its `<tool>` must be the calling tool's registered name, or a t
 **same plugin** — both `pluginName`s being host stamps (`register`, and for a turn tool the `screen` hook
 that offered it, whatever the tool claims). So a plugin cannot address a gate it does not own (tool-name
 collision on `register` closes the impersonation route), and one policy covers both runtimes'
-implementations of a tool — the CLI's and the browser's `plugin-tool` both register `plugin`; `mcp` and
-`mcp-http` both register `mcp_action`. The host reserves `tools.*` for core's own gates, which no tool is
+implementations of a tool — `mcp` and `mcp-http` both register `mcp_action`. The host reserves `tools.*` for core's own gates, which no tool is
 registered as.
 
 The same-plugin rule is for a tool whose NAME is built at run time: a `function-tools` function's name is
@@ -154,8 +153,8 @@ for a configured floor would be a lie half the time.
 The shape's one hazard is stated where it is read (`ToolContext.gate`): the decision is an object, so
 `if (!await ctx.gate(…))` is always false. Test `.allowed`.
 
-**The default policy is seeded, not a configured plugin** — it is core's (`core/src/default-gate`,
-exported as `defaultGate`). It has to be, because a *minimal* install's first act is adding a plugin or a
+**The default policy is seeded, not a configured plugin** — it is core's (`core/src/default-gate`'s
+`defaultGate`, the `gate` `assembleMachine` uses when a host passes none). It has to be, because a *minimal* install's first act is adding a plugin or a
 provider, which is gated: making the policy — or the means to inspect and undo an answer — depend on a
 `plugins:` line answers the question at exactly the wrong moment. It being seeded rather than registered
 also keeps `gate_action` from colliding with itself at every boot. The bare asking gate
@@ -281,8 +280,9 @@ optional members of `PermissionGate`, since only an owner knows what its parts m
 `{ caller }` too, which any gate's answer may name. `{}` forgets nothing rather than everything. Denials stay:
 each was a refusal a person chose, and forgetting one is theirs to agree to (`gate_action`). `migrate` rewrites
 by the owner's own `convert`, called from `setup` through `migrateGateSubjects`, which records the gates done in
-the owner's own settings, so a boot reads nothing again and a gate declared later is still migrated. The policy
-rewrites core's own gates itself, its built-in tools having no plugin to do it. A string subject that remains —
+the owner's own settings, so a boot reads nothing again and a gate declared later is still migrated. Since 1.0.0 no
+first-party owner has a format to migrate: the 0.6.x converters, core's included, are gone, and a store last
+written by 0.6.x is upgraded by running 0.6.2 on it once. A string subject that remains —
 configured in `default_settings:`, which no owner rewrites, or of an owner not loaded — is kept by every write
 until its owner rewrites it. `__matbot_core__.overwriteToolsOnCollision` is **not** migrated — the standing
 answer is re-offered the first time that collision comes round again, so adopt-once machinery would exist to

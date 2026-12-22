@@ -64,8 +64,10 @@ host.
 
 ## What's a plugin here (not core)
 
-The **auto-load core** (`matbot.web.json` → `plugins`) is kept minimal — just one:
+The **auto-load core** (`matbot.web.json` → `plugins`) is kept minimal — just two:
 
+- **`@matatbread/matbot-tool-types-browser`** — the browser's `ToolTypeIndex`, from the tool contracts
+  baked into each plugin's entry.
 - **`@matatbread/matbot-frontend-web`** (browser entry) — the full-featured in-process UI: the same
   `index.html` + `app.js` the Node server serves, mounted with no wire.
 
@@ -76,9 +78,10 @@ from **`@matatbread/matbot-host-web`**; it keeps the list of plugins a user adds
 reload — the same shape as the CLI, which builds its own from the filesystem. The `browser` plugin
 itself is bundled, and only makes that backend nameable.
 
-Everything else browser-safe — `browser`, `http`, `ask-user`, `sessions`, `edit-session`, `workspace`,
-`rumsfeld`, `triggers`, `skills`, `mcp-http`, `whoami`, `hook-logger`, `persist-ki-bge`,
-`json-validation`, `tool-store`, `function-tools`, `tool-router`, `cognition`, and the
+Everything else browser-safe — `browser`, `http`, `ask-user`, `sessions`, `session-data`, `edit-session`,
+`detach-hook`, `parallel-map-reduce`, `workspace`, `frontend/control-ui`, `media-query`, `rumsfeld`,
+`triggers`, `background-jobs`, `skills`, `mcp-http`, `whoami`, `hook-logger`, `persist-ki-bge`,
+`json-validation`, `tool-store`, `function-tools`, `tool-router`, `cognition`, `provenance`, and the
 `storage/google-drive` backend — is **baked-but-idle** (`bundledPlugins`): in the artifact and the
 import map but not auto-loaded, offered via the `plugin` tool's `discover_local` and loaded on demand
 by package name (which persists across reloads). The provider adapters (anthropic / openai-compat /
@@ -111,6 +114,6 @@ you don't want the wizard.
 - **Runtime remote plugin loading** (`plugin add <url>`) requires http (not `file://`) and a recent
   browser; it fetches raw `.ts` and type-strips it in-page, lazy-loading sucrase from a CDN on first
   use (so that one path needs network). The inlined baseline has neither requirement.
-- **Size**: ~530 KB —
-  the build-time-stripped JS modules and the loader, nothing else. No compiler is inlined.
+- **Size**: ~2.4 MB (~700 KB gzipped) —
+  the build-time-stripped JS modules, the loader and the UI's assets. No compiler is inlined.
 - Secrets persist in `localStorage` in plaintext — single-user local use only.

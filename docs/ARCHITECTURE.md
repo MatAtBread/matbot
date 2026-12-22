@@ -14,8 +14,8 @@ The core is infrastructure, not product. It owns orchestration (the `SessionRunn
 `Message`, `Session`, `Tool`, `Hook`, `ProviderAdapter`, `Store`, `Vault`), and the default service
 facades. Everything concrete — LLM adapters, storage backends, knowledge indexes — is plugged in
 rather than baked in. The host bootstrap (`apps/cli`, `apps/web-bundle`) is the only layer allowed to
-read env/argv/yaml: it builds `MatbotServices`, resolves provider and plugin modules, installs the
-`PrincipalCarrier`, and creates the swappable store/file/knowledge facades. The public extension
+read env/argv/yaml: it installs the `PrincipalCarrier`, resolves provider and plugin modules, and stands
+the machine up with core's `assembleMachine`, which creates the swappable store/file/knowledge facades. The public extension
 interfaces along the bottom — `Tool`, `Hook`, `Store`/`FileStore`, `ProviderAdapter`, `MatbotServices`
 — are the entire contract a plugin author needs.
 
@@ -55,6 +55,6 @@ assistant message (text, thinking, tool calls) is appended to the session store;
 emitted tool calls, they execute (gated by the `toolcall` hook, with stdout/stderr streaming live)
 and the loop repeats. Throughout, a tool reaches the services on its `ToolContext` — `Vault`,
 `FileStore`, and `loadPlugin()`/`unloadPlugin()`; the broader `MatbotServices` surface (`Store`s via
-`createStore`, `KnowledgeIndex`, `complete`, the registry) is what a plugin captures in its `setup()`.
+`createStore`, `KnowledgeIndex`, `singleTurn`, the registry) is what a plugin captures in its `setup()`.
 
 ![matbot turn flow: user → LLM → core services/tools → LLM → frontend](architecture-3-flow.svg)

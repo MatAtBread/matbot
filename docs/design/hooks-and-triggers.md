@@ -39,7 +39,7 @@ interface Trigger {
   id; version;
   conditions: { kind: 'ephemeral' | 'contextual' | 'retract' | 'followup'; rule: string }[];
   invoke: { tool: string; params?: unknown };
-  enabled?: boolean; createdAt; updatedAt;
+  cooldown?; enabled?: boolean; createdAt; updatedAt;
 }
 ```
 

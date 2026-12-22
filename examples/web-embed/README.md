@@ -6,7 +6,7 @@ is used: the page draws its popup, and matbot is three packages loaded by one `<
 
 ```sh
 cd examples/web-embed
-pnpm start               # host-web from jsDelivr, once 0.7 is published
+pnpm start               # host-web from jsDelivr, once 1.0 is published
 node serve.mjs --local   # host-web from this checkout, after `pnpm web-build` at the root
 ```
 

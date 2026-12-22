@@ -61,8 +61,8 @@ All writes are compare-and-swap where concurrent updates are possible — `cas(i
 next)`, never a bare `set`. The **one place CAS is not sufficient** is a session with a turn in
 flight: the runner commits its own in-memory copy with an unconditional `set`, so it clobbers a
 correct CAS without ever comparing versions. A live session's document belongs to the runner; write
-it from a hook, a UI route or a background job only at the quiescent edge (see [Persisting work
-computed after a turn](HOOKS.md#persisting-work-computed-after-a-turn)).
+it from a hook, a UI route or a background job only through `SessionRunner.write`, which runs the write
+between that session's turns (see [Persisting work computed after a turn](HOOKS.md#persisting-work-computed-after-a-turn)).
 
 `StoreQuery` is a deliberately minimal grammar designed to translate to a real backend (SQL
 `WHERE`, Elasticsearch `bool`, Mongo `find`, IndexedDB cursor) rather than be interpreted by an

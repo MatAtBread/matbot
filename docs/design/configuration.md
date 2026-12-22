@@ -6,7 +6,7 @@ Moved unchanged from `CLAUDE.md`, which keeps the short form of these rules.
 
 `default_settings:` in `matbot.yaml` (`BrowserConfig.defaultSettings` in the browser) is a **read-only
 floor** under `services.settings()`, keyed by plugin NAME — the settings namespace — and installed by
-the host at boot with `installSettingsDefaults`. It exists so a project can ship an opinionated install
+the host at boot through `assembleMachine`'s `defaultSettings` option. It exists so a project can ship an opinionated install
 without a wrapper package per plugin: identity is loader-derived from the package name, so wrapping a
 plugin to initialise it MOVES its settings namespace to the wrapper, orphaning what the install already
 stored and colliding on every tool name if both load.

@@ -54,7 +54,8 @@ from the endpoint's own word for it with `withFailure`, as the Anthropic adapter
 | `refusal` | `text: string` |
 | `unknown-block` | `blockType: string, raw: unknown` |
 | `truncated` | `reason: 'max-tokens' \| 'stream-end'`, `raw?: string` |
-| `usage` | `inputTokens, outputTokens, costUsd?, cacheReadTokens?, cacheCreationTokens?` |
+| `progress` | `pct: number`, `message?: string` — work before the provider can answer (an on-device model loading); live-only |
+| `usage` | `inputTokens, outputTokens, cacheReadTokens?, cacheCreationTokens?, reported?` |
 | `done` | — |
 
 **`truncated` — the response was cut short, and the model did not choose to stop.** `max-tokens` is

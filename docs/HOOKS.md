@@ -80,51 +80,47 @@ be done inline without the user paying for it.
 - **Fire and forget from `followup`** and the write races the next turn's `end()` and loses.
   Silently.
 
-The answer is neither: compute detached, then land the *write* at the **quiescent edge** — the next
-moment nothing holds the machine.
+The answer is neither: compute detached, then hand the *write* to the session's runner.
+`services.run.write(sessionId, attempt, lost)` makes the runner the session's one writer: it runs
+`attempt` between that session's turns, in the order writes arrive, and no turn of the session starts
+until it has finished. Other sessions' turns do not delay it.
 
 ```ts
-import { onContextQuiesce } from '@matatbread/matbot-plugin-api';
-
 services.hooks.register({
   on: 'followup',
   handler(ctx) {
     const { id } = ctx.session;
-    void summarise(ctx.session).then(marker => {
-      // One-shot: unregisters as it fires. The closure holds the work, so there is no pending flag.
-      onContextQuiesce(un => { un(); return applyMarker(id, marker); });
-    });
+    void summarise(ctx.session).then(
+      marker => services.run?.write(id, () => applyMarker(id, marker), `[my-plugin] summary of "${id}" lost to concurrent writes.`),
+      e => console.error(`[my-plugin] summary of "${id}" failed:`, e),
+    );
     // Returns immediately — the pump moves on and the next turn starts.
   },
 });
 ```
 
-Registering is all a stager does: it **announces** the work, so the barrier engages and an edge is
-guaranteed to arrive rather than depending on the machine happening to go idle. And `machineBusy`
-waits for staged work before taking its hold, so the next pump run will not read its copy of the
-session until your flusher has settled — the window a detached write races is closed, not narrowed.
+`attempt` reads the session itself and writes it with compare-and-swap, which still answers a writer
+outside this runner. It resolves `false` only when that CAS lost, to be read and tried again, and `true`
+once finished, whether or not it wrote; `lost` is logged if every attempt loses. It never runs before
+`write` returns, and the returned `deferred` says whether it is waiting for a turn — which may be the
+caller's own, so never await `done` from inside a turn of that session.
 
-The latency objection does not transfer, because what is registered is the *write*, not the work:
-the next turn waits for a store round-trip, not for an LLM call. Keep it that way. A flusher may
-return a promise and the edge will wait for it, which is the point — and also the trap, since a slow
-flusher is the blocking `followup` again by another route.
+The latency objection does not transfer, because what is handed over is the *write*, not the work:
+the session's next turn waits for a store round-trip, not for an LLM call. Keep it that way. A slow
+`attempt` is the blocking `followup` again by another route.
 
-Three practical notes:
+Two practical notes:
 
-- **Re-read at the edge.** It is the first moment the committed document is readable; take it from
+- **Re-read in `attempt`.** It is the first moment the committed document is readable; take it from
   the store rather than closing over the copy your hook was handed.
-- **Serialise your own deferred writes.** Two landing at once compare-and-swap the same document
-  concurrently. `plugins/edit-session/src/defer.ts` is the worked example: a promise tail plus a
-  one-shot quiescer.
-- **A quiescer is not bound to your plugin's load extent**, unlike `services.mounted.observe`. A
-  one-shot is self-limiting; a standing registration survives `unloadPlugin` and will fire into a
-  torn-down closure, so unregister it yourself.
+- **Your writes are already serialised.** The runner runs a session's writes one at a time, in arrival
+  order. `writeEdit` in `plugins/edit-session/src/index.ts` is the worked example.
 
 **Or keep the state out of the session entirely.** If what you compute can live in your own
 document, write it there and fold it in at `screen` — which may replace the session outright, so one
 pass can inject the new summary and elide the previous one. Eliding on entry is also what stops
 `followup`'s append-only `markers` from accumulating one summary per summarisation. That path never
-writes the session and so has no clobber window at all; reach for the edge when the thing genuinely
+writes the session and so has no clobber window at all; reach for `SessionRunner.write` when the thing genuinely
 belongs *on* the session.
 
 ## Markers

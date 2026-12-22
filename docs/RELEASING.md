@@ -10,9 +10,11 @@ pnpm publish-check      # dry audit: what would publish, and what would stop it
 pnpm publish-all        # preflight → publish → reconcile → verify
 ```
 
-`publish-check` and `publish-all` start by running `pnpm typecheck` and `pnpm test`, then
+`publish-check` and `publish-all` run `pnpm typecheck` and `pnpm test`, then
 `pnpm check:placement` (a stale plugin table or plugin README header; `pnpm plugin-table` rewrites them)
-and `pnpm check:reference` (a stale TOOLS-REFERENCE or API-REFERENCE; `pnpm reference` rewrites them).
+and `pnpm check:reference` (a stale TOOLS-REFERENCE or API-REFERENCE; `pnpm reference` rewrites them),
+and then `apps/cli/test/standalone-install.test.ts` against the registry as the release would leave it
+(`npm i @matatbread/matbot-cli` in an empty directory, and the CLI adding a plugin).
 Any failure blocks the release.
 
 **One release version.** The harness — `core`, `plugin-api` and the apps, the `fixed` group in
@@ -31,8 +33,8 @@ rewrites the versions — renaming each package CHANGELOG's fresh heading to mat
 bundle.
 
 Peer ranges are `workspace:^`, rewritten at pack time from the dependency's own version, so a bump drags
-no dependent along. A *minor* on `plugin-api` still escalates every peer-dependent to `1.0.0` — at `0.x`,
-`^0.4.7` does not admit `0.5.0` — so ordinary releases use `patch`.
+no dependent along. A *major* on `plugin-api` still moves every peer-dependent — `^1.0.0` does not admit
+`2.0.0` — so ordinary releases use `patch` or `minor`.
 
 `pnpm publish-all` (`scripts/publish.mjs`) treats **the registry, not a command's exit code, as the
 source of truth**: preflight → canary → settle → reconcile → verify. It reads what npm actually

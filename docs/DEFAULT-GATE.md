@@ -94,7 +94,8 @@ An answer is a list of subjects, each the **parts** it names: `{ tool: bash }`,
 `{ function: probe, module: 'node:fs' }`. A part left out matches any value of it, so `{}` is every subject of
 the gate (`true` is read the same way). [SECURITY.md](SECURITY.md#what-is-gated) lists each gate's parts. A
 subject still written as one string, the format before subjects had parts, matches nothing. It is kept, and
-warned about once, until the plugin that owns the gate rewrites it as parts. One configured in
+warned about once, until the plugin that owns the gate rewrites it as parts. Since 1.0.0 no first-party plugin
+rewrites them: run 0.6.2 once to convert stored ones ([UPGRADING.md](UPGRADING.md)). One configured in
 `default_settings:` is never rewritten: write it as parts.
 
 Denials live beside the allows, under `deny:<gate>`, in the same shape.

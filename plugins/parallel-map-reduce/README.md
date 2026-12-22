@@ -40,7 +40,7 @@ code rather than writing it out:
 const s = await tool.session_action({ action: 'list' });
 return tool.parallel_map_reduce({
   mapPrompt:    'Read the conversation named below and suggest 1–3 topic tags. Reply with the tags only.',
-  items:        s.items.map(x => `Session ID: ${x.id}`),
+  items:        s.map(x => `Session ID: ${x.id}`),
   reducePrompt: 'Group the conversations above by their tags.',
 });
 ```

@@ -61,5 +61,5 @@ alias's name, and a per-call override is `req.parameters`.
 
 ## Thinking blocks (Anthropic)
 
-When `parameters.thinking` is set, complete `{ type: 'thinking', thinking, signature }` blocks are stored and round-tripped verbatim. Never strip them.
+When `parameters.thinking` is set, complete `{ type: 'thinking', thinking, signature }` blocks are stored in the session verbatim, signature included. Never strip them from a session. The adapter does not send earlier thinking or redacted-thinking blocks back (`plugins/providers/anthropic/src/convert.ts`): a signature verifies only for the exact request it was made for, and the neutral message format cannot prove that the next request is that one, so it elides them rather than send possibly-invalid input.
 

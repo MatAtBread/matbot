@@ -95,19 +95,22 @@ duplicate a host singleton (subtle, dangerous) or make a package manager try to 
 your code never imports (a hard install failure when that package isn't published). Place every
 dependency by this rule:
 
-**`peerDependencies` — the host-provided singletons.** `@matatbread/matbot-plugin-api` and
-`@matatbread/matbot-core` are supplied by the host (the CLI, the browser bundle) as **exactly one
-shared instance**. A plugin must bind to *that* instance — never bundle its own copy. A second copy
+**`peerDependencies` — the host-provided singleton.** `@matatbread/matbot-plugin-api` is supplied by
+the host (the CLI, the browser bundle) as **exactly one shared instance**. A plugin must bind to *that*
+instance — never bundle its own copy. (No plugin depends on `@matatbread/matbot-core` at all: what a
+plugin needs of the machine is on what `setup()` is handed. A plugin's own tests may take it as a
+`devDependency` to stand a machine up.) A second copy
 breaks `instanceof`, the ambient principal carrier, shared registry state, and `declare module`
 augmentation — all of which depend on object/type identity being shared across the whole process.
-Declaring them as peers says "I need this; the host provides it," so the package manager won't
-install a duplicate into your plugin's tree. **Always mirror each peer in `devDependencies`** too —
+Declaring it as a peer says "I need this; the host provides it," so the package manager won't
+install a duplicate into your plugin's tree. **Always mirror the peer in `devDependencies`** too —
 peers are not installed for you, so the mirror is what lets the plugin typecheck, test, and run
 standalone during development.
 
 **`dependencies` — real runtime libraries you import.** Third-party npm packages whose *values* you
 import and call at runtime (a parser, a client library), plus any first-party matbot package you
-depend on **by construction** — the *specialization* relationship from CLAUDE.md, where your plugin
+depend on **by construction** — the *specialization* relationship from
+[services](design/services.md), where your plugin
 imports another plugin's runtime code and constructs it (e.g. `background-jobs-node` →
 `background-jobs`, `tool-mcp` → `mcp-http`). These are installed into your tree and shipped.
 
@@ -125,12 +128,13 @@ if it isn't published — for a package your code never imports.
 
 | Question | Bucket |
 |---|---|
-| Is it `plugin-api` or `core`? | `peerDependencies` **+** `devDependencies` mirror |
+| Is it `plugin-api`? | `peerDependencies` **+** `devDependencies` mirror |
+| Is it `core` or a `host-*` package? | never a runtime dependency of a plugin (`devDependencies`, for a test only) |
 | Do you `import` a **value** from it and use it at runtime (construct/call)? | `dependencies` |
 | Do you `import type` from it only (runtime coupling is via `services.X`)? | `devDependencies` |
 | You don't reference it at all? | remove it |
 
-The first-party packages in this repo follow exactly this: `plugin-api`/`core` are peers everywhere;
+The first-party packages in this repo follow exactly this: `plugin-api` is a peer everywhere;
 `background-jobs-node` keeps `background-jobs` in `dependencies`; `frontend-web`, `cognition`, and `web-principal-user`
 keep their type-only `@matatbread/*` imports in `devDependencies`.
 
@@ -177,16 +181,17 @@ plugins:
 plugin({ action: 'add',            specifier: '@matatbread/matbot-tool-bash' })
 plugin({ action: 'remove',         specifier: '@matatbread/matbot-tool-bash' })  // address by package name
 plugin({ action: 'reload',         specifier: '@matatbread/matbot-tool-bash' })  // re-import from disk
+plugin({ action: 'refresh',        specifier: '@matatbread/matbot-tool-bash' })  // fetch again, then reload
 plugin({ action: 'list' })                                                       // configured + loaded, with matbotRuntime
 plugin({ action: 'discover_local' })                                             // scan plugins + the .plugins cache
-plugin({ action: 'store-key',      name: 'SOME_API_KEY' })                       // supply a missing secret (value entered out-of-band)
+plugin({ action: 'store-key',      key: 'SOME_API_KEY' })                        // supply a missing secret (value entered out-of-band)
 ```
 
 Plugins are hot-loaded immediately — no restart needed. **Address an installed plugin by its
 canonical `package.json` name** (preferred) or its exact `matbot.yaml`/config entry — never the
 resolved `file://` path or per-load `blob:` URL. `reload` re-imports a plugin (and, with the Node
 resolve hook installed, the first-party modules it imports) from disk to pick up code changes; see
-CLAUDE.md's *Plugin hot-reload* for the freshness mechanism and its caveats.
+*Plugin hot-reload* in [architecture](design/architecture.md) for the freshness mechanism and its caveats.
 
 ### Three routes in
 
@@ -282,14 +287,14 @@ a sibling file behave normally, and the tree stays a real package the model can 
 
 **That tree is the cache.** A file already mirrored is read from disk and never re-fetched, so a restart
 makes no requests at all and works with no network. The trade is deliberate: a restart never picks up
-changed upstream source. `reload` with `refresh` (the default here) is the one path that does — it evicts
+changed upstream source. `refresh` is the one path that does — it evicts
 the plugin's cached source, so the manifest and every file come from upstream, which is also how a moved
 entry or a renamed package is noticed.
 
 **A refresh drops the fetched half of that subtree, not all of it.** Dependencies installed into the
 plugin's cache directory (below) stay, and a refreshed manifest declaring a new one makes the same install
-offer `add` does — the fetch used to remove them, which made `reload` impossible for any fetched plugin
-with a dependency. The evicted source is set aside rather than deleted, so a reload whose load then fails
+offer `add` does — the fetch used to remove them, which made a refresh impossible for any fetched plugin
+with a dependency. The evicted source is set aside rather than deleted, so a refresh whose load then fails
 restores the copy that was working and loads that instead: a failed reload is a no-op, not an outage.
 
 **Removing one takes its cache with it.** `plugin remove` deletes the plugin's source, the dependencies
@@ -306,7 +311,7 @@ resolves from the plugin's cache directory, then the host, so:
 
 - a third-party dependency its `package.json` declares is **installed into its cache directory** with npm,
   planned from the manifest before anything is loaded — `add` lists every package (transitives included)
-  in the approval for the plugin itself, and a `reload` whose refreshed copy declares a new one offers it
+  in the approval for the plugin itself, and a `refresh` whose new copy declares a new one offers it
   before loading that copy; declined there, the working copy is restored;
 - a third-party dependency can instead be written as a **URL import**, fetched on demand and kept under
   its URL (below) — the one spelling that also works in the browser, where nothing can be installed;
@@ -339,7 +344,8 @@ resolves from the plugin's cache directory, then the host, so:
   another.
 - **A tarball or git URL is not this route** — it is a package manager's, and `plugin add` refuses it.
 - **Hot reload does not cross a hard-dependency edge.** To pick up a dependency's code changes, reload the
-  *dependent*, not the dependency. Unchanged by any of this, and documented in CLAUDE.md.
+  *dependent*, not the dependency. Unchanged by any of this, and documented in
+[architecture](design/architecture.md).
 
 ---
 
@@ -407,9 +413,9 @@ proxy a generator calls, and the wire description the model sees — while an *u
 still rejected. It is an extension point, not a widening hole. `@matatbread/matbot-storage-google-drive`
 does exactly this to mark each plugin as Drive-synced or local.
 
-The same constraint is why a tool with **two implementations** (`plugin` and `provider` each have a
-node and a browser one) declares a single shared arm-union from `plugin-api` rather than one
-declaration apiece: two declarations of one key differ the moment the implementations do, and the
+The same constraint is why a tool whose implementation a host builds (`plugin` and `provider`, which
+core makes over each host's own `ExtraPlugins`/`ProviderAdmin`) declares a single shared arm-union from
+`plugin-api` rather than one declaration apiece: two declarations of one key differ the moment the implementations do, and the
 surviving one is whichever the compiler happened to see first. `buildMatbotToolsDts` reports any such
 clash it finds rather than silently picking a winner.
 

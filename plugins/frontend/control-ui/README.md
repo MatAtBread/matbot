@@ -126,11 +126,11 @@ knows only core features: conversations, the composer, the turn view.
 
 ## The grammar
 
-One recursive item shape and three small string syntaxes (path, condition, placeholder); the rest is plain
-JSON. A verb sits in one of three places, each with its own placeholders: on the panel, on an item (a
+One recursive item shape, two small string syntaxes (path, placeholder) and a condition, which is a store
+query's `Filter`; the rest is plain JSON. A verb sits in one of three places, each with its own placeholders: on the panel, on an item (a
 row), or on a grouping (each of its sections). A model writes most descriptions, so every rule should be obvious from an example, and a frontend
-parses it with a split on `.`, a check for `!` and `=`, and one regular expression. The types are in
-[src/types.ts](src/types.ts).
+parses it with a split on `.` and one regular expression. The types are in
+[@matatbread/matbot-control-ui-types](../control-ui-types/src/index.ts).
 
 ```ts
 interface Panel {
@@ -345,7 +345,7 @@ interface SectionView { key: string | null; kind?: FieldKind; rows: RowView[]; v
 interface RowView   { id; fields: FieldView[]; verbs: VerbView[]; links: LinkView[]; children: RowView[] }
 interface FieldView { kind: FieldKind; styles: FieldStyle[]; value: string | number; title? }
 interface VerbView  { ref; name; icon?; opens?: 'url' | 'session' | 'file'; input?: Record<string, { prompt; choices?: { value; text }[]; default? }> }
-interface LinkView  { panel; text; where?: Record<string, string>; count?: number; id? }
+interface LinkView  { panel; text; where?: Cond; count?: number; id? }
 ```
 
 Only shown things are in it: groups and verbs whose tools are registered, fields that are present and whose
@@ -449,7 +449,7 @@ links can be expanded (a `<details>` with a ▸): those are drawn only when it i
 | `code` | A preformatted block when expanded; an object is pretty-printed JSON. | `.cp-code` |
 | style `error` | Red text; a red badge in place of the hashed colour. On `text`, nothing, as text is not drawn. | `.cp-error` |
 | style `strike` | Struck through and dimmed. | `.cp-strike` |
-| style `color: …` | A badge takes the colour in place of the hashed one, mixed toward the theme the same way; other fields' text is tinted with it. A value the browser does not take for a colour is passed over. To colour by value, give the field once per value, each with its `when`: `{ path: 'effect', as: ['badge', 'color: green'], when: 'effect=allow' }`. | `.cp-tinted`, `--cp-tint` |
+| style `color: …` | A badge takes the colour in place of the hashed one, mixed toward the theme the same way; other fields' text is tinted with it. A value the browser does not take for a colour is passed over. To colour by value, give the field once per value, each with its `when`: `{ path: 'effect', as: ['badge', 'color: green'], when: { op: 'eq', field: 'effect', value: 'allow' } }`. | `.cp-tinted`, `--cp-tint` |
 | `title` | A tooltip on the field, except for `text` (in the row's tooltip). | |
 | `when` | Rule 5. | |
 | `verbs` (item) | Icon buttons at the line's right, in order, shown while the pointer is over the line. The icon, or the name without one; the name is the tooltip. | `.plugin-actions`, `.cp-verb` |
@@ -486,7 +486,7 @@ with section verbs. A small one:
   "name": "gates", "title": "Permissions", "icon": "🛡️",
   "groups": [{ "list": { "tool": "gate_action", "params": { "action": "list" } }, "rows": "entries",
     "item": { "id": "id",
-      "fields": [{ "path": "subject", "as": "label" }, { "path": "gate", "as": "id" },
+      "fields": [{ "path": "label", "as": "label" }, { "path": "gate", "as": "id" },
                  { "path": "effect", "as": "badge" }],
       "verbs": [{ "name": "Clear", "icon": "×", "when": { "op": "eq", "field": "effect", "value": "allow" },
                   "do": { "tool": "gate_action", "params": { "action": "clear", "ids": ["$selected"] } },
@@ -564,9 +564,10 @@ alone, with no `matbotRuntime`, is a plain dependency that costs nothing at run 
 discovery pass over it. A test holds it to types: each file must compile to nothing.
 
 **Why `Call` is typed only partly.** Typing a call needs the tool's `ToolContracts` augmentation in scope,
-which a published plugin has only for its own tools and those in plugin-api (`plugin`, `provider`): a
-type-only import of another plugin's package would break the type-check of anyone without it installed.
-So a panel names the tools it calls untyped (`TypedCall<'gate_action'>`), and only those escape. An arm's
+which a published plugin has only for its own tools and those in plugin-api (`plugin`, `provider`,
+`gate_action`, `single_turn`, `about_matbot`): a type-only import of another plugin's package would break
+the type-check of anyone without it installed.
+So a panel names the tools it calls untyped (`TypedCall<'some_tool'>`), and only those escape. An arm's
 params type is also a pattern, not the whole input, so the compiler holds `tool` and `action` and little
 more. `check` does the rest against the live contracts.
 

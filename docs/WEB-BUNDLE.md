@@ -16,7 +16,7 @@ mechanics (the assembler, the in-page loader, try-it-live link, CORS/storage cav
 
 The headline: **the same client UI runs unchanged whether it's served from Node over HTTP+SSE or
 hosted entirely in the browser in-process.** There is one `index.html` + one `app.js`
-([plugins/frontend/web/src/](../plugins/frontend/web/src/)) — byte-identical in both
+([plugins/frontend/web/static/](../plugins/frontend/web/static/)) — byte-identical in both
 modes — and every server touch-point is routed through a single runtime global:
 
 ```js
@@ -33,8 +33,8 @@ satisfy one contract:
 | **`browser.js`** | baked into the bundle (`frontend/web` browser entry) | drives `services.run` / `services.tools` **in-process**, no wire |
 
 The contract (read it in [http-transport.js](../plugins/frontend/web/static/http-transport.js)):
-`hostRuntime`, `callTool`, `createSession`, `submit`, `sessionEvents`,
-`answerPrompt`, `answerEnv`, `abort`, `statusEvents`, `notifications`, `openFile`.
+`hostRuntime`, `callTool`, `createSession`, `submit`, `sessionEvents`, `ephemeral`,
+`answerPrompt`, `answerEnv`, `abort`, `stop`, `statusEvents`, `notifications`, `openFile`, `mediaUrl`.
 `statusEvents` and `notifications` are read-only `AsyncIterable` observation streams (session
 busy/idle; every "something changed" fact — files, skills, sessions, tool-registry CRUD, plugin
 load/unload — as one `Notification` sequence discriminated by `kind`). Over HTTP each is one SSE
@@ -47,8 +47,8 @@ coordination — the busy push, prompt parking, per-session subscribe, the buffe
 context — re-expressed without HTTP. Streaming is the same `AsyncIterable<PipelineEvent>` the runner
 emits natively; in-process is simply that iterable, HTTP demuxes it back out of one SSE stream.
 
-All SSE streams live under a dedicated `/events/` prefix — `GET /events/sessions` (busy/idle),
-`/events/sessions/:id` (per-session turns) and `/events` (one multiplexed global stream carrying
+All SSE streams live under a dedicated `/events` prefix — `GET /events/sessions/:id` (per-session
+turns) and `/events` (one multiplexed global stream carrying
 `session-busy` plus every `notification`, which replaced the per-kind `/events/files`,
 `/events/files/:ns/:name`, `/events/tools` and `/events/plugins` streams) — so no author-controlled
 path segment can shadow a route (a tool named `events` no longer collides with `POST /tools/:name`).
@@ -59,7 +59,7 @@ path segment can shadow a route (a tool named `events` no longer collides with `
 ([package.json](../plugins/frontend/web/package.json)):
 
 ```jsonc
-"exports": { ".": { "browser": "./src/browser.js", "import": "./src/index.ts", "default": "./src/index.ts" } }
+"exports": { ".": { "browser": "./static/browser.js", "import": "./src/index.ts", "default": "./src/index.ts" } }
 ```
 
 - **Node** resolves `["node","import"]` → `index.ts` → `server.ts` (the HTTP server). Unchanged.
@@ -87,17 +87,19 @@ The browser has no `matbot.yaml`. Its `matbot.web.json` is the analogue, and plu
 **three layers** — the same shape as Node, just sourced differently:
 
 1. **Auto-load core — `plugins[]`.** Loaded at boot, like `matbot.yaml`'s `plugins`. Kept minimal:
-   just **`browser`** (IndexedDB/OPFS storage + the `plugin` tool) and **`frontend/web`** (the UI).
-   Nothing else auto-loads.
+   just **`tool-types-browser`** (the browser's `ToolTypeIndex`) and **`frontend/web`** (the UI).
+   Nothing else auto-loads. The storage backend (`browser`'s IndexedDB/OPFS), the vault and core's
+   `plugin` and `provider` tools are the bootstrap's own, not plugins.
 
 2. **Baked-but-idle — `bundledPlugins[]`.** Baked into the artifact *and* the import map but **not**
    auto-loaded. They're the browser analogue of Node's on-disk `plugins` — present, ready,
-   and offered for on-demand activation. The browser `plugin` tool's **`discover_local`** action
+   and offered for on-demand activation. The `plugin` tool's **`discover_local`** action
    lists them (with `specifier` = their package name); the UI's plugin panel and "enable" banners
    surface them. Loading one is a single `plugin add`.
 
-3. **Remote — a URL.** `plugin add https://…` fetches raw `.ts`, type-strips it in-page (sucrase from
-   a CDN), and loads it. Requires http (not `file://`) and the network.
+3. **Remote — a URL or an npm name.** `plugin add https://…` fetches raw `.ts`, type-strips it in-page
+   (sucrase from a CDN), and loads it; a package name the bundle does not have is fetched the same way
+   from npm through jsDelivr. Requires http (not `file://`) and the network.
 
 ### Why baked-but-idle matters: persistence
 
@@ -111,10 +113,9 @@ layers differ sharply:
 - A `mbmod:` synthetic id or a `/plugins/…` HTTP path does *not* survive cleanly (ephemeral blob, or
   http-only re-fetch).
 
-So the browser `plugin` tool **canonicalizes what it persists**: after a successful load, if the
-plugin is baked (its name is a key in the bundle's `packageEntries`), it persists the **package
-name**; only genuinely remote plugins keep their URL
-([plugin-tool.ts](../core/src/plugin-tool.ts)). The package name is also the one
+So the bundle **canonicalizes what it persists**: if the plugin is baked (the bundle knows its
+package name), it persists the **package name**; only genuinely remote plugins keep their URL
+([extra-plugins.ts](../apps/web-bundle/src/extra-plugins.ts)). The package name is also the one
 specifier common to Node and the browser. Net effect: enable a bundled plugin once, and it sticks
 across reloads.
 
@@ -122,8 +123,7 @@ across reloads.
 
 The auto-load `plugins[]` are baked into the artifact, so they can't be removed at runtime — the
 `plugin remove` action only manages the persisted user-added set (the mutable layer). To drop a
-core plugin, remove it from `matbot.web.json` and rebuild. (See the "disabled set" note below if you
-ever want runtime opt-out.)
+core plugin, remove it from `matbot.web.json` and rebuild.
 
 ### Adding / trimming plugins
 
@@ -197,7 +197,7 @@ behind `window.matbotTransport`:
 `frontend/web` is one package with a `browser` export condition:
 
 ```jsonc
-"exports": { ".": { "browser": "./src/browser.js", "import": "./src/index.ts", "default": "./src/index.ts" } }
+"exports": { ".": { "browser": "./static/browser.js", "import": "./src/index.ts", "default": "./src/index.ts" } }
 ```
 
 Node resolves to `index.ts` (the HTTP server); the assembler prefers `browser.js` (the
@@ -212,16 +212,17 @@ in-process mount). One package, two runtimes, no duplicated UI.
 The browser has no `matbot.yaml`. Its `matbot.web.json` is the analogue. Plugins fall
 into three layers:
 
-1. **Auto-load (`plugins[]`)** — loaded at boot. Kept minimal: just `browser` (IndexedDB/OPFS
-   storage + the `plugin` tool) and `frontend/web` (the UI).
+1. **Auto-load (`plugins[]`)** — loaded at boot. Kept minimal: just `tool-types-browser` (the
+   browser's `ToolTypeIndex`) and `frontend/web` (the UI).
 
 2. **Baked-but-idle (`bundledPlugins[]`)** — bundled into the artifact but not auto-loaded.
    These are the browser analogue of Node's on-disk `plugins`. `discover_local`
    lists them; enabling one is a single `plugin add`. Persisted by package name — resolves
    through the import map on every reload without network access.
 
-3. **Remote (a URL)** — `plugin add https://…` fetches raw `.ts`, type-strips it in-page
-   (sucrase from CDN), and loads it. Requires HTTP (not `file://`).
+3. **Remote (a URL or an npm name)** — `plugin add https://…` fetches raw `.ts`, type-strips it in-page
+   (sucrase from CDN), and loads it; an npm package name the bundle lacks is fetched through jsDelivr.
+   Requires HTTP (not `file://`).
 
 ### How it's assembled
 

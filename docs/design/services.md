@@ -32,7 +32,7 @@ The author-facing version is `docs/DEVELOPING.md` *Open-registry augmentation*; 
 
 ## Service registry
 
-`MatbotMachine` is the runtime environment passed to every plugin's `setup()` — the intersection `MatbotServices & MatbotRuntime`. **`MatbotRuntime`** is the fixed plumbing (hooks, tools, complete, settings, sessions, createStore, and the registry API itself): always present, never registerable. **`MatbotServices`** is the registry bucket — the services keyed by interface name (`StorageBackend?`, `Vault`, `KnowledgeIndex`, plus whatever plugins augment in). It is the surface third-party plugins augment, and its keys less the derived ones (*A derived key is named, not registered*, below) are what `register` takes, so `register('hooks', …)` and `register('FileStore', …)` are *type errors*. Optional services are advertised with `register` and consumed as **members** — one access surface:
+`MatbotMachine` is the runtime environment passed to every plugin's `setup()` — the intersection `MatbotServices & MatbotRuntime`. **`MatbotRuntime`** is the fixed plumbing (hooks, tools, singleTurn, settings, sessions, createStore, and the registry API itself): always present, never registerable. **`MatbotServices`** is the registry bucket — the services keyed by interface name (`StorageBackend?`, `Vault`, `KnowledgeIndex`, plus whatever plugins augment in). It is the surface third-party plugins augment, and its keys less the derived ones (*A derived key is named, not registered*, below) are what `register` takes, so `register('hooks', …)` and `register('FileStore', …)` are *type errors*. Optional services are advertised with `register` and consumed as **members** — one access surface:
 
 ```ts
 // Providing:
@@ -79,9 +79,8 @@ is files in it too, under the namespace `session-media` (see Media): media that 
 the backend's to route, by namespace. It is a key so the interface has a name: for
 `ImplementationOf`, for `mounted.observe` (a backend swap or an invalidation remounts it too) and for
 `registeredBy` (its holder is the backend's). `DerivedKeys` (plugin-api) says which keys are derived and
-what each follows; it is a `type`, kept at run time by `DERIVED_KEYS` (`/host`), which it types. `register`
-takes a `RegistrableKey`, every key but a derived one, and refuses one cast past that. `services.files` is
-the same object, by its earlier role name.
+what each follows; it is a `type`, kept at run time by `DERIVED_KEYS` (core's `machine/host-machine.ts`), which it types. `register`
+takes a `RegistrableKey`, every key but a derived one, and refuses one cast past that.
 
 **A plugin's unload withdraws its own registration, not the key.** The registry holds one value per key, but core remembers each plugin's registration in order, for every key. Withdrawing the current one reinstates the one it displaced; withdrawing a displaced one changes nothing; only the last one out reverts to the host (above). It was `unregister(key)`, which removed whatever was current, so where plugins stack by capturing what they displace (`ts-validation` over `json-validation`, a gate over a gate), unloading the one underneath took the one on top with it. `StorageBackend` is the exception on one side only: a displaced backend was closed by the swap, so withdrawing the live one reverts to the host's — but withdrawing a displaced one still leaves the live one alone.
 

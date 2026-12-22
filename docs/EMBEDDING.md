@@ -88,15 +88,16 @@ what each plugin you load passes to its children.
 **The carriers.** The principal carrier is required — a turn with no identity throws, since every store,
 vault and gate decision is made for someone. The usage carrier is not: it is the ambient sink that
 attributes each provider call's tokens to the turn, tool or hook that made it (*Accounting* in
-CLAUDE.md), and with none installed a turn runs and records no activity on its messages. On node,
-host-node's `installCarriers()` installs both; elsewhere install core's `createSerialUsageCarrier()` beside
-the principal carrier unless you mean to account for nothing.
+[accounting and failures](design/accounting-and-failures.md)), and with none installed a turn runs and
+records no activity on its messages. On node, host-node's `installCarriers()` installs both; elsewhere
+install core's `installUsageCarrier(createSerialUsageCarrier())` beside the principal carrier unless you
+mean to account for nothing.
 
 **Running it needs two module hooks.** matbot's packages are published as TypeScript source that imports
 `./x.js` where the file is `./x.ts`. Node strips types itself, but it does not try `.ts` for a `.js` import,
 and it refuses to strip anything under `node_modules`. Run the application with
-`node --import @matatbread/matbot-host-node/register app.ts`; a host with hooks of its own registers the
-pair from `@matatbread/matbot-host-node/typescript-hooks` beneath them, as the CLI does (its own add hot
-reload and plugins fetched over http). An application that wants nothing but core writes the pair
-itself: about twenty lines. Every test here runs under the CLI's stack, so only
+`node --import @matatbread/matbot-host-node/register app.ts`, as the CLI does (it also registers the hooks
+for plugins fetched over http and for reloading a plugin whole); a host with hooks of its own registers the
+pair from `@matatbread/matbot-host-node/typescript-hooks` beneath them. An application that wants nothing
+but core writes the pair itself: about twenty lines. Every test here runs under the CLI's stack, so only
 `host-node-register.test.ts` would catch an application that forgets this.

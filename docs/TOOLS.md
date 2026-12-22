@@ -33,7 +33,7 @@ preferred style is a single `noun_action` tool with an `action` discriminator. T
 description teaches the domain once and carries the per-action contract as a TypeScript
 discriminated union (LLMs read TS unions more reliably than JSON-Schema `oneOf`).
 `inputSchema` stays loose (`required: ['action']`); the executor enforces per-action
-requirements. See `CLAUDE.md` for the full rationale.
+requirements. See [tools](design/tools.md) for the full rationale.
 
 ```ts
 const mcpAction: Tool = {
@@ -287,10 +287,14 @@ order:
 ```ts
 const previous = services.PermissionGate;        // the CONCRETE gate you are displacing
 await services.register('PermissionGate', {
-  async decide(req, ask) {
+  async decide(req, ask, context) {
     // `source` names YOUR layer, in your own words: it is what the refusal reported to the caller says.
     if (req.gate === 'plugin.add') return { allowed: roster.allows(req.subject), source: 'acme-roster' };
-    return previous.decide(req, ask);            // everything else keeps behaving as it did, SOURCE included
+    return previous.decide(req, ask, context);   // everything else keeps behaving as it did, SOURCE included
+  },
+  async snapshot(context) {                      // the same rules, for a synchronous call site
+    const rest = await previous.snapshot(context);
+    return req => req.gate === 'plugin.add' ? { allowed: roster.allows(req.subject), source: 'acme-roster' } : rest(req);
   },
 });
 ```

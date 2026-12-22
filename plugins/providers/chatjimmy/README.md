@@ -31,7 +31,7 @@ None as plugin settings. A profile in `matbot.yaml` supplies:
 ```yaml
 providers:
   jimmy:
-    module: @matatbread/matbot-provider-chatjimmy
+    module: '@matatbread/matbot-provider-chatjimmy'
     endpoint: https://chatjimmy.ai/api/chat
     model: llama3.1-8B
 ```
@@ -43,7 +43,7 @@ The rest are `parameters`, all optional:
 ```yaml
 providers:
   jimmy-tools:
-    module: @matatbread/matbot-provider-chatjimmy
+    module: '@matatbread/matbot-provider-chatjimmy'
     parameters:
       tools: false       # don't offer the turn's tools (default true)
       maxCalls: 1        # calls kept per reply (default 1)

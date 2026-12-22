@@ -14,7 +14,7 @@ classic `<script>`, **before any module script**: it installs an import map nami
 the page's own modules, and every plugin the page loads later, import them by name and share one copy.
 
 ```html
-<script src="https://cdn.jsdelivr.net/npm/@matatbread/matbot-host-web@0.7/dist/matbot-host-web.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@matatbread/matbot-host-web@1/dist/matbot-host-web.js"></script>
 <script type="module">
   import { assembleMachine, ProviderRegistryImpl, VaultImpl } from '@matatbread/matbot-core';
   import { MemoryStorageBackend } from '@matatbread/matbot-plugin-api/storage-base';

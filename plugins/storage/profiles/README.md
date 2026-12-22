@@ -16,7 +16,7 @@ A profile-aware `StorageBackend` for Node. It composes the filesystem storage pr
     ambient `currentPrincipal()`:
     - the **default/unknown principal** — and always `settings` — resolve to the **base layout**,
       byte-identical to the plain filesystem backend, so existing data stays put and visible;
-    - a **named profile** whose `private` set includes the namespace resolves to `profiles/<id>/<namespace>`.
+    - a **named profile** whose `isolated` set includes the namespace resolves to `profiles/<id>/<namespace>`.
   - `WatchVisibility`: lets a frontend's event stream filter each connection by its principal.
   - `FilePartition`: tells a frontend minting a file URL which partition the bytes went to.
   - With `@matatbread/matbot-control-ui` loaded, the **Share** and **Copy to** verbs and the **Shared**
@@ -102,7 +102,7 @@ The host warns once, naming the displaced plugin — but configure exactly one s
 
 ## Granularity
 
-The unit of isolation is one whole `createStore(namespace)` bucket. A profile's `private` list is a subset
+The unit of isolation is one whole `createStore(namespace)` bucket. A profile's `isolated` list is a subset
 of the store-backed namespaces (`sessions`, `skills`, `triggers`, `knowledge`, `remembered_facts`, …).
 Fresh profiles default to `['sessions']`. `settings` cannot be profiled (it is one shared bucket keyed by
 plugin name above the store). Files are one axis, the pseudo-namespace `files`: a profile isolating it

@@ -33,7 +33,7 @@ this runtime, or without someone to sign in, is a classified failure, not a gap 
 backed up beneath matbot.
 
 **A write may not cross a swap** (`mediumGuard`, in `core/src/storage`, wrapped around each store
-proxy by the host). Since nothing is migrated, a caller that read a document before a swap and writes
+proxy by `assembleMachine`). Since nothing is migrated, a caller that read a document before a swap and writes
 it after is addressing two media with one read-modify-write, and neither end can tell: `cas` asks "did
 this document change?", which the new backend answers about a document it never issued — usually
 "there is nothing here", whereupon an unconditional `set` recreates the old backend's document inside

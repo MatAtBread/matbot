@@ -21,8 +21,8 @@ The helpers for writing a provider or a storage backend are `@matatbread/matbot-
 Depends only on [`@matatbread/matbot-plugin-api`](https://www.npmjs.com/package/@matatbread/matbot-plugin-api).
 Ships as raw TypeScript, importing its own files as `./x.js`, and requires **Node 24+** or a bundler.
 Node's native type stripping alone is not enough once the package is under `node_modules`: start your
-program with `node --import @matatbread/matbot-host-node/register`, which registers the two module hooks
-it needs (or copy the dozen lines of them, as `examples/minimal-matbot` does).
+program with `node --import @matatbread/matbot-host-node/register`, which registers the module hooks it
+needs, as `examples/minimal-matbot` does.
 
 See the [main repository](https://github.com/MatAtBread/matbot) for the full design guide.
 

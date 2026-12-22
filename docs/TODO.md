@@ -22,8 +22,8 @@ Things I think we're missing, esp in an enterprise env. No specific order
   system correctly, and its filesystem partitioning happens to be fully enumerable; a genuinely useful
   implementation (auth-backed, or encrypted per principal) would not be. Encoding a profile-aware drain — a
   `--ignore-profiles` flag, say — would have been the CLI learning that "profiles" is a general concept on
-  the strength of the one implementation where it is easy, which it is not (see CLAUDE.md, *Storage*:
-  partitioning is a backend capability, not a layer over backends).
+  the strength of the one implementation where it is easy, which it is not (see [design/storage.md](design/storage.md),
+  *Storage*: partitioning is a backend capability, not a layer over backends).
 
   If it is ever revisited: it belongs as a `matbot` subcommand rather than a `scripts/` helper (`scripts/`
   is not in the CLI's published `files`, so it reaches only source checkouts), it should open both backends

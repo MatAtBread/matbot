@@ -50,7 +50,8 @@ It is idempotent. Sessions a turn is running in are reported under `deferred`. E
 `kind`: `ineligible`, `denied` (for example, a read-only shared session) or `unavailable`. Any other failure
 aborts the sweep.
 
-A background job may only `fork`, and `compact_sessions` is not registered there: any other edit would race
+A background job run in its own process (`background-jobs-node`, where `isSubAgent()` holds) may only
+`fork`, and `compact_sessions` is not registered there: any other edit would race
 the turns of the process that owns the sessions.
 
 ## Gates

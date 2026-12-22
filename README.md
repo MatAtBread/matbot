@@ -46,22 +46,20 @@ remains open, and how to deploy.
 
 ## Quick start (Node)
 
-matbot is a small CLI plus a set of **optional plugins you install alongside it** — so install
-it **into a project**, not globally. That way the CLI and its plugins share one `node_modules`
-and resolve to a single core (a `-g` or bare `npx` install runs fine but can't load
-project-local plugins, which are the whole point):
-
 ```sh
-mkdir my-matbot && cd my-matbot
-npm i @matatbread/matbot-cli
-npx matbot                     # runs the locally-installed `matbot` bin
+npx @matatbread/matbot-cli          # run it without installing
+# or
+npm i -g @matatbread/matbot-cli     # install the `matbot` command
+matbot
 ```
 
-npm makes the `package.json`. If a directory above this one already has one, npm installs into that
-project instead: run `npm init -y` first to keep matbot here.
+matbot keeps its configuration (`matbot.yaml`) and data in the directory you run it in.
 
-> Just kicking the tyres, no plugins? `npx @matatbread/matbot-cli` runs it standalone.
->
+The built-in `plugin` tool installs an npm plugin into that directory's `package.json`, so the directory
+needs one: `npm init -y` makes it. The plugin then has its own copy of `plugin-api` beside the CLI's,
+and matbot reports the two copies at each start; they work together (see
+[duplicate-singletons.md](docs/duplicate-singletons.md)). To have one copy, install the CLI into the
+project instead: `npm i @matatbread/matbot-cli` and run `npx matbot`.
 
 ### From source, which includes **all** the optional plugins and the web-bundler, or for development:
 > ```
@@ -272,8 +270,6 @@ in-process transport instead of HTTP+SSE.
 - Bash / Docker execution
 - Stdio MCP servers
 - SQLite storage
-- Telegram frontend
-- Filesystem-backed skills with file watching
 
 For evaluating or just basic personal use, the browser build is the right starting point.
 

@@ -28,8 +28,8 @@ freshness on top.
   message).
 - `createHost({ projectDir, dataDir?, workdir?, isSubAgent?, acquire?, resolver? })` — what
   `assembleMachine` takes as `host`. A plugin loads from a path (relative to `projectDir`) or a package
-  installed where `projectDir` resolves; nothing is fetched or installed unless `acquire` says how. Every
-  load is stamped fresh, so unloading and loading a plugin again reloads it.
+  installed where `projectDir` resolves; nothing is fetched or installed unless `acquire` says how. A first
+  load imports a plugin as it is; loading it again after unloading it re-evaluates it.
 - `loadPluginsWithDescriptions`, `readPluginMeta` — load plugins with their package descriptions, and read
   a package's matbot metadata, for a host loading plugins its own way.
 - `normalizeRuntimes`, `findDuplicateSingletons`, `describeDuplicateSingleton` — read a package's declared
@@ -51,5 +51,5 @@ assembleMachine({ …, host: createHost({ projectDir, acquire: acquirer.acquire,
 
 The vault is the application's: core's `VaultImpl` holds secrets in memory, and where they come from — an
 environment, a secret store, a remote service — is the application's choice. Storage is a plugin's:
-`@matatbread/matbot-storage-filesystem` exports `FilesystemStorageBackend` for a host to boot on, and core's
+`@matatbread/matbot-storage-filesystem` exports `FilesystemStorageBackend` for a host to boot on, and
 `MemoryStorageBackend` (`@matatbread/matbot-plugin-api/storage-base`) persists nothing.
