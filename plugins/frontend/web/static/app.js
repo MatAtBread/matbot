@@ -2318,7 +2318,7 @@ async function handleDividerAction(divider, action) {
         refreshSessions();
       }
     } else if (action === 'compact') {
-      if (!confirm('Strip thinking blocks and tool calls from messages before this point?')) return;
+      if (!confirm('Hide thinking blocks and tool calls before this point from the model?\n\nThey are not deleted: each stays in the conversation, collapsed, for you to open.')) return;
       await callTool('session_edit', { action: 'compact', sessionId: currentSessionId, msgIndex: msgIdx });
       const session = await apiGetSession(currentSessionId);
       if (session) renderSession(session);
@@ -2587,27 +2587,33 @@ function renderMarker(part) {
     return wrap;
   }
 
-  // A turn's work between its request and its conclusion (`resultDetail: 'conclusion'`), folded away:
-  // drawn collapsed, as the thinking-styled block a retraction is, and opened to read its steps.
-  if (part.creator === 'matbot-trail') {
+  // Work no model is sent any more, folded away: a turn's between its request and its conclusion
+  // (`resultDetail: 'conclusion'`), or what a compaction hid. Drawn collapsed, as the thinking-styled block a
+  // retraction is, and opened to read its steps.
+  const compacted = part.creator === '@matatbread/matbot-edit-session' && data.relation === 'compacted';
+  if (part.creator === 'matbot-trail' || compacted) {
     const msgs  = Array.isArray(data.messages) ? data.messages : [];
     const calls = msgs.reduce((n, m) => n + (m.content || []).filter(c => c.type === 'tool-call').length, 0);
     const wrap  = document.createElement('div');
     wrap.className = 'message assistant marker-block trail';
     const why   = typeof data.reason === 'string' && data.reason ? ` · ${data.reason}` : '';
-    const { details, content: body } = makeThinkingBlock(`🧾 Working — ${calls} tool call${calls === 1 ? '' : 's'}${why}`, false);
+    const what  = compacted && calls === 0 ? '🗜️ Compacted' : `${compacted ? '🗜️ Compacted' : '🧾 Working'} — ${calls} tool call${calls === 1 ? '' : 's'}`;
+    const { details, content: body } = makeThinkingBlock(what + why, false);
     details.classList.add('trail-block');
     body.style.whiteSpace = 'normal';
-    for (const m of msgs) {
-      if (m.role === 'assistant') { renderContentParts(body, m.content || []); continue; }
-      if (m.role !== 'tool') continue;
-      // A result joins its call, which is in this block, not yet in the thread renderContentParts searches.
-      for (const c of m.content || []) {
-        if (c.type !== 'tool-result') continue;
-        const block = c.id ? body.querySelector(`[data-call-id="${CSS.escape(c.id)}"]`) : null;
-        (block ?? body).appendChild(makeToolResultBlock(c.result, c.isError));
+    // Drawn when first opened: a long compacted session holds megabytes of this, most of it never looked at.
+    details.addEventListener('toggle', () => {
+      for (const m of msgs) {
+        if (m.role === 'assistant' || (compacted && m.role === 'user')) { renderContentParts(body, m.content || []); continue; }
+        if (m.role !== 'tool') continue;
+        // A result joins its call, which is in this block: renderContentParts searches the whole thread.
+        for (const c of m.content || []) {
+          if (c.type !== 'tool-result') continue;
+          const block = c.id ? body.querySelector(`[data-call-id="${CSS.escape(c.id)}"]`) : null;
+          (block ?? body).appendChild(makeToolResultBlock(c.result, c.isError));
+        }
       }
-    }
+    }, { once: true });
     wrap.appendChild(details);
     return wrap;
   }

@@ -6,19 +6,19 @@
  *
  *   Tier 1 — Full compact (msgIndex = -1):
  *     Any session that is `status === "archived"` OR whose `updatedAt` is more than 28 days old.
- *     Strips all tool calls, tool results, and thinking blocks from every message in the session.
+ *     Hides all tool calls, tool results, and thinking blocks of every message but the last.
  *
  *   Tier 2 — Partial compact (msgIndex = -10):
  *     Any session with >20 messages that did NOT qualify for Tier 1.
- *     Strips tool calls / tool results / thinking blocks from all messages EXCEPT the last 10.
+ *     Hides tool calls / tool results / thinking blocks of all messages EXCEPT the last 10.
  *
- * What compaction *means* — which blocks survive, and that a message left with none is removed — is
+ * What compaction *means* — which blocks stay, and that the rest move into markers no model is sent — is
  * `compactBefore` in ./compaction.ts, shared with the `session_edit` `compact` action. This file owns
  * only the policy: which sessions, and where each one's cutoff falls.
  *
  * A session a turn is running in — the one this is called from, or any other — is compacted by its runner
  * once that turn ends rather than in place: the turn owns that document until it commits, and would write
- * over a compaction made under it. Idempotent: a session whose content has already been stripped yields 0
+ * over a compaction made under it. Idempotent: a session whose content has already been hidden yields 0
  * messagesStripped and no error.
  *
  * A sweep spans a whole store, so it meets sessions it cannot write — one shared in read-only from
@@ -103,7 +103,7 @@ async function compactOne(
   // A negative msgIndex ("keep the last N") is what makes the deferred path self-correcting: it is
   // resolved against the document at apply time, so the turn's own tail is among the messages kept.
   const { messages, stripped } = compactBefore(current.messages, tier === 'full' ? -1 : -opts.activeMessages);
-  if (stripped === 0) return { done: false, kind: 'ineligible', reason: 'nothing left to strip — already compacted' };
+  if (stripped === 0) return { done: false, kind: 'ineligible', reason: 'nothing left to hide — already compacted' };
 
   const next: Session = { ...current, messages, updatedAt: lastActivityAt({ ...current, messages }) };
   try {
@@ -231,10 +231,11 @@ or set up as a background task. Do not use this tool to compact a specific sessi
 
 Two tiers:
   Tier 1 — Full compact: sessions that are archived OR untouched for >28 days.
-    Strips all tool calls, tool results, and thinking blocks from every message.
+    Hides all tool calls, tool results, and thinking blocks but the last message's from the model.
   Tier 2 — Partial compact: active sessions with >20 messages, keeping the last 10 intact.
-    Strips tool calls / tool results / thinking from all earlier messages.
-A message left with no content is removed rather than kept empty, so message positions shift.
+    Hides tool calls / tool results / thinking in all earlier messages.
+What is hidden moves into markers in the same session, never sent to a model: context shrinks, the stored
+session does not, and message positions shift.
 A session a turn is running in — the one you are called from among them — is compacted too, but only once
 that turn commits. It is reported under \`deferred\`, without a tier or a count, and this turn goes on
 seeing its full history.

@@ -6,7 +6,7 @@ import { PLUGIN_API_VERSION, lastActivityAt, lastUserIndex } from '@matatbread/m
 import { makeCompactSessionsTool } from './compact-sessions.js'
 import { compactBefore } from './compaction.js'
 import { markerMessage, now } from './marker.js'
-import { contentChars, expandSummarised, summariseMessages, summaryMessages, type HandoffSummary } from './summarise.js'
+import { contentChars, expandHidden, summariseMessages, summaryMessages, type HandoffSummary } from './summarise.js'
 
 /** An edit of a session a turn is running in (usually the calling one): made by the session's runner once
  *  that turn has written its own document back. The tool cannot report its outcome — awaiting it from
@@ -314,7 +314,7 @@ async function applySummary(
   // `messages.length`, which for a range of `[0, idx)` is the legitimate "summarise all of it".
   if (idx <= 0 || idx > session.messages.length) return { ok: false, message: `Nothing to summarise in range [0, ${idx}).` };
 
-  const originals = expandSummarised(session.messages.slice(0, idx));
+  const originals = expandHidden(session.messages.slice(0, idx));
   const replacement = summaryMessages(summary, originals);
   const summarised: Session = { ...session, messages: [...replacement, ...session.messages.slice(idx)] };
   const next: Session = bumpVersion({ ...summarised, updatedAt: lastActivityAt(summarised) });
@@ -348,12 +348,13 @@ function makeSessionEditTool(store: Store<Session>, services: MatbotMachine): To
       '  fork    — Branch: create a NEW session with messages[0..msgIndex-1]; the original is unchanged.\n' +
       '  split   — Move: messages before msgIndex move to a new session; the current session keeps\n' +
       '            msgIndex onward. Both sides get cross-link markers.\n' +
-      '  compact — Shrink: strip thinking blocks, tool calls, and tool results from messages before\n' +
-      '            msgIndex, keeping user/assistant text and what the user supplied (attachments, form\n' +
-      '            answers, whose attachment ids still work) — fewer tokens, same thread. A message left\n' +
-      '            with no content is removed, so earlier indices shift; re-read the session before\n' +
-      '            using a msgIndex you read from it beforehand (the msgId of a message that survived\n' +
-      '            still names it).\n' +
+      '  compact — Shrink: hide thinking blocks, tool calls, and tool results in messages before\n' +
+      '            msgIndex from the model, keeping user/assistant text and what the user supplied\n' +
+      '            (attachments, form answers, whose attachment ids still work) — fewer tokens, same\n' +
+      '            thread. What is hidden is NOT destroyed: it moves into markers you never see, which\n' +
+      '            a person can open and a later summarise re-reads, so the session document does not\n' +
+      '            shrink on disk. Indices shift; re-read the session before using a msgIndex you read\n' +
+      '            from it beforehand (the msgId of a message that kept its text still names it).\n' +
       '  summarise — Shrink by MEANING rather than by shape: an LLM rewrites messages[0..msgIndex-1]\n' +
       '            as a two-part hand-off document — a user message carrying what was wanted (an\n' +
       '            objective and its standing constraints, or, for a conversation that ranged over\n' +
@@ -435,7 +436,7 @@ function makeSessionEditTool(store: Store<Session>, services: MatbotMachine): To
 
           let summary: HandoffSummary;
           try {
-            summary = await summariseMessages(services, provider, expandSummarised(source.messages.slice(0, idx)), ctx.signal);
+            summary = await summariseMessages(services, provider, expandHidden(source.messages.slice(0, idx)), ctx.signal);
           } catch (e) { yield { type: 'error', message: e instanceof Error ? e.message : String(e) }; return; }
 
           // Made now, of another session, the replacement is checked against the version the summary was

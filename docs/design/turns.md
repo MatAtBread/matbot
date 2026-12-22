@@ -397,7 +397,7 @@ Why each piece is the shape it is:
 
 ## Markers
 
-Opaque, durable annotations in the message stream — `{ type: 'marker', creator: string, data: unknown }`. Stored as marker-role messages, **elided from LLM submission**, **persisted unchanged**, **preserved by compaction**. A tool emits one via `marker` `ToolEvent`; the triggers dispatcher collects and persists them for silent-side-effect trace. For type safety, augment `MarkerData` registry (same pattern as `MatbotServices`).
+Opaque, durable annotations in the message stream — `{ type: 'marker', creator: string, data: unknown }`. Stored as marker-role messages, **elided from LLM submission**, **persisted unchanged**, **preserved by compaction** (which writes its own: a `compacted` marker holds the thinking, tool calls and results it hid from the model). A tool emits one via `marker` `ToolEvent`; the triggers dispatcher collects and persists them for silent-side-effect trace. For type safety, augment `MarkerData` registry (same pattern as `MatbotServices`).
 
 **A tool's marker says which calls produced it, and the host says so, not the tool** (`by: CallFrame[]`,
 outermost first). The runner stamps the call it made (`tool`, the registering `plugin`, `callId`); a

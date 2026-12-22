@@ -24,8 +24,11 @@ counts from the end) or by `msgId`, not both:
 - `fork` copies the messages before the pivot into a new session; the original is unchanged.
 - `split` moves the messages before the pivot to a new session; the current one keeps the rest. Both get
   cross-link markers, and the current session's title gains (or bumps) a ` pt N` suffix.
-- `compact` strips thinking, tool calls and tool results before the pivot. Text, refusals, markers,
-  attachments (`file-ref`) and form answers stay. A message left empty is removed, so indices shift.
+- `compact` hides thinking, tool calls and tool results before the pivot from the model. They move into
+  markers beside the text they came with, which a person can open and a later summarise re-reads, so the
+  model's context shrinks and the stored session does not. Text, refusals, markers, attachments
+  (`file-ref`) and form answers stay. Indices shift. A pivot between a tool call and its result moves back
+  to the call.
 - `summarise` (or `summarize`) has an LLM rewrite the messages before the pivot as a two-part hand-off: a
   user message with what was wanted, and an assistant message with what is known now. It runs on
   `provider`, default the current turn's. With no pivot it covers the whole session; in the calling turn's
@@ -66,4 +69,6 @@ None.
 
 The plugin writes markers under the creator `@matatbread/matbot-edit-session` (`src/marker.ts`): the
 cross-session links `split-from`, `continued-in` and `forked-from`, each with a best-effort `targetMsg` for a
-frontend to scroll to, and `summarised`, holding the history a summarise replaced.
+frontend to scroll to; `summarised`, holding the history a summarise replaced; and `compacted`, holding what
+a compaction hid. A message whose text stayed in the session has the rest of it in the marker, under the same
+`id`.

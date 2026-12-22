@@ -154,6 +154,12 @@ to 1.0.0, run it once on 0.6.2; the steps are in [docs/UPGRADING.md](docs/UPGRAD
 
 - **tool-types-browser** — new: the browser's `ToolTypeIndex`, from the contracts stamped on each plugin. The
   web bundle loads it, and bakes each built-in plugin's contracts into its entry.
+- **edit-session: compaction hides, it no longer deletes.** `session_edit compact` and `compact_sessions` move
+  thinking, tool calls and tool results into `compacted` markers in the same session, which no model is sent
+  and a later `summarise` re-reads. The model's context shrinks as before; the stored session does not. A
+  session compacted by an earlier version stays as it is. A cutoff between a tool call and its result now
+  moves back to the call: it left the result alone in the session, which a provider can refuse.
+- **frontend-web** draws what a compaction hid as a collapsed block, filled in when first opened.
 - **workspace, media-query, tool-store** — one statement of the query grammar in their descriptions, which
   gives workspace and media `arrayContains`.
 - **control-ui** — `view` and `run` refuse a `where` that is not a condition, naming where in it; a row with

@@ -80,19 +80,21 @@ function asText(v: unknown): string {
   return typeof v === 'string' ? v : JSON.stringify(v ?? null);
 }
 
-/** Is this message a marker holding history a previous summarise replaced? */
-function summarisedMarker(m: Message): Message[] | null {
+/** The history a marker of ours holds, if this message is one: what a previous summarise replaced, or what a
+ *  compaction hid. */
+function heldHistory(m: Message): Message[] | null {
   if (m.role !== 'marker') return null;
   for (const c of m.content) {
     if (c.type !== 'marker' || c.creator !== MARKER_CREATOR) continue;
     const data = c.data as { relation?: string; messages?: unknown };
-    if (data.relation === 'summarised' && Array.isArray(data.messages)) return data.messages as Message[];
+    if ((data.relation === 'summarised' || data.relation === 'compacted') && Array.isArray(data.messages)) return data.messages as Message[];
   }
   return null;
 }
 
 /**
- * Replace each `summarised` marker in `messages` with the history it holds.
+ * Replace each `summarised` and `compacted` marker in `messages` with the history it holds, rejoining a
+ * message compaction split with its text.
  *
  * This is what makes a second summarise honest: without it, summarising a range that already contains a
  * summary would summarise the summary, and the loss would compound every time — while the original text
@@ -108,8 +110,14 @@ function summarisedMarker(m: Message): Message[] | null {
  * already do. A character budget would be a crude proxy for a token window, and degrading to summarising
  * the summary would quietly reintroduce the compounding loss this function exists to prevent.
  */
-export function expandSummarised(messages: Message[]): Message[] {
-  return messages.flatMap(m => summarisedMarker(m) ?? [m]);
+export function expandHidden(messages: Message[]): Message[] {
+  // By id, not adjacency: a marker the compaction lifted out can stand between the two parts.
+  const byId = new Map<string, Message>();
+  for (const m of messages.flatMap(m => heldHistory(m) ?? [m])) {
+    const part = byId.get(m.id);
+    byId.set(m.id, part === undefined ? m : { ...part, ...m, content: [...part.content, ...m.content] });
+  }
+  return [...byId.values()];
 }
 
 function renderMessage(m: Message): string[] {
