@@ -435,17 +435,62 @@ test('a plugin the project already has installed is configured as it is, and rem
   }
 });
 
-test('a declared package that is not installed, or a project with no package.json, is refused', async () => {
+test('a declared package that is not installed, or a package.json that is not JSON, is refused', async () => {
   const p = await project({ dependencies: { 'fixture-unfetched': '^1.0.0' } });
   try {
     const { asked, call } = run(p.configPath, async () => ({}));
     assert.match(await call({ action: 'add', specifier: 'fixture-unfetched' }), /already declares it, but it is not installed/);
-    await rm(join(p.dir, 'package.json'));
-    assert.match(await call({ action: 'add', specifier: 'fixture-anything' }), /no package\.json/);
+    await writeFile(join(p.dir, 'package.json'), '{ not json');
+    assert.match(await call({ action: 'add', specifier: 'fixture-anything' }), /could not be read as JSON/);
+    assert.equal(await readFile(join(p.dir, 'package.json'), 'utf8'), '{ not json');
     assert.deepEqual(asked, []);
     assert.deepEqual(await configured(p.configPath), []);
   } finally {
     await p.cleanup();
+  }
+});
+
+// `npx @matatbread/matbot-cli` in an empty directory. The project sits inside another, which npm would otherwise
+// install into.
+test('a project with no package.json is given one when the install is approved, and not before', { timeout: 120_000 }, async () => {
+  const p = await project();
+  const dir = join(p.dir, 'inner');
+  await mkdir(dir);
+  await writeFile(join(dir, 'matbot.yaml'), 'plugins:\n');
+  const reg = await registry(p, { name: 'fixture-npm-plugin', matbotRuntime: ['node'] }, { at: dir });
+  try {
+    const outer = await readFile(join(p.dir, 'package.json'), 'utf8');
+    const declined = run(join(dir, 'matbot.yaml'), async () => ({}), () => false);
+    assert.match(await declined.call({ action: 'add', specifier: 'fixture-npm-plugin' }), /a minimal one will be created/);
+    assert.equal(await exists(join(dir, 'package.json')), false);
+
+    const { call } = run(join(dir, 'matbot.yaml'), async () => ({}));
+    await call({ action: 'add', specifier: 'fixture-npm-plugin' });
+    const made = await declared(dir);
+    assert.equal(made['private'], true);
+    assert.deepEqual(Object.keys(made['dependencies'] ?? {}), ['fixture-npm-plugin']);
+    assert.deepEqual(await configured(join(dir, 'matbot.yaml')), ['  - fixture-npm-plugin']);
+    assert.equal(await readFile(join(p.dir, 'package.json'), 'utf8'), outer);
+  } finally {
+    await reg.stop();
+    await p.cleanup();
+  }
+});
+
+test('a package.json made for an install that fails, or that is taken back, goes with it', { timeout: 120_000 }, async () => {
+  for (const tarball404 of [true, false]) {
+    const p = await project();
+    await rm(join(p.dir, 'package.json'));
+    const reg = await registry(p, { name: 'fixture-npm-broken', matbotRuntime: ['node'] }, { tarball404 });
+    try {
+      const { call } = run(p.configPath, async s => { throw notAPluginError(s, 'it exports no plugin'); });
+      assert.match(await call({ action: 'add', specifier: 'fixture-npm-broken' }), tarball404 ? /Could not install/ : /is not a matbot plugin/);
+      for (const f of ['package.json', 'package-lock.json', 'node_modules']) assert.equal(await exists(join(p.dir, f)), false, `${f} is left (tarball404 ${tarball404})`);
+      assert.deepEqual(await configured(p.configPath), []);
+    } finally {
+      await reg.stop();
+      await p.cleanup();
+    }
   }
 });
 

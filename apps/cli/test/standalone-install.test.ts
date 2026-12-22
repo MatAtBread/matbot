@@ -1,3 +1,4 @@
+import { PLUGIN_API_VERSION } from '@matatbread/matbot-plugin-api';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
@@ -108,8 +109,8 @@ function registry(packages: Map<string, { manifest: Record<string, unknown>; byt
 }
 
 // Plays parameters.script, one tool call a round, then reports every tool result it was given.
+// It imports nothing: under npx there is no plugin-api for a file in the project to find.
 const scripted = `
-import { PLUGIN_API_VERSION } from '@matatbread/matbot-plugin-api';
 const adapter = {
   name: 'scripted',
   async health() { return { ok: true }; },
@@ -124,7 +125,7 @@ const adapter = {
     yield { type: 'done' };
   },
 };
-export const plugin = { apiVersion: PLUGIN_API_VERSION, manifest: { description: 'scripted provider' }, provider: () => adapter };
+export const plugin = { apiVersion: '${PLUGIN_API_VERSION}', manifest: { description: 'scripted provider' }, provider: () => adapter };
 `;
 
 const config = `providers:
@@ -146,6 +147,15 @@ default_settings:
   '@matatbread/matbot-default-gate':
     'plugin.add': { '*': [{}] }
 `;
+
+async function seed(project: string): Promise<void> {
+  await mkdir(join(project, 'scripted'));
+  await writeFile(join(project, 'scripted', 'package.json'), JSON.stringify({
+    name: 'scripted', version: '1.0.0', type: 'module', matbotRuntime: ['node'], exports: './index.js',
+  }));
+  await writeFile(join(project, 'scripted', 'index.js'), scripted);
+  await writeFile(join(project, 'matbot.yaml'), config);
+}
 
 test('an empty directory, npm i @matatbread/matbot-cli, and the model adds a plugin', { timeout: 300_000 }, async () => {
   const dir = await mkdtemp(join(tmpdir(), 'matbot-standalone-'));
@@ -169,12 +179,7 @@ test('an empty directory, npm i @matatbread/matbot-cli, and the model adds a plu
     await exec(npmFile, npmArgs);
     assert.ok(existsSync(join(project, 'package.json')), 'npm i made the package.json');
 
-    await mkdir(join(project, 'scripted'));
-    await writeFile(join(project, 'scripted', 'package.json'), JSON.stringify({
-      name: 'scripted', version: '1.0.0', type: 'module', matbotRuntime: ['node'], exports: './index.js',
-    }));
-    await writeFile(join(project, 'scripted', 'index.js'), scripted);
-    await writeFile(join(project, 'matbot.yaml'), config);
+    await seed(project);
 
     const bin = join(project, 'node_modules', '@matatbread', 'matbot-cli', 'bin.js');
     const { stdout } = await exec(process.execPath, [bin, 'add the whoami plugin and ask it who I am']);
@@ -196,6 +201,18 @@ test('an empty directory, npm i @matatbread/matbot-cli, and the model adds a plu
     await exec(process.execPath, [bin, '--dump-tools', dump]);
     const tools = JSON.parse(await readFile(dump, 'utf8')) as { name: string }[];
     assert.ok(tools.some(t => t.name === 'whoami'), `a restart loads it from matbot.yaml: ${tools.map(t => t.name).join(', ')}`);
+
+    // The other way in, `npx`: the CLI is in npm's cache and the directory has no package.json at all.
+    const bare = join(dir, 'bare');
+    await mkdir(bare);
+    await seed(bare);
+    const [npxFile, npxArgs] = npm(['exec', '--yes', '--', '@matatbread/matbot-cli', 'add the whoami plugin and ask it who I am']);
+    const { stdout: npx } = await run(npxFile, npxArgs, { cwd: bare, env, encoding: 'utf8', maxBuffer: 1 << 24, timeout: 120_000 });
+    const added = npx.slice(npx.indexOf('RESULT '));
+    assert.match(added, new RegExp(`${ADDED}.*installed and is now active`), npx);
+    assert.match(added, /"id":"c1","result":\{"id":/, `whoami ran under npx: ${added}`);
+    const made = JSON.parse(await readFile(join(bare, 'package.json'), 'utf8')) as { dependencies: Record<string, string> };
+    assert.deepEqual(Object.keys(made.dependencies), [ADDED]);
   } finally {
     reg.close();
     await rm(dir, { recursive: true, force: true });

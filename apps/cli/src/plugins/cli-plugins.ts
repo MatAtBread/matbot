@@ -1,5 +1,5 @@
 import type { ExtraPlugins, PluginInstall, PluginRefetch, ToolContext } from '@matatbread/matbot-plugin-api';
-import { readFile, access } from 'node:fs/promises';
+import { readFile, writeFile, rm, access } from 'node:fs/promises';
 import { fileURLToPath }    from 'node:url';
 import path                 from 'node:path';
 import { classifySpecifier, fetchRemoteManifest, canonicalLocalSpecifier, materializeRemote, releaseRemote,
@@ -145,6 +145,7 @@ async function prepareInstall(specifier: string, configPath: string): Promise<Pl
   // there is one, else the registry's. A version, a tarball or a git URL is refused: which copy the project
   // carries is its own decision, made with its own package manager.
   let packageManager: string | undefined;
+  let needsManifest = false;
   if (classified.kind === 'npm') {
     const pkg = classified.spec;
     if (!isPackageName(pkg)) return { refused: notAPackageName(specifier, pkg) };
@@ -167,15 +168,15 @@ async function prepareInstall(specifier: string, configPath: string): Promise<Pl
       }
     } else {
       // Installing writes the project's package.json, so there has to be one here: without it the package
-      // manager writes whichever an enclosing directory has.
+      // manager writes whichever an enclosing directory has. `apply` makes it, once approved.
       const before = await declaredDependencies(projectDir);
-      if (before === undefined) {
+      needsManifest = before === undefined;
+      if (needsManifest && await exists(path.join(projectDir, 'package.json'))) {
         return { refused:
-          `Not installing "${pkg}": there is no package.json in ${projectDir}, so a package manager would record it ` +
-          `in whichever enclosing directory has one. Create one there (\`npm init -y\`), or install "${pkg}" ` +
-          `yourself, then add it again. Nothing was changed.` };
+          `Not installing "${pkg}": the package.json in ${projectDir} could not be read as JSON. Correct it, then ` +
+          `add it again. Nothing was changed.` };
       }
-      if (before.has(pkg)) {
+      if (before?.has(pkg) === true) {
         return { refused:
           `Not installing "${pkg}": the project's package.json already declares it, but it is not installed. ` +
           `Run \`${await detectPackageManager(projectDir)} install\` in ${projectDir}, then add it again. Nothing was changed.` };
@@ -206,6 +207,7 @@ async function prepareInstall(specifier: string, configPath: string): Promise<Pl
   }
 
   const notes: string[] = [];
+  if (needsManifest) notes.push(`There is no package.json in ${projectDir}: a minimal one will be created to record the install.`);
 
   // A local plugin brings its own dependencies. Where its directory is empty ground they are resolved BEFORE
   // asking (npm's `--package-lock-only` answers "what would this install" without installing), so they are in
@@ -245,6 +247,7 @@ async function prepareInstall(specifier: string, configPath: string): Promise<Pl
   // plugin can never load.
   const created: Omit<InstallRecord, 'entry'> = {};
   const isHttp = classified.kind === 'http';
+  let madeProject: MadeProject | undefined;
 
   const discard = async (): Promise<void> => {
     if (plan !== undefined) await discardProvision(plan);
@@ -295,11 +298,13 @@ async function prepareInstall(specifier: string, configPath: string): Promise<Pl
       }
 
       if (packageManager !== undefined) {
+        if (needsManifest) madeProject = await makeProject(projectDir);
         yield `Installing "${entry}" with ${packageManager}...`;
         try {
           const out = await runCommand(packageManager, ['add', ...await addFlags(packageManager, projectDir), entry], projectDir);
           if (out) yield out;
         } catch (e) {
+          if (madeProject !== undefined) await unmakeProject(madeProject);
           throw new Error(await describeInstallFailure(entry, packageManager, projectDir, e));
         }
         // Not declared before (checked above), so declared now means this install put it there.
@@ -319,6 +324,7 @@ async function prepareInstall(specifier: string, configPath: string): Promise<Pl
           yield `Could not remove the "${created.dependency}" package again (${String(e)}) — it is still in package.json, so remove it by hand.`;
         }
       }
+      if (madeProject !== undefined && await unmakeProject(madeProject)) yield 'Removed the package.json its install created.';
       if (created.provisioned !== undefined) {
         const removed = await removeProvisioned(created.provisioned);
         if (removed.length > 0) yield `Removed the ${removed.join(' and ')} its install created.`;
@@ -474,6 +480,34 @@ function notAPackageName(specifier: string, spec: string): string {
 const exists = async (p: string): Promise<boolean> => {
   try { await access(p); return true; } catch { return false; }
 };
+
+interface MadeProject { dir: string; lockfile: boolean; nodeModules: boolean }
+
+// `wx`: a package.json that appeared since the plan was made is the user's, and is what the install should use.
+async function makeProject(dir: string): Promise<MadeProject | undefined> {
+  const [lockfile, nodeModules] = await Promise.all(['package-lock.json', 'node_modules'].map(f => exists(path.join(dir, f))));
+  try {
+    await writeFile(path.join(dir, 'package.json'), '{\n  "private": true\n}\n', { encoding: 'utf8', flag: 'wx' });
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'EEXIST') return undefined;
+    throw e;
+  }
+  return { dir, lockfile: !lockfile, nodeModules: !nodeModules };
+}
+
+// Only while it still says no more than it was made with: anything else in it is someone's.
+async function unmakeProject(made: MadeProject): Promise<boolean> {
+  const manifest = path.join(made.dir, 'package.json');
+  try {
+    const { private: _, ...rest } = JSON.parse(await readFile(manifest, 'utf8')) as Record<string, unknown>;
+    if (Object.values(rest).some(v => typeof v !== 'object' || v === null || Object.keys(v).length > 0)) return false;
+  } catch {
+    return false;
+  }
+  await rm(manifest);
+  await removeProvisioned(made);
+  return true;
+}
 
 // Where `name` is installed for the project, by the directory walk a bare import makes — not a resolve, which
 // would apply a require condition an ESM-only package's `exports` need not have.

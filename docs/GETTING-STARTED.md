@@ -33,8 +33,8 @@ matbot keeps everything for one setup in the directory you run it from: its conf
 (`matbot.yaml`), its secrets (`.env`) and its data (`.data/`). So make a directory for it and run
 matbot there.
 
-If you plan to add plugins from npm (most people do), that directory also needs a `package.json` for
-them to be installed into. The `plugin` tool refuses to install without one, so run `npm init -y` first.
+Plugins you add from npm (most people do) are installed into that directory. If it has no `package.json`,
+the `plugin` tool creates a minimal one when you approve the first install.
 
 > **One copy or two?** When you use a global or `npx` CLI, a plugin installed into your project gets its
 > own copy of `plugin-api`, separate from the CLI's, and matbot mentions the two copies each time it

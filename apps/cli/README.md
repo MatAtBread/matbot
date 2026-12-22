@@ -17,7 +17,7 @@ matbot
 ```
 
 matbot keeps its configuration and data in the directory you run it in. The `plugin` tool installs an
-npm plugin into that directory's `package.json`, so create one first (`npm init -y`). Such a plugin has
+npm plugin into that directory, creating a minimal `package.json` there if it has none. Such a plugin has
 its own copy of `plugin-api`, which matbot reports at each start; to keep one copy, install the CLI into
 the project (`npm i @matatbread/matbot-cli`) and run `npx matbot`.
 

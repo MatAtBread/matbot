@@ -176,6 +176,9 @@ to 1.0.0, run it once on 0.6.2; the steps are in [docs/UPGRADING.md](docs/UPGRAD
   `plugin add` is now the only writer of that list. Ask matbot for the plugin instead: `plugin add` installs it,
   records it, and loads it without a restart. `matbot install` now stops with that advice, rather than sending
   "install" to the model as a prompt.
+- **cli: `plugin add` works in a directory with no `package.json`**, as `npx @matatbread/matbot-cli` leaves one.
+  It creates a minimal `package.json` once the install is approved, and removes it if the install fails. It
+  used to refuse, asking for `npm init -y`.
 - **`host-node`'s resolver reads a package's `exports` as Node does**, with the matcher its fetching already
   used: conditions in the package's own order, arrays, and `null` excluding an entry. No first-party
   package resolves differently.
