@@ -177,6 +177,8 @@ export function toGeminiContents(messages: Message[], current?: { name: string; 
         parts.push({ functionResponse: { name, response: toResponseObject(c.result), id: c.id } });
       }
       if (parts.length > 0) built.push({ role: 'user', parts });
+      // The runner folds a turn's ephemeral context onto the last message, which after a tool round is this one.
+      built.push(...toGeminiContents([{ ...msg, role: 'user', content: msg.content.filter(c => c.type !== 'tool-result') }], current));
       continue;
     }
 

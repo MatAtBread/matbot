@@ -149,6 +149,9 @@ export function toOAIMessages(messages: Message[], cache = false, geminiMode = f
           });
         }
       }
+      // The runner folds a turn's ephemeral context onto the last message, which after a tool round is this
+      // one. A `tool` message answers one call and has no slot for it, so it follows the results as a user turn.
+      result.push(...toOAIMessages([{ ...msg, role: 'user', content: msg.content.filter(c => c.type !== 'tool-result') }]));
       continue;
     }
 
