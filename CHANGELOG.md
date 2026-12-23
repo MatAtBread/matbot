@@ -218,6 +218,11 @@ to 1.0.0, run it once on 0.6.2; the steps are in [docs/UPGRADING.md](docs/UPGRAD
   every session twice, which reads them all from the store. The page now asks for the session that changed
   (`session_action list` takes `sessionIds`) and replaces its row. It still reads the whole list when it opens, when
   tools, storage or profile change, and on reconnecting after its event stream drops, which it did not do before.
+- **frontend-web: opening a long conversation no longer freezes the page while every message is drawn.** The
+  messages in view are drawn at once, and the rest a few milliseconds at a time after. Drawing any message, live
+  ones included, costs about half what it did.
+- **frontend-web: a conversation slow to load is no longer drawn over one opened after it.** The page then showed
+  the first one's messages and followed its events, while a message typed there went to the second.
 - **sessions: `session_action mark_read`** records that a session has been shown without returning it. `frontend-web`
   uses it after each turn and on returning to the tab, where it fetched the whole session to do so.
 - **frontend-web: a reply that lands after its new session has been left shows as unread.** The page creates a

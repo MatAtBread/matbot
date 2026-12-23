@@ -277,6 +277,7 @@ const PURIFY = {
   FORBID_TAGS: ['style', 'form', 'meta', 'base', 'link', 'object', 'embed'],
 };
 if (typeof DOMPurify !== 'undefined') {
+  DOMPurify.setConfig(PURIFY);   // passed with each call it is parsed again each time, which is half the cost of a message
   DOMPurify.addHook('afterSanitizeAttributes', (node) => {
     if (node.nodeName !== 'IFRAME') return;
     node.removeAttribute('data-mb-embed');           // only this hook marks a frame for the bridge
@@ -294,7 +295,7 @@ if (typeof DOMPurify !== 'undefined') {
 function md(text) {
   if (!text) return '';
   if (typeof marked === 'undefined' || typeof DOMPurify === 'undefined') return '<p>' + escHtml(text) + '</p>';
-  const result = DOMPurify.sanitize(marked.parse(text), PURIFY);
+  const result = DOMPurify.sanitize(marked.parse(text));
   // Open all links in new tab. The code-block copy button is spliced in here rather than via a
   // `renderer.code` override: marked is loaded unpinned from the CDN and that hook's signature changed at
   // v13, whereas `<pre>` in the output has not. Being part of the HTML, it also survives the streaming
@@ -307,6 +308,58 @@ function md(text) {
 // The glyph is CSS `::before` content, never a text node, so a message's innerText — which includes its
 // code blocks' buttons — copies clean.
 const COPY_BTN_HTML = '<button type="button" class="copy-btn" title="Copy" aria-label="Copy"></button>';
+
+// Nearly all the time it takes to draw a conversation is sanitising it, and most of it is off screen. So opening
+// one puts every message in place as its plain text, draws the ones in view before the page is painted, and the
+// rest a few milliseconds at a time after. Every element is there from the start, for whatever looks one up.
+/** @type {Map<Element, string>} element → its markdown, not drawn yet; in document order */
+let undrawn = new Map();
+let deferDrawing = false;
+
+/** @param {Element} el @param {string} text */
+function setMd(el, text) {
+  if (deferDrawing) { el.textContent = text ?? ''; undrawn.set(el, text); return; }
+  undrawn.delete(el);
+  el.innerHTML = md(text);
+}
+
+// Whether anything in view was still to be drawn.
+function drawInView() {
+  const view = messagesEl.getBoundingClientRect();
+  const due  = [...undrawn.keys()].filter(el => {
+    const r = el.getBoundingClientRect();
+    return r.bottom > view.top && r.top < view.bottom;
+  });
+  for (const el of due) setMd(el, undrawn.get(el));
+  return due.length > 0;
+}
+
+// Drawing a message changes its height, so what is on screen is put back where it was after each slice. The
+// browser's own scroll anchoring is off meanwhile: Safari has none, and two corrections would make a jump.
+function drawRest() {
+  const mine = undrawn;
+  messagesEl.style.overflowAnchor = 'none';
+  let owed = 0;   // a scroll lands on a whole pixel, and what is left over adds up across slices
+  const slice = () => {
+    if (mine !== undrawn) return;
+    for (const el of mine.keys()) if (!el.isConnected) mine.delete(el);
+    if (mine.size === 0) { messagesEl.style.overflowAnchor = ''; return; }
+    const top    = messagesEl.getBoundingClientRect().top;
+    const anchor = [...messagesEl.children].find(el => el.getBoundingClientRect().bottom > top);
+    const want   = anchor ? anchor.getBoundingClientRect().top - owed : 0;
+    const until  = performance.now() + 8;
+    drawInView();
+    for (const el of [...mine.keys()].reverse()) {
+      if (performance.now() >= until) break;
+      setMd(el, mine.get(el));
+    }
+    const off = () => anchor ? anchor.getBoundingClientRect().top - want : 0;
+    if (Math.abs(off()) >= 1) programmaticScrollTo(() => { messagesEl.scrollTop += off(); });
+    owed = Math.abs(off()) < 1 ? off() : 0;   // more than that is the end of the scroll range
+    requestAnimationFrame(slice);
+  };
+  requestAnimationFrame(slice);
+}
 
 // ── Embedded pages ─────────────────────────────────────────────────────────────
 //
@@ -1824,7 +1877,7 @@ function makeBubble(className, text, media) {
   if (media?.length) div.appendChild(makeMediaStrip(media));
   const inner = document.createElement('div');
   inner.className = 'md-body';
-  inner.innerHTML = md(text);
+  setMd(inner, text);
   div.appendChild(inner);
   div.appendChild(makeCopyBtn());
   return div;
@@ -2261,7 +2314,7 @@ function appendUserTurn(content, msgIdx, traceId, msgId) {
     if (traceId) last.dataset.trace = traceId;
     messagesEl.appendChild(last);
   }
-  scrollMessagesToBottom();
+  if (!deferDrawing) scrollMessagesToBottom();   // a whole conversation is scrolled once, not laid out per message
   return last;
 }
 
@@ -2753,7 +2806,7 @@ function renderContentParts(wrap, content) {
         if (!part.text) break;
         const div = document.createElement('div');
         div.className = 'msg-text md-body';
-        div.innerHTML = md(part.text);
+        setMd(div, part.text);
         wrap.appendChild(div);
         break;
       }
@@ -2912,20 +2965,26 @@ function renderSession(session, startIdx, scrollTarget) {
     messagesEl.innerHTML = '';
   }
   let nonSysCount = 0;
-  for (let origIdx = 0; origIdx < allMsgs.length; origIdx++) {
-    const msg = allMsgs[origIdx];
-    if (msg.role === 'system') continue;
-    const fi = nonSysCount++;
-    if (startIdx && fi < startIdx) continue;
-    renderStoredMessage(msg, origIdx);
-  }
+  undrawn = new Map();
+  deferDrawing = true;
+  try {
+    for (let origIdx = 0; origIdx < allMsgs.length; origIdx++) {
+      const msg = allMsgs[origIdx];
+      if (msg.role === 'system') continue;
+      const fi = nonSysCount++;
+      if (startIdx && fi < startIdx) continue;
+      renderStoredMessage(msg, origIdx);
+    }
+  } finally { deferDrawing = false; }
   applyTurnUsageBlocks(allMsgs);
+  // Drawing what is in view moves it, and can bring more in.
+  const show = place => { do place(); while (drawInView()); drawRest(); };
   if (scrollTarget !== undefined) {
     const divider = messagesEl.querySelector(`.msg-divider[data-msg-idx="${scrollTarget}"]`);
     const target  = divider?.nextElementSibling;
-    if (target) { target.scrollIntoView({ block: 'start', behavior: 'instant' }); flashMessage(target); return; }
+    if (target) { show(() => target.scrollIntoView({ block: 'start', behavior: 'instant' })); flashMessage(target); return; }
   }
-  messagesEl.scrollTop = messagesEl.scrollHeight;
+  show(() => { messagesEl.scrollTop = messagesEl.scrollHeight; });
 }
 
 // ── Actions ───────────────────────────────────────────────────────────────────
@@ -2951,8 +3010,9 @@ async function openSession(id, scrollTarget, origin = 'user', prefetched) {
   // its forks and splits, which were not necessarily shared with it.
   setBusyState(busySessions.has(id));
   const [session, owner] = await Promise.all([prefetched ?? apiGetSession(id), ownerOf]);
+  if (id !== currentSessionId) return;           // another was opened while this one was being fetched
   currentSessionSharedIn = owner !== null;
-  if (id === currentSessionId) showArchived(session?.status === 'archived');
+  showArchived(session?.status === 'archived');
   if (streamSessionId !== id) turnAccounts.clear();
   if (session) {
     renderSession(session, undefined, scrollTarget);
@@ -3845,7 +3905,7 @@ async function renderTurn(sid, traceId) {
           if (userBubble && text) {
             userBubbleText = userBubbleText ? `${userBubbleText}\n${text}` : text;
             const inner = userBubble.querySelector('.md-body');
-            if (inner) inner.innerHTML = md(userBubbleText);
+            if (inner) setMd(inner, userBubbleText);
           }
           // Media grows the head bubble's strip, creating it if the folded-into turn had none — the
           // merged user message that gets persisted carries every batch item's blocks, so the live view
