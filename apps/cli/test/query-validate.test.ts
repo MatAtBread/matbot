@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { validateQuery, executeQuery } from '@matatbread/matbot-plugin-api/storage-base';
-import { StoreQueryError } from '@matatbread/matbot-plugin-api';
+import { isStoreQueryError } from '@matatbread/matbot-plugin-api';
 
 // Regression guard for the silently-permissive query envelope. The store query grammar puts the
 // filter clause under `where`; LLMs (fed the grammar in every tool-store description) still reach
@@ -25,7 +25,7 @@ test('unknown top-level key (filter instead of where) is rejected, not silently 
   assert.throws(
     () => validateQuery(q(hallucinated)),
     (e: unknown) =>
-      e instanceof StoreQueryError &&
+      isStoreQueryError(e) &&
       e.code === 'MALFORMED' &&
       e.pointer === '/filter' &&
       /unknown query key 'filter'/.test(e.message) &&
@@ -34,19 +34,19 @@ test('unknown top-level key (filter instead of where) is rejected, not silently 
 });
 
 test('executeQuery throws on the hallucinated query rather than returning every document', () => {
-  assert.throws(() => executeQuery(docs, q(hallucinated)), (e: unknown) => e instanceof StoreQueryError);
+  assert.throws(() => executeQuery(docs, q(hallucinated)), (e: unknown) => isStoreQueryError(e));
 });
 
 test('a `like` operator placed correctly under `where` is a located UNKNOWN_OP', () => {
   assert.throws(
     () => validateQuery(q({ where: { op: 'like', field: 'value', value: '%Coume%' } })),
-    (e: unknown) => e instanceof StoreQueryError && e.code === 'UNKNOWN_OP' && e.pointer === '/where/op',
+    (e: unknown) => isStoreQueryError(e) && e.code === 'UNKNOWN_OP' && e.pointer === '/where/op',
   );
 });
 
 test('a non-object query is rejected', () => {
-  assert.throws(() => validateQuery(q(null)), (e: unknown) => e instanceof StoreQueryError && e.code === 'MALFORMED');
-  assert.throws(() => validateQuery(q([])),   (e: unknown) => e instanceof StoreQueryError && e.code === 'MALFORMED');
+  assert.throws(() => validateQuery(q(null)), (e: unknown) => isStoreQueryError(e) && e.code === 'MALFORMED');
+  assert.throws(() => validateQuery(q([])),   (e: unknown) => isStoreQueryError(e) && e.code === 'MALFORMED');
 });
 
 test('the intended stringContains query still works end-to-end', () => {
@@ -111,16 +111,16 @@ test('session_action still accepts the grammar it does support', async () => {
 test('a pattern that does not compile is a located MALFORMED, naming why', () => {
   assert.throws(
     () => validateQuery(q({ where: { op: 'and', clauses: [{ op: 'stringMatches', field: 'value', value: '(unclosed' }] } })),
-    (e: unknown) => e instanceof StoreQueryError && e.code === 'MALFORMED' && e.pointer === '/where/clauses/0/value' && /pattern/.test(e.message),
+    (e: unknown) => isStoreQueryError(e) && e.code === 'MALFORMED' && e.pointer === '/where/clauses/0/value' && /pattern/.test(e.message),
   );
   // Valid without `u`, refused under it: the dialect is the one stated, not whatever happens to compile.
   assert.throws(() => validateQuery(q({ where: { op: 'stringMatches', field: 'value', value: '\\-' } })),
-    (e: unknown) => e instanceof StoreQueryError && e.code === 'MALFORMED');
+    (e: unknown) => isStoreQueryError(e) && e.code === 'MALFORMED');
 });
 
 test('prefix and pattern operands must be strings', () => {
   for (const op of ['stringStartsWith', 'stringMatches']) {
     assert.throws(() => validateQuery(q({ where: { op, field: 'value', value: 1 } })),
-      (e: unknown) => e instanceof StoreQueryError && e.code === 'OPERAND_TYPE' && e.pointer === '/where/value');
+      (e: unknown) => isStoreQueryError(e) && e.code === 'OPERAND_TYPE' && e.pointer === '/where/value');
   }
 });

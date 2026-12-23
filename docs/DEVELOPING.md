@@ -467,8 +467,9 @@ Two rules complete the picture:
 That second guarantee is a **link**, not a resolver rule: the two singletons are symlinked into
 `.plugins/node_modules`, pointing at the host's own directories. It is the disk's version of the browser
 bundle's import map. It has to be something on disk because everything that resolves from inside the
-cache has to agree (the ESM resolver, `createRequire`, tsc), and there is nothing a module hook could
-anchor to instead, since `apps/cli` depends on `core` but not on `plugin-api`. Walking up the directory
+cache has to agree (the ESM resolver, `createRequire`, tsc), and a module hook answers only the first. (One
+does, for a plugin npm installed with a copy of its own: `singleton-hooks.js`, see
+[duplicate-singletons.md](./duplicate-singletons.md).) Walking up the directory
 tree isn't enough either. An installed deployment happens to work (`.plugins/` sits inside a project
 whose flat `node_modules/@matatbread/…` is above it), but a pnpm workspace keeps its links inside each
 package, so a source checkout's root has no `@matatbread` for the walk to find.

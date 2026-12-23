@@ -108,10 +108,9 @@ make a directory for it first.
 
 Plugins you add from npm are installed into that directory, and matbot creates a minimal `package.json`
 there if it has none. There is one wrinkle with a global or `npx` install: a plugin
-installed into your project gets its own copy of `plugin-api`, separate from the CLI's. The two work
-together, and matbot mentions it at each start (see
-[duplicate-singletons.md](docs/duplicate-singletons.md) if you are curious why). If you'd rather have
-a single copy, install the CLI into the project instead:
+installed into your project gets its own copy of `plugin-api`, separate from the CLI's. matbot gives the
+plugin the CLI's copy instead, and says so at start if the plugin's is newer and may need more than the
+CLI's has (see [duplicate-singletons.md](docs/duplicate-singletons.md)). To keep the two at one version, install the CLI into the project instead:
 
 ```sh
 npm i @matatbread/matbot-cli

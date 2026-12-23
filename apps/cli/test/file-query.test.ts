@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { queryByListing } from '../../../core/src/storage/query-by-listing.js';
-import { StoreQueryError, type FilePutOptions, type MimeType, type StoreQuery } from '@matatbread/matbot-plugin-api';
+import { isStoreQueryError, type FilePutOptions, type MimeType, type StoreQuery } from '@matatbread/matbot-plugin-api';
 import { SQLiteFileStore } from '../../../plugins/storage/sqlite/src/file-store.js';
 
 // SQLite answers `FileStore.query` itself, by making each row's metadata the document its query compiler
@@ -80,6 +80,6 @@ test('a SQLite file query pages by cursor, and refuses a malformed one', async (
     }
     assert.equal(new Set(seen).size, files.length, 'every file once');
     await assert.rejects(plain.query({ where: { op: 'stringMatches', field: 'mimeType', value: '[' } }),
-      (e: unknown) => e instanceof StoreQueryError && e.code === 'MALFORMED');
+      (e: unknown) => isStoreQueryError(e) && e.code === 'MALFORMED');
   } finally { db.close(); }
 });

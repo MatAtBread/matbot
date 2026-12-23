@@ -1,4 +1,4 @@
-import { FILTER_GRAMMAR, PLUGIN_API_VERSION, StoreQueryError, isReadOnlyError } from '@matatbread/matbot-plugin-api';
+import { FILTER_GRAMMAR, PLUGIN_API_VERSION, isStoreQueryError, isReadOnlyError } from '@matatbread/matbot-plugin-api';
 import type {
   MatbotPluginSpec, MatbotMachine, Tool, ToolEvent, ToolContract, ToolResultOf, Store, StoreQuery,
 } from '@matatbread/matbot-plugin-api';
@@ -432,7 +432,7 @@ function makeStoreTool(pluginName: string | undefined, def: StoreDef, store: Sto
             try {
               res = await store.query(input.query ?? {});
             } catch (e) {
-              if (e instanceof StoreQueryError) {
+              if (isStoreQueryError(e)) {
                 yield { type: 'error', message: `Invalid query at ${e.pointer}: ${e.message}. See the \`query\` grammar in this tool's description for the exact StoreQuery shape.` };
                 return;
               }

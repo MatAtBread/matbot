@@ -168,6 +168,7 @@ Reload from disk without restart (`plugin reload`; `loadPlugins(..., bustCache =
 - **Core stamps intent:** `toFreshUrl` adds `?mbfresh=<gen>` to plugin entry URL
 - **Node resolve hook propagates:** host-node's `freshness-hooks.js` (registered by `@matatbread/matbot-host-node/register`) cascades stamp through first-party imports
 - **Boundary stops at host-shared singletons** (`@matatbread/matbot-core`, `@matatbread/matbot-plugin-api`) — re-stamping these breaks `instanceof` and shared state
+- **One plugin-api:** `singleton-hooks.js`, registered beside it, gives a plugin with its own copy of plugin-api the host's, if it is the same major ([duplicate-singletons](../duplicate-singletons.md))
 
 **Caveats:** every reload leaks its subtree (ESM module registry never evicts); acceptable because reloads are rare. Not for per-request/timer use. All shared state must go through `services`, not shared module imports.
 

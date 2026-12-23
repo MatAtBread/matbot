@@ -101,8 +101,11 @@ export interface DuplicateSingleton {
   version:     string;
   /** The other copy's real directory — symlinks resolved, which is how a link to the host is excluded. */
   dir:         string;
-  /** What resolves to it: plugin names, and/or the config directory. */
+  /** What resolves to it: plugin names, the config directory, the application or its dependencies. */
   reachedFrom: string[];
+  /** The host gives those importers its own copy instead, so this one is not loaded. Reported only when it is
+   *  a newer minor than the host's, and so may export what the host's does not. */
+  redirected?: boolean;
 }
 
 /** One installable plugin found by `plugin discover_local`. */

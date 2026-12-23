@@ -12,10 +12,9 @@ import { findUp, loadConfig, loadConfigFromText, loadDotEnv, readDotEnv, withhol
          type MatbotConfig } from './config.js';
 import type { CliOpts }             from './args.js';
 import { resolveBootPrincipal }     from './args.js';
-import { selfVersion, versionBanner } from './banner.js';
+import { APP_DIR, selfVersion, versionBanner } from './banner.js';
 import { runSetupWizard }           from './setup-wizard.js';
 import { createAcquirer }           from '@matatbread/matbot-host-node/fetch';
-import { fileURLToPath }            from 'node:url';
 import { isBackground, stamp, yellow } from './terminal.js';
 import { cliPlugins }               from './plugins/cli-plugins.js';
 import { cliProviders }             from './plugins/cli-providers.js';
@@ -98,7 +97,7 @@ export async function bootMachine(opts: CliOpts, config: MatbotConfig, configPat
   const acquirer  = createAcquirer({
     projectDir: configDir,
     cacheDir:   path.join(configDir, '.plugins'),
-    appDir:     fileURLToPath(new URL('..', import.meta.url)),
+    appDir:     APP_DIR,
     ...envMs('MATBOT_FETCH_TIMEOUT_MS', 'fetchTimeoutMs'),
     ...envMs('MATBOT_PREFETCH_BUDGET_MS', 'prefetchBudgetMs'),
   });
@@ -206,6 +205,7 @@ export async function bootMachine(opts: CliOpts, config: MatbotConfig, configPat
   const failed = new Set(getFailedPlugins().map(f => f.specifier));
   for (const dup of findDuplicateSingletons({
     configDir,
+    appDir: APP_DIR,
     plugins: [
       ...getRegisteredPlugins(),
       ...resolvedPluginMods.filter(r => failed.has(r.spec)).map(r => ({ name: r.spec, resolvedUrl: r.importSpec })),

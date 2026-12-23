@@ -1,5 +1,5 @@
 import type { Tool, ToolContract, ToolResultOf, ToolContext, Session, Store, Filter, StoreQuery, FieldPath, SessionAppender, SessionRunner, ResultDetail } from '@matatbread/matbot-plugin-api';
-import { lastActivityAt, StoreQueryError, HTTP_TOOL_SESSION } from '@matatbread/matbot-plugin-api';
+import { lastActivityAt, isStoreQueryError, HTTP_TOOL_SESSION } from '@matatbread/matbot-plugin-api';
 import { sessionIndicator, type SessionIndicator } from './read-state.js';
 import {
   compileFilter, applySort, encodeCursor, resolvePage, type PageState,
@@ -301,7 +301,7 @@ function makeSessionActionTool(store: Store<Session>, env: SessionToolEnv): Tool
               page = resolvePage(envelope as unknown as StoreQuery);
               if (cursor === undefined && where !== undefined) page = { ...page, where: lowerSynthOperands(where) };
             } catch (e) {
-              if (e instanceof StoreQueryError) { yield { type: 'error', message: `${e.message} (at ${e.pointer})` }; return; }
+              if (isStoreQueryError(e)) { yield { type: 'error', message: `${e.message} (at ${e.pointer})` }; return; }
               throw e;
             }
 

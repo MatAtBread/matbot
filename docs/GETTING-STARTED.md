@@ -37,10 +37,9 @@ Plugins you add from npm (most people do) are installed into that directory. If 
 the `plugin` tool creates a minimal one when you approve the first install.
 
 > **One copy or two?** When you use a global or `npx` CLI, a plugin installed into your project gets its
-> own copy of `plugin-api`, separate from the CLI's, and matbot mentions the two copies each time it
-> starts. They work together (shared state is anchored on `globalThis`; see
-> [duplicate-singletons.md](duplicate-singletons.md)), but they can drift to different versions over
-> time. To keep a single copy, install the CLI into the project and run it from there:
+> own copy of `plugin-api`, separate from the CLI's. matbot gives the plugin the CLI's copy instead (see
+> [duplicate-singletons.md](duplicate-singletons.md)), but the two can drift to different versions over
+> time, and matbot says so at start when the plugin's is newer. To keep a single copy, install the CLI into the project and run it from there:
 >
 > ```sh
 > npm i @matatbread/matbot-cli

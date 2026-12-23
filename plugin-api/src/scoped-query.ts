@@ -1,5 +1,6 @@
 import type { FileMetaData, FileStore } from './types/files.js';
-import { StoreQueryError, type Filter, type QueryResult, type StoreQuery } from './store-query.js';
+import { type Filter, type QueryResult, type StoreQuery } from './store-query.js';
+import { isStoreQueryError } from './errors.js';
 
 export const SCOPED_QUERY_DEFAULT_LIMIT = 50;
 export const SCOPED_QUERY_MAX_LIMIT     = 500;
@@ -49,7 +50,7 @@ export async function queryFileNamespace(
   try {
     return await files.query(q);
   } catch (e) {
-    if (!(e instanceof StoreQueryError)) throw e;
+    if (!isStoreQueryError(e)) throw e;
     // Pointed at the caller's own filter, not the clause it was wrapped in.
     return { refused: `${e.message} (at ${e.pointer.replace(/^\/where\/clauses\/1(?=\/|$)/, '/where')}).` };
   }

@@ -13,6 +13,8 @@ directory it works on.
   types are stripped under `node_modules` too, where Node refuses to (**`/typescript-hooks`**);
 - a plugin fetched over http has its imports fetched as Node resolves them, into its cache — idle until a
   plugin has been fetched (**`/fetch-hooks`**);
+- a plugin with its own copy of plugin-api, of the host's major version, is given the host's
+  (**`/singleton-hooks`**);
 - a reloaded plugin re-evaluates everything it imports, not only its entry module: core stamps the entry
   `?mbfresh=…` and the hook carries the stamp down, stopping at core and plugin-api, whose identity must
   stay single (**`/freshness-hooks`**).
@@ -32,7 +34,8 @@ freshness on top.
   load imports a plugin as it is; loading it again after unloading it re-evaluates it.
 - `loadPluginsWithDescriptions`, `readPluginMeta` — load plugins with their package descriptions, and read
   a package's matbot metadata, for a host loading plugins its own way.
-- `findDuplicateSingletons`, `describeDuplicateSingleton` — find a second copy of a matbot singleton package.
+- `findDuplicateSingletons`, `describeDuplicateSingleton` — find a second copy of a matbot singleton package,
+  from the plugins, the config directory and, given `appDir`, the application's own dependencies.
 
 **`@matatbread/matbot-host-node/fetch`** — acquiring plugins, for a host that adds them at run time:
 

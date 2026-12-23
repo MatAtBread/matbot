@@ -1,4 +1,5 @@
-import { type Filter, type SortSpec, type StoreQuery, StoreQueryError } from '../../store-query.js';
+import { type Filter, type SortSpec, type StoreQuery } from '../../store-query.js';
+import { storeQueryError } from '../../errors.js';
 import { validateQuery } from './validate.js';
 
 // Everything needed to reproduce the next page deterministically: the query, its sort, the page
@@ -21,7 +22,7 @@ export function decodeCursor(cursor: string): PageState {
   try { parsed = JSON.parse(cursor); } catch { parsed = undefined; }
   const offset = (parsed as { offset?: unknown } | undefined)?.offset;
   if (parsed === null || typeof parsed !== 'object' || typeof offset !== 'number' || !Number.isInteger(offset) || offset < 0)
-    throw new StoreQueryError('unreadable cursor — pass back a cursor from a previous result verbatim', '/cursor', 'MALFORMED');
+    throw storeQueryError('unreadable cursor — pass back a cursor from a previous result verbatim', '/cursor', 'MALFORMED');
   return parsed as PageState;
 }
 

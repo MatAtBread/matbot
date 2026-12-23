@@ -9,7 +9,7 @@ declaration, which is the full reference. Which package a reader imports is set 
 
 ## `@matatbread/matbot-plugin-api`
 
-367 exports.
+369 exports.
 
 | Name | Kind | Signature — summary |
 |---|---|---|
@@ -142,6 +142,7 @@ declaration, which is the full reference. Which package a reader imports is set 
 | [`isRequest`](../plugin-api/src/session.ts) | function | `(message: Message): boolean` — Whether `message` is a request — a user message that starts a piece of work, rather than one continuing the work before it (a `followup` resubmit, which is wholly `origin: 'robo'`). |
 | [`isRoboSubmit`](../plugin-api/src/session.ts) | function | `(message: Message): boolean` — Whether `message` is a robo-submit (see {@link ROBO_SUBMIT}). |
 | [`isStandInPrompt`](../plugin-api/src/invoke-tool.ts) | function | `(prompt: PromptFn): boolean` — Whether `prompt` is one of the stand-ins above rather than a channel to a person. |
+| [`isStoreQueryError`](../plugin-api/src/errors.ts) | function | `(e: unknown): e is StoreQueryError` |
 | [`isTruncatedToolResult`](../plugin-api/src/types/provider.ts) | function | `(result: unknown): result is TruncatedToolResult` |
 | [`ItemChange`](../plugin-api/src/notify.ts) | interface | The thing addressed by `(namespace, id)` is no longer what you last read — re-read it. |
 | [`ItemChangeKind`](../plugin-api/src/notify.ts) | const |  |
@@ -316,7 +317,8 @@ declaration, which is the full reference. Which package a reader imports is set 
 | [`StorageLocation`](../plugin-api/src/storage-location.ts) | interface | Where {@link MatbotPluginSpec.storageBackend}'s `openAt` opens a store. |
 | [`Store`](../plugin-api/src/types/storage.ts) | interface |  |
 | [`StoreQuery`](../plugin-api/src/store-query.ts) | interface | `cursor` is opaque and backend-issued: pass a previous result's `cursor` back to fetch the next page. |
-| [`StoreQueryError`](../plugin-api/src/store-query.ts) | class | Thrown at the query boundary (before any backend touches data) with a JSON pointer into the offending node, so an LLM author can locate and fix the clause and retry. |
+| [`storeQueryError`](../plugin-api/src/errors.ts) | function | `(message: string, pointer: string, code: StoreQueryErrorCode): StoreQueryError` |
+| [`StoreQueryError`](../plugin-api/src/errors.ts) | interface | Thrown at the query boundary (before any backend touches data) with a JSON pointer into the offending node, so an LLM author can locate and fix the clause and retry. |
 | [`StoreQueryErrorCode`](../plugin-api/src/store-query.ts) | type |  |
 | [`SUB_TURN_CREATOR`](../plugin-api/src/session.ts) | const |  |
 | [`SubmitOpenOpts`](../plugin-api/src/types/session-runner.ts) | interface | Observe a session AND enqueue a submission. |
@@ -459,7 +461,7 @@ declaration, which is the full reference. Which package a reader imports is set 
 |---|---|---|
 | [`createHost`](../host-node/src/host.ts) | function | `(opts: HostOptions): (machine: () => MatbotMachine) => HostMembers` — The members of a machine only a Node host can supply, for `assembleMachine`'s `host`. |
 | [`describeDuplicateSingleton`](../host-node/src/singletons.ts) | function | `(d: DuplicateSingleton): string` — One line per duplicate, for a host that has somewhere to print it. |
-| [`findDuplicateSingletons`](../host-node/src/singletons.ts) | function | `(opts: { configDir?: string; plugins: readonly { name: string; resolvedUrl?: string \| undefined; }[]; }): DuplicateSingleton[]` — Report every second copy of a host singleton that something here would actually resolve to. |
+| [`findDuplicateSingletons`](../host-node/src/singletons.ts) | function | `(opts: { configDir?: string; appDir?: string; plugins: readonly { name: string; resolvedUrl?: string \| undefined; }[]; }): DuplicateSingleton[]` — Report every second copy of a host singleton that something here would actually resolve to. |
 | [`HostOptions`](../host-node/src/host.ts) | interface |  |
 | [`installCarriers`](../host-node/src/host.ts) | function | `(principal?: Principal \| undefined): void` — AsyncLocalStorage carriers, so concurrent requests and turns each keep their own principal and token accounting, and the process's own identity when one is given. |
 | [`loadPluginsWithDescriptions`](../host-node/src/plugin-description.ts) | function | `(requests: readonly PluginLoadRequest[], services: MatbotMachine, baseDir: string, bustCache?: "reimported" \| boolean, prompt?: PromptFn \| undefined, onLoadError?: "skip" \| "throw"): Promise<...>` — loadPlugins lives in the platform-neutral runner and so cannot read package.json itself. |

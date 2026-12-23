@@ -1,4 +1,4 @@
-import { StoreQueryError, type Filter } from '@matatbread/matbot-plugin-api';
+import { isStoreQueryError, type Filter } from '@matatbread/matbot-plugin-api';
 import { compileFilter, validateQuery } from '@matatbread/matbot-plugin-api/storage-base';
 import type { Cond } from '@matatbread/matbot-control-ui-types';
 
@@ -50,7 +50,7 @@ export function bindCond(f: Filter, b: Bindings): Filter | undefined {
 export function condProblem(cond: unknown, at: string, anyToken = false): { at: string; message: string } | undefined {
   try { validateQuery({ where: cond as Filter }); }
   catch (e) {
-    if (!(e instanceof StoreQueryError)) throw e;
+    if (!isStoreQueryError(e)) throw e;
     return { at: at + e.pointer.replace(/^\/where/, '').replace(/\//g, '.'), message: e.message };
   }
   if (anyToken) return undefined;

@@ -20,6 +20,7 @@
     ".": "./src/index.ts",
     "./register": "./src/register.js",
     "./typescript-hooks": "./src/typescript-hooks.js",
+    "./singleton-hooks": "./src/singleton-hooks.js",
     "./freshness-hooks": "./src/freshness-hooks.js",
     "./fetch": "./src/fetch/index.ts",
     "./fetch-hooks": "./src/fetch/fetch-hooks.js"

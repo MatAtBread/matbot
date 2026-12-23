@@ -13,11 +13,15 @@
 // plugin dir all contain an entry named `@matatbread/matbot-plugin-api` that points AT the host's copy —
 // so they collapse to the host's realpath and are silent. What survives the comparison is a genuinely
 // separate directory, which in practice means one a package manager fetched from a registry.
+//
+// A copy of plugin-api whose imports singleton-hooks.js sends to the host's is never loaded, so it is no
+// duplicate, with one exception still worth saying: a newer minor may export what the host's does not.
 
 import { realpathSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { hostPackageDirFrom, hostOwnPackageDir } from './fetch/remote-cache.js';
+import { redirectsCopy, minorOf } from './singleton-hooks.js';
 import type { DuplicateSingleton } from '@matatbread/matbot-plugin-api';
 
 const SINGLETONS = ['@matatbread/matbot-plugin-api', '@matatbread/matbot-core'];
@@ -31,17 +35,14 @@ function versionOf(dir: string): string {
 
 const realOrSelf = (p: string): string => { try { return realpathSync(p); } catch { return p; } };
 
-// The CLI's own dependencies are importers too, and the ones nobody configures: host-node, the storage
-// backend and the bundled adapters each resolve the singletons from where the CLI's install put them, so
-// a copy nested under one of them is found even when no loaded plugin leads there.
-function cliDependencyDirs(): { label: string; dir: string }[] {
-  let deps: Record<string, string> = {};
-  try {
-    deps = (JSON.parse(readFileSync(fileURLToPath(new URL('../../package.json', import.meta.url)), 'utf8')) as
-      { dependencies?: Record<string, string> }).dependencies ?? {};
-  } catch { /* no manifest beside the source: nothing more to probe from */ }
-  return Object.keys(deps).flatMap(name => {
-    const dir = hostOwnPackageDir(name);
+// The application's own dependencies are importers too, and the ones nobody configures: host-node, a storage
+// backend and the bundled adapters each resolve the singletons from where the application's install put them,
+// so a copy nested under one of them is found even when no loaded plugin leads there.
+function appDependencyDirs(appDir: string): { label: string; dir: string }[] {
+  const { dependencies = {} } = JSON.parse(readFileSync(path.join(appDir, 'package.json'), 'utf8')) as
+    { dependencies?: Record<string, string> };
+  return Object.keys(dependencies).flatMap(name => {
+    const dir = SINGLETONS.includes(name) ? undefined : hostPackageDirFrom(name, appDir);
     return dir === undefined ? [] : [{ label: name, dir }];
   });
 }
@@ -56,19 +57,20 @@ function dirOfPlugin(resolvedUrl: string | undefined): string | undefined {
  * Report every second copy of a host singleton that something here would actually resolve to.
  *
  * Resolution is probed from where each loaded plugin lives, from the config dir when there is one, and from
- * the CLI's own dependencies — not by walking the
- * filesystem for candidate directories. The question worth answering is "what would this plugin get?",
+ * the application at `appDir` (the directory of its package.json) and each of its dependencies — not by
+ * walking the filesystem for candidate directories. The question worth answering is "what would this plugin get?",
  * which is what a resolver answers and a directory listing only guesses at. A plugin whose imports the
  * module hook serves (one fetched over http) resolves nothing here and is skipped: absence is not
  * duplication.
  */
 export function findDuplicateSingletons(opts: {
   configDir?: string;
+  appDir?:    string;
   plugins:    readonly { name: string; resolvedUrl?: string | undefined }[];
 }): DuplicateSingleton[] {
   const bases: { label: string; dir: string }[] = [
     ...(opts.configDir !== undefined ? [{ label: `${path.basename(opts.configDir)}/`, dir: opts.configDir }] : []),
-    ...cliDependencyDirs(),
+    ...(opts.appDir !== undefined ? [{ label: 'the application', dir: opts.appDir }, ...appDependencyDirs(opts.appDir)] : []),
   ];
   for (const p of opts.plugins) {
     const dir = dirOfPlugin(p.resolvedUrl);
@@ -87,15 +89,20 @@ export function findDuplicateSingletons(opts: {
       const real = realOrSelf(dir);
       if (real === hostReal) continue;               // a link to the host's copy, which is the point of it
 
+      const hostVersion = versionOf(hostReal), version = versionOf(real);
+      const redirected = pkg === SINGLETONS[0] && redirectsCopy(real);
+      if (redirected && minorOf(version) <= minorOf(hostVersion)) continue;
+
       const key = `${pkg}\0${real}`;
       const existing = found.get(key);
       if (existing !== undefined) { existing.reachedFrom.push(base.label); continue; }
       found.set(key, {
         package:     pkg,
-        hostVersion: versionOf(hostReal),
-        version:     versionOf(real),
+        hostVersion,
+        version,
         dir:         real,
         reachedFrom: [base.label],
+        ...(redirected ? { redirected } : {}),
       });
     }
   }
@@ -104,6 +111,10 @@ export function findDuplicateSingletons(opts: {
 
 /** One line per duplicate, for a host that has somewhere to print it. */
 export function describeDuplicateSingleton(d: DuplicateSingleton): string {
+  if (d.redirected === true) {
+    return `${d.reachedFrom.join(', ')} would resolve ${d.package} ${d.version} (${d.dir}), newer than this host's ` +
+      `${d.hostVersion}, and is given the host's instead. If it fails on an export the host's does not have, update matbot.`;
+  }
   return `Two copies of ${d.package} are in play: this host runs ${d.hostVersion}, and ${d.dir} holds ` +
     `${d.version} (reached from ${d.reachedFrom.join(', ')}). Survivable by design — singleton state lives on ` +
     `globalThis and errors are brand-checked, not \`instanceof\`'d — but they are separate module objects. ` +

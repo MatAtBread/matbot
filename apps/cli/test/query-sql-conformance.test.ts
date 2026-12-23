@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { executeQuery } from '@matatbread/matbot-plugin-api/storage-base';
-import { StoreQueryError, type StoreQuery, type Store } from '@matatbread/matbot-plugin-api';
+import { isStoreQueryError, type StoreQuery, type Store } from '@matatbread/matbot-plugin-api';
 import { SQLiteStorageBackend } from '../../../plugins/storage/sqlite/src/backend.ts';
 import { SQLiteStore } from '../../../plugins/storage/sqlite/src/store.ts';
 
@@ -232,10 +232,10 @@ test('an invalid query is rejected at the boundary with the same located error',
     for (const [label, q, pointer] of bad) {
       await assert.rejects(
         () => store.query(q as StoreQuery),
-        (e: unknown) => e instanceof StoreQueryError && e.pointer === pointer,
+        (e: unknown) => isStoreQueryError(e) && e.pointer === pointer,
         `${label}: expected a StoreQueryError at ${pointer}`,
       );
-      assert.throws(() => executeQuery(docs, q as StoreQuery), StoreQueryError, `${label}: reference must reject it too`);
+      assert.throws(() => executeQuery(docs, q as StoreQuery), isStoreQueryError, `${label}: reference must reject it too`);
     }
   });
 });

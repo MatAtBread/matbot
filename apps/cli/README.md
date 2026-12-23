@@ -18,7 +18,8 @@ matbot
 
 matbot keeps its configuration and data in the directory you run it in. The `plugin` tool installs an
 npm plugin into that directory, creating a minimal `package.json` there if it has none. Such a plugin has
-its own copy of `plugin-api`, which matbot reports at each start; to keep one copy, install the CLI into
+its own copy of `plugin-api`; matbot uses the CLI's instead, and reports the other at each start if it is newer
+or of another major version. To keep one version, install the CLI into
 the project (`npm i @matatbread/matbot-cli`) and run `npx matbot`.
 
 No config file is needed — on first run matbot walks you through setting up a provider. After

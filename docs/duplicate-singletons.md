@@ -28,6 +28,20 @@ piece of module-level state in the two singletons is one of two shapes:
 Both convert "must be one copy" into "duplication is benign". With them in place, **detection
 becomes optional** — useful as a diagnostic for bloat, not required for correctness.
 
+## One copy, where the host registers the hooks
+
+A plugin npm-installed into a project under a global CLI has its own copy on disk whatever we do. In Node,
+`host-node`'s [`singleton-hooks.js`](../host-node/src/singleton-hooks.js) (registered by
+`@matatbread/matbot-host-node/register`) answers that plugin's imports of plugin-api, subpaths included,
+with the host's copy, so the second one is never loaded.
+
+- **Same major version only.** A plugin with another major keeps its own copy, so it reads its own
+  `PLUGIN_API_VERSION` and the loader refuses it by version.
+- **A newer minor is still reported**, by `findDuplicateSingletons` as `redirected`: the plugin may import
+  something the host's copy does not export, and then fails to load. The answer is to update matbot.
+- **Everything below still matters.** An application need not register the hooks, `require()` is untouched,
+  and `function-runner-node`'s worker threads do not have this hook.
+
 ## State-shaped: the global slot
 
 [`core/src/machine/global-state.ts`](../core/src/machine/global-state.ts) exposes `globalSlot(name,
@@ -76,10 +90,6 @@ copy of plugin-api than the one the guard came from.
 
 ## Known latent (not yet converted)
 
-- **`StoreQueryError`** ([`plugin-api/src/store-query.ts`](../plugin-api/src/store-query.ts)) is
-  still a class. It is thrown by the storage-base query engine and could be caught by a storage
-  backend plugin, but nothing `instanceof`-checks it across the boundary today (it already carries a
-  `code` discriminant). Convert it to the branded form if a backend ever needs to catch it by type.
 - **core's registry state & freshness counter** are state-shaped but **host-only** — reached only by
   the one host that loads core's main entry, never across a plugin boundary — so they are left as
   module-level state by design.

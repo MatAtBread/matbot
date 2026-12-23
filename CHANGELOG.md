@@ -97,6 +97,9 @@ to 1.0.0, run it once on 0.6.2; the steps are in [docs/UPGRADING.md](docs/UPGRAD
   reachability), `unstorable`, `updateNote` and `description`. `ProviderDraft` leaves core for the web bundle's
   setup wizard. Every host now asks before a profile is added, updated, removed or aliased, and takes
   `credentialEnvVar` and `credentialKey` on `add`.
+- **`StoreQueryError` is a branded error, not a class**, like `plugin-api`'s others: test with
+  `isStoreQueryError(e)`, raise with `storeQueryError(message, pointer, code)`. With two copies of
+  `plugin-api` loaded, `instanceof` missed it and a malformed query was reported as a general failure.
 - **control-ui: a `Link`'s `where`, and the `where` of `view` and `run`, is a `Cond`** (a store-query
   `Filter`), not a map of paths to strings. Values compare type-strictly, so `"5"` no longer matches `5`.
 
@@ -127,6 +130,11 @@ to 1.0.0, run it once on 0.6.2; the steps are in [docs/UPGRADING.md](docs/UPGRAD
   `MATBOT_FETCH_TIMEOUT_MS` and `MATBOT_PREFETCH_BUDGET_MS`; it is otherwise built on the same functions.
 - **`host-node` has what the CLI kept of plugin identity**: `findDuplicateSingletons`,
   `describeDuplicateSingleton` and `normalizeRuntimes` on its root.
+- **`host-node` gives a plugin the host's `plugin-api`.** A plugin installed with a copy of its own (npm, into a
+  project under a global CLI) now has its imports answered with the copy the host runs, if the major version
+  is the same; another major is refused by version, as before. The start-up warning about two copies is gone
+  for those, except where the plugin's is a newer minor. In `/register`, and at `/singleton-hooks` for a host
+  composing hooks of its own.
 - **`unloadPluginBySpecifier(specifier, machine)` in `core`**: a host's `unloadPlugin`, by the specifier a
   plugin was loaded with or by its name.
 - **`queryFileNamespace(files, namespace, query)`** in `plugin-api`: a model's query over one namespace of the
@@ -145,6 +153,10 @@ to 1.0.0, run it once on 0.6.2; the steps are in [docs/UPGRADING.md](docs/UPGRAD
 
 ### Bug fixes
 
+- **A second copy of `plugin-api` or `core` under one of the application's own dependencies is found again**:
+  `findDuplicateSingletons` takes `appDir`. It had looked for the CLI's `package.json` beside `host-node`'s
+  since moving there.
+- **A nested call's marker keeps its provenance when the plugin has its own copy of `plugin-api`.**
 - **A trigger's params match whatever order their keys are in.** They were compared as JSON text, so a
   stored trigger whose keys came back in another order was a different one, and importing a seed again
   added it a second time.

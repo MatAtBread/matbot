@@ -14,9 +14,11 @@
  * (`instanceof XError` → `isXError()`) change.
  */
 
+import type { StoreQueryErrorCode } from './store-query.js';
+
 const BRAND = 'matbot';
 
-export type MatbotErrorKind = 'MissingSecret' | 'InvalidSecretName' | 'IncompatibleRuntime' | 'NotAPlugin' | 'PromptCancelled' | 'ReadOnly' | 'MediaRejected';
+export type MatbotErrorKind = 'MissingSecret' | 'InvalidSecretName' | 'IncompatibleRuntime' | 'NotAPlugin' | 'PromptCancelled' | 'ReadOnly' | 'MediaRejected' | 'StoreQuery';
 
 function isKind(e: unknown, kind: MatbotErrorKind): boolean {
   return typeof e === 'object' && e !== null && (e as Record<string, unknown>)[BRAND] === kind;
@@ -255,4 +257,22 @@ export function mediaRejectedError(reason: MediaRejectedError['reason'], message
 }
 export function isMediaRejectedError(e: unknown): e is MediaRejectedError {
   return isKind(e, 'MediaRejected');
+}
+
+/**
+ * Thrown at the query boundary (before any backend touches data) with a JSON pointer into the offending
+ * node, so an LLM author can locate and fix the clause and retry.
+ */
+export interface StoreQueryError extends Error {
+  matbot: 'StoreQuery';
+  readonly pointer: string;
+  readonly code:    StoreQueryErrorCode;
+}
+export function storeQueryError(message: string, pointer: string, code: StoreQueryErrorCode): StoreQueryError {
+  const e = new Error(message);
+  e.name = 'StoreQueryError';
+  return Object.assign(e, { matbot: 'StoreQuery' as const, pointer, code });
+}
+export function isStoreQueryError(e: unknown): e is StoreQueryError {
+  return isKind(e, 'StoreQuery');
 }

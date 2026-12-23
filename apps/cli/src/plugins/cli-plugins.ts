@@ -11,6 +11,7 @@ import { writeInstallRecord, readInstallRecord, dropInstallRecord, declaredDepen
          type InstallRecord } from './install-record.js';
 import { readPluginsList, addPluginEntry, removePluginEntry, otherRemotes } from './config-entries.js';
 import { fingerprintDir, loadedFingerprint, pluginFingerprint, forgetLoaded } from '@matatbread/matbot-host-node/fetch';
+import { APP_DIR } from '../banner.js';
 import { findDuplicateSingletons, readPluginMeta } from '@matatbread/matbot-host-node';
 import { discoverPlugins } from './discover.js';
 
@@ -60,7 +61,7 @@ export function cliPlugins(configPath: string): ExtraPlugins {
     },
     async listDetails(loaded) {
       // A second copy of a singleton is survivable by design, which is exactly why nothing else would mention it.
-      const duplicateSingletons = findDuplicateSingletons({ configDir: projectDir, plugins: loaded });
+      const duplicateSingletons = findDuplicateSingletons({ configDir: projectDir, appDir: APP_DIR, plugins: loaded });
       return duplicateSingletons.length > 0 ? { duplicateSingletons } : {};
     },
     description: DESCRIPTION,

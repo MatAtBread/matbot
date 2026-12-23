@@ -2,7 +2,7 @@ import type { Principal } from '@matatbread/matbot-plugin-api';
 import { systemPrincipal } from '@matatbread/matbot-core';
 import process             from 'node:process';
 import type { MatbotConfig } from './config.js';
-import { versionBanner }   from './banner.js';
+import { APP_DIR, versionBanner } from './banner.js';
 import { findDuplicateSingletons, describeDuplicateSingleton } from '@matatbread/matbot-host-node';
 
 export interface CliOpts {
@@ -40,7 +40,7 @@ export function parseArgs(argv: string[]): { opts: CliOpts; prompt: string | und
       case '--help': printHelp(); process.exit(0);
       case '--version': case '-v':
         // No config is read here, so only the CLI's own install is probed — a plugin's copy is boot's to find.
-        process.stdout.write([versionBanner(), ...findDuplicateSingletons({ plugins: [] }).map(d => `⚠ ${describeDuplicateSingleton(d)}`)].join('\n') + '\n');
+        process.stdout.write([versionBanner(), ...findDuplicateSingletons({ appDir: APP_DIR, plugins: [] }).map(d => `⚠ ${describeDuplicateSingleton(d)}`)].join('\n') + '\n');
         process.exit(0);
       default:
         if (!arg.startsWith('-')) positional.push(arg);
