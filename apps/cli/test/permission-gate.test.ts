@@ -1373,6 +1373,7 @@ test('a string subject matches nothing, survives a write, and its owner rewrites
     const at = (origin: string) => gate.decide({ gate: 'http.request', subject: { origin }, label: 'l', fallback: false }, undefined, NOWHERE);
     assert.deepEqual(await at('https://a'), refused('fallback'), 'not until its owner rewrites it');
     assert.equal(warned.filter(w => w.includes('"http.request"') && w.includes('as a string')).length, 1);
+    assert.ok(warned.some(w => w.includes('run 0.6.2 once')), 'and says what converts it');
     await gate.decide({ gate: 'http.request', subject: { origin: 'https://n' }, label: 'l', fallback: false }, recorder('0|always|allow').ask, NOWHERE);
     assert.deepEqual(await settings.get('http.request'), { '*': ['https://a', 'junk', { origin: 'https://n' }] }, 'kept beside a new answer');
     assert.deepEqual((await call<{ entries: Entry[] }>(makeGateActionTool(settings), { action: 'list', gate: 'http.request' })).entries.map(e => e.subject),

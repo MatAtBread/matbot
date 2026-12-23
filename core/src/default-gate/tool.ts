@@ -36,8 +36,8 @@ const scoped = (scope: string, memory: boolean): Pick<GateEntry, 'session' | 'in
   ...(memory ? { inMemory: true as const } : {}),
 });
 
-// A subject still a string predates subjects having parts: it matches nothing, its owner rewrites it when it
-// loads, and it is not reported as an answer meanwhile.
+// A subject still a string predates subjects having parts: it matches nothing until its owner rewrites it
+// (0.6.2 did, for matbot's own gates), so it is not reported as an answer.
 const partsOf = (answer: StandingAnswer): GateParts[] => answer.filter(isParts);
 
 // An empty stored list is still an ANSWER — "ask about every subject of this gate" — and is reported
@@ -151,7 +151,7 @@ export function makeGateActionTool(settings: PluginSettings): Tool<ToolResultOf<
       'A gate is "<tool>.<gate>" ("tool_function.connect"), and what it is asked about — its SUBJECT — is the ' +
       'gate\'s own named parts: { "function": "probe", "origin": "https://api.example.com" }. A standing answer ' +
       'may leave a part out, meaning ANY value of it ({ "origin": … } is any function connecting there), and ' +
-      '{} is every subject of the gate. Each gate\'s parts are in this tool\'s typed contract.\n\n' +
+      '{} is every subject of the gate. Each gate has its own parts: use the names a refusal or "list" gives.\n\n' +
       '"list" reports every standing answer as a separate entry with an "id": effect (allow or deny), ' +
       'gate, subject, "label" (the subject as prose) and, for one held in a single session, "session" ' +
       '(and "inMemory" when matbot keeps it only until it restarts). "match" keeps only entries whose gate, ' +

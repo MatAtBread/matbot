@@ -162,6 +162,11 @@ to 1.0.0, run it once on 0.6.2; the steps are in [docs/UPGRADING.md](docs/UPGRAD
 - **A trigger's params match whatever order their keys are in.** They were compared as JSON text, so a
   stored trigger whose keys came back in another order was a different one, and importing a seed again
   added it a second time.
+- **The warning about a permission answer in the format before subjects had parts says to run 0.6.2**, which converts
+  it. It said the gate's plugin would, and none does since 1.0.0.
+- **The model is shown what `gate_action`'s `deny`, `allow` and `clear` take.** Its description named a type,
+  `PerGate<…>`, that nothing there defined. `tool-types` now writes out the shape such a union shares; a call is still
+  checked against each gate's own parts.
 - **A plugin load the user asked for, in a browser, reports why it failed.** `loadPlugins(…, 'throw')` skipped a
   browser import that rejected, as it does in a startup batch, so `plugin add` reported only "No plugin loaded
   for specifier". It now throws with the reason, as on Node.

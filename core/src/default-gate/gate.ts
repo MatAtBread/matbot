@@ -78,10 +78,10 @@ export function toScopedAnswers(value: unknown): ScopedAnswers | undefined {
 
 const warned = new Set<string>();
 /**
- * A subject still a string matches nothing until the gate's owner rewrites it — which it does for what is
- * STORED, once, when it loads. One that stays was configured (`default_settings:`), which no owner can
- * rewrite, or belongs to a gate whose owner is not loaded; either way it is said, once per key, rather than
- * an installation's answer quietly no longer applying.
+ * A subject still a string matches nothing. What is STORED for matbot's own gates was rewritten by 0.6.2, and
+ * nothing here does it since, so one that is left was never run through it; a CONFIGURED one
+ * (`default_settings:`) no owner can rewrite. Either way it is said, once per key, rather than an
+ * installation's answer quietly no longer applying.
  */
 function warnLegacy(key: string, answers: ScopedAnswers | undefined): void {
   if (answers === undefined || warned.has(`legacy\0${key}`)) return;
@@ -89,8 +89,9 @@ function warnLegacy(key: string, answers: ScopedAnswers | undefined): void {
   if (legacy.length === 0) return;
   warned.add(`legacy\0${key}`);
   console.warn(`[matbot] Permission answer "${key}" names ${legacy.map(s => JSON.stringify(s)).join(', ')} as a string, the format before ` +
-               `subjects had parts, which matches nothing. The gate's plugin rewrites the stored ones when it loads; one configured ` +
-               `in the installation's default settings for '${DEFAULT_GATE_SETTINGS_NS}' must be written as the gate's parts, e.g. { "origin": "https://x" }.`);
+               `subjects had parts, which matches nothing. matbot 0.6.2 converts the stored ones and this version does not: run 0.6.2 once ` +
+               `with the same plugins and data (docs/UPGRADING.md). One configured in the installation's default settings for ` +
+               `'${DEFAULT_GATE_SETTINGS_NS}' must be written as the gate's parts, e.g. { "origin": "https://x" }.`);
 }
 
 /** A gate key's value read for a decision, a subject still a string warned about. */

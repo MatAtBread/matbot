@@ -779,13 +779,51 @@ async function buildFrom(
   // reads so now). Every level costs tokens in every tool description of every turn: unbounded
   // expansion doubled the total wire text across the 38 source tools, mostly by inlining `Session` and
   // `StoreQuery` into `session_action`.
+  // A generic alias has no text of its own to expand to, only what its arguments make of it. Where that is a
+  // union of objects alike but for their values (an arm per permission gate), it is shown as the one object
+  // they share, each property as wide as it is across them: every arm written out would cost tokens in every
+  // turn, and the name alone tells the model nothing. That widening is the wire's only: the dts and the
+  // validator keep the arms, so a call the wire admits and no arm does is still refused with the reason.
+  // Anything that does not merge this plainly keeps its name.
+  const mergedForm = (ref: Ast.TypeReferenceNode): string | undefined => {
+    const F = ts.TypeFlags;
+    const isObject = (t: Sync.Type): boolean =>
+      (t.flags & (F.Object | F.Intersection)) !== 0 && !checker.isArrayType(t)
+      && t.getCallSignatures().length === 0 && checker.getIndexInfosOfType(t).length === 0;
+    const typeOf = (s: Sync.Symbol): readonly Sync.Type[] => {
+      const t = checker.getTypeOfSymbolAtLocation(s, s.valueDeclaration?.resolve() ?? ref);
+      return (t.isUnionType() ? t.getTypes() : [t]).filter(m => (m.flags & F.Undefined) === 0);
+    };
+    const isString = (t: Sync.Type): boolean => (t.flags & (F.String | F.StringLiteral)) !== 0;
+    const textOf = (types: readonly Sync.Type[]): string | undefined => {
+      const texts = new Set(types.map(t => t.isStringLiteralType() ? `'${t.value}'` : checker.typeToString(t)));
+      if (texts.size === 1) return [...texts][0];
+      if (types.every(isString)) return 'string';
+      if (types.every(t => isObject(t) && checker.getPropertiesOfType(t).every(p => typeOf(p).every(isString)))) return 'Record<string, string>';
+      return undefined;
+    };
+
+    const whole = checker.getTypeFromTypeNode(ref);
+    if (!whole.isUnionType() || !whole.getTypes().every(isObject)) return undefined;
+    const arms = whole.getTypes().map(t => new Map(checker.getPropertiesOfType(t).map(p => [p.name, p])));
+    const members: string[] = [];
+    for (const name of new Set(arms.flatMap(a => [...a.keys()]))) {
+      const found = arms.flatMap(a => a.get(name) ?? []);
+      const text = textOf(found.flatMap(typeOf));
+      if (text === undefined) return undefined;
+      const optional = found.length < arms.length || found.some(p => (p.flags & ts.SymbolFlags.Optional) !== 0);
+      members.push(`${name}${optional ? '?' : ''}: ${text}`);
+    }
+    return `{ ${members.join('; ')} }`;
+  };
+
   const WIRE_DEPTH = 2;
   const expandNamed = (node: Ast.TypeNode, path: ReadonlySet<string>, depth: number): string => {
     const base = node.getStart();
     const repls: Array<{ s: number; e: number; t: string }> = [];
 
     const expansionOf = (ref: Ast.TypeReferenceNode): string | undefined => {
-      if (ref.typeArguments !== undefined || depth >= WIRE_DEPTH) return undefined;
+      if (depth >= WIRE_DEPTH) return undefined;
       const raw = checker.getSymbolAtLocation(ref.typeName);
       if (!raw) return undefined;
       const sym   = (raw.flags & ts.SymbolFlags.Alias) !== 0 ? checker.getAliasedSymbol(raw) : raw;
@@ -793,6 +831,7 @@ async function buildFrom(
       if (decls.length === 0) return undefined;
       const files = decls.map(d => d.getSourceFile());
       if (files.some(f => program.isSourceFileDefaultLibrary(f) || isExternalFile(f.fileName))) return undefined;
+      if (ref.typeArguments !== undefined) return decls.some(ts.isTypeAliasDeclaration) ? mergedForm(ref) : undefined;
 
       const key = declKey(decls[0]!);
       if (path.has(key)) return undefined;
