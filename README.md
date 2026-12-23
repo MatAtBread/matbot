@@ -92,6 +92,8 @@ Here is what happens when you send a message:
 
 [ARCHITECTURE.md](docs/ARCHITECTURE.md) goes through this with diagrams.
 
+https://github.com/user-attachments/assets/20af1694-0748-41fc-a56e-72e6d6684d09
+
 ---
 
 ## Quick start (Node)
