@@ -11,6 +11,7 @@ export { ProfilesStorageBackend } from './backend.js';
 export { asProfileDirectory, type Profile, type ProfileDirectory } from './directory.js';
 export { ProfileRouter, BASE, FILES_NS, ALWAYS_BASE, DEFAULT_ISOLATED, PROFILE_REGISTRY_NS } from './router.js';
 export { installProfileServices } from './services.js';
+export { shareVerbs, sharedPanel } from './panel.js';
 export { createProfileTool, createShareTool, type SkillCopier } from './tool.js';
 
 // Per-module-instance flag, set when THIS module's storageBackend.open() runs — i.e. the boot pre-scan.

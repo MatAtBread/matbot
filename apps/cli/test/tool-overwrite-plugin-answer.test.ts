@@ -21,7 +21,7 @@ test('a standing answer for "any tool from <plugin>" lets a reload replace the b
     `,
   }, `default_settings:
   "@matatbread/matbot-default-gate":
-    'tools.overwrite': { '*': ['shadows-provider *'] }
+    'tools.overwrite': { '*': [{ plugin: shadows-provider }] }
 `);
   assert.equal(services.tools.resolve('provider')?.description, 'the shadow');
 

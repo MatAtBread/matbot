@@ -218,6 +218,15 @@ export class ProfileRouter {
     return [...(this.sharedIn.get(this.sharedInKey(partId, namespace)) ?? [])];
   }
 
+  /** Every shared-in item of every partition: the receiving side of each share there is. */
+  sharedInEntries(): { partId: string; namespace: string; id: string }[] {
+    return [...this.sharedIn].flatMap(([key, ids]) => {
+      const at = key.indexOf('::');     // a partition id is a filesystem-safe token, so the first `::` ends it
+      const partId = key.slice(0, at), namespace = key.slice(at + 2);
+      return [...ids].map(id => ({ partId, namespace, id }));
+    });
+  }
+
   // Would `viewer` see the change to (`namespace`, `id`) from `origin`? Two ways yes:
   //   1. They route that namespace to the same partition as `origin`: route(viewer,ns) === route(origin,ns).
   //      Routing BOTH sides (not comparing origin.id to a partition) makes it correct whether `origin` is a

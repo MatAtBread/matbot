@@ -9,7 +9,7 @@ overwriting a tool another plugin owns — **declares** that acceptance is neede
 service **decides** how it is obtained. One boolean question, one answer:
 
 ```ts
-await ctx.gate({ gate: 'add', subject: specifier, label: 'Install plugin **"…"**?', fallback: false });
+await ctx.gate({ gate: 'plugin.add', subject: { specifier }, label: 'Install plugin **"…"**?', fallback: false });
 // → services.PermissionGate.decide({ gate: 'plugin.add', … }, ask, { session })
 ```
 
@@ -19,10 +19,19 @@ copies of `confirmAction` implemented "ask a human, yes/no, default no". The con
 thing fixed: an alternative installation could not *supply* a policy, only defeat one.
 
 **The call site's whole contribution is `PermissionRequest`.** `gate` is a small, documented
-vocabulary (`tools.overwrite`, `plugin.add`, `mcp_action.remove`); `subject` is what is acted on;
-`label` is the prose naming the act, which a gate renders and never rewrites; `fallback` is what this
-site does when nothing can be asked and nothing decides — today's non-interactive behaviour, stated
-once per site instead of implied at each.
+vocabulary (`tools.overwrite`, `plugin.add`, `mcp_action.remove`); `subject` is what is acted on, as the
+gate's named parts; `label` is the prose naming the act, which a gate renders and never rewrites;
+`fallback` is what this site does when nothing can be asked and nothing decides — today's
+non-interactive behaviour, stated once per site instead of implied at each.
+
+**Every gate is declared, with its parts**, in the open registry `PermissionGates` — keyed by the gate's
+full id, typed as its subject: core's and plugin-api's own (`tools.overwrite`, `plugin.*`, `provider.*`)
+in plugin-api, and each plugin's beside the tool that asks it, by augmentation (`'http.secret': { origin:
+string; key: string }`). `PermissionRequest` is the union of one arm per declared gate, so a call site
+naming a gate gets that gate's parts checked, and `gate_action`'s `deny`/`allow`/`clear` take a subject
+typed per gate — which is what lets a model, or a person, name one correctly. The registry is a type, not
+a runtime list: a policy receives the loose `PermissionAct` and asks about a gate it never compiled
+against the same way.
 
 **`ask === undefined` IS "no human is reachable."** `decide` takes the channel in scope for that call
 (the turn's `PromptFn`, or core's registration-path one) rather than holding one, because it is
@@ -51,30 +60,39 @@ context is open: a later field (which door a call came in by) is how
 *interactive* or *background* answers would become expressible, as more scopes to look an answer up in,
 without another parameter.
 
-**`ctx.gate` takes the SUFFIX; the host qualifies it with the tool's registered name.** So a plugin
-cannot address a gate it does not own (tool-name collision on `register` closes the impersonation
-route), and one policy covers both runtimes' implementations of a tool — the CLI's and the
-browser's `plugin-tool` both register `plugin`; `mcp` and `mcp-http` both register `mcp_action`. The
-host reserves `tools.*` for core's own gates.
+**A gate is `<tool>.<gate>`, and a tool asks only under its own.** `ctx.gate` takes the full id, which
+the host checks: its `<tool>` must be the calling tool's registered name, or a tool registered by the
+**same plugin** — both `pluginName`s being host stamps (`register`, and for a turn tool the `screen` hook
+that offered it, whatever the tool claims). So a plugin cannot address a gate it does not own (tool-name
+collision on `register` closes the impersonation route), and one policy covers both runtimes'
+implementations of a tool — the CLI's and the browser's `plugin-tool` both register `plugin`; `mcp` and
+`mcp-http` both register `mcp_action`. The host reserves `tools.*` for core's own gates, which no tool is
+registered as.
 
-A tool whose NAME is built at run time asks under a fixed `namespace` instead, on the request
-(`ctx.gate({ namespace: 'tool_function', gate: 'import', … })`). A `function-tools` function's name is the
-model's, and the default policy files standing answers by gate id: qualified by that name, each definition
-would get its own id, so "allow ANY function to import node:fs", answered in one, would be stored where no
-other function reads it. The host honours a namespace only when it names a tool registered by the **same
-plugin** as the caller — both `pluginName`s being host stamps (`register`, and for a turn tool the `screen`
-hook that offered it, whatever the tool claims) — so it widens nothing: a plugin still addresses only its
-own gates. It was a `Tool.gateNamespace` field first, which needed explaining to every reader of `Tool`,
-was relevant to one plugin, and let any tool claim any namespace including `tools`.
+The same-plugin rule is for a tool whose NAME is built at run time: a `function-tools` function's name is
+the model's, and the default policy files standing answers by gate id, so qualified by that name each
+definition would get its own id, and "allow ANY function to import node:fs", answered in one, would be
+stored where no other function reads it. The function asks under `tool_function.import`, the tool that
+defined it. Before the id was written whole, `ctx.gate` took a suffix the host qualified, and such a tool
+named a `namespace` beside it — a field to explain, for one plugin, when the id the declaration needs
+anyway says the same.
 
 **`subject` is a field, never folded into `gate`.** A composite id makes the vocabulary unbounded,
 which collides with "an unknown gate id must default to asking" — every newly-named tool would be an
 unknown gate, and "ask about new overwrites, accept the ones already decided" would be unwritable,
-there being no id meaning "overwrites in general". Subjects also contain the separator
-(`@matatbread/matbot-foo`, `./plugins/x`, `https://…/plugin.ts`). And it is the identifier the call
-site *has*, not a canonical identity: at `plugin.add` the plugin is not loaded, so the subject is the
-specifier **as typed**, and a remembered allow for `@x/foo` will not match `https://…/foo.ts` —
-correct (different trust root, different decision), but a policy author is keying on the spelling.
+there being no id meaning "overwrites in general". And it is the identifier the call site *has*, not a
+canonical identity: at `plugin.add` the plugin is not loaded, so the subject is the specifier **as
+typed**, and a remembered allow for `@x/foo` will not match `https://…/foo.ts` — correct (different
+trust root, different decision), but a policy author is keying on the spelling.
+
+**A subject is named parts, never a string.** `{ function: 'probe', origin: 'https://api.x' }`, each a
+string. It was a string first, built by one routine per gate (`probe@<digest> https://api.x`, `<plugin> *`),
+which a policy never parsed and nobody else could reliably write: a model asked to allow something had to
+reproduce a format it had never seen, and a mistyped one matched nothing, silently. A standing answer
+LEAVES PARTS OUT for "any value of it" — `{ origin: 'https://api.x' }` is any function connecting there,
+and `{}` every subject of the gate — so "any function" needs no `*` convention (`true` is still read as
+`[{}]`, never written). The parts are the gate's to name and the call site's to fill, and a part's
+format is still its call site's: a realpath, an origin as `scheme://host:port`, a specifier as typed.
 
 **`PermissionGate` is a swap-member, not an optional service.** Absence is not a sensible state, so
 the host captures a boot default and `unregister` reverts to it — "unload the policy ⇒ back to
@@ -118,11 +136,11 @@ therefore render `refusalMessage(decision)`, which names the layer and — for t
 the turn can change — says there is nothing here to work around. `fallback` deliberately says the
 opposite, because that one *can* change: a human present, or a standing answer.
 
-**A refusal by the policy names what an answer would be stored under.** The host stamps the qualified
-`gate` and the `subject` on every decision `ctx.gate` and `ctx.gateSnapshot()` return, and
-`refusalMessage` names them for `fallback`, `configuration` and a policy's own layers, not for a person's
-no, which nothing in the policy would change. The host stamps them, never the policy, because only the host
-qualifies the gate; a policy's own value is overwritten. Without them a caller at a door with nobody behind
+**A refusal by the policy names what an answer would be stored under.** The host stamps the `gate` and
+the `subject` on every decision `ctx.gate` and `ctx.gateSnapshot()` return, and `refusalMessage` names
+them (`gate "http.request", origin "https://x"`) for `fallback`, `configuration` and a policy's own layers,
+not for a person's no, which nothing in the policy would change. The host stamps them, never the policy,
+because only the host checked the gate was the caller's to ask; a policy's own value is overwritten. Without them a caller at a door with nobody behind
 it (a dashboard over `POST /tools/:name`) read "nobody could be asked" and had to guess which gate, and the
 only record of it was a server log line.
 
@@ -164,7 +182,8 @@ lifetimes (`PermissionRequest.lifetimes` — keeping a function's grants across 
 only), and a label names WHAT and never for how long, because the lifetime is the policy's to word.
 
 Storage is one key per gate id holding a map from **scope** to answer — `'*'` everywhere, a session's
-id, a `#` door sentinel — denials beside the allows under `deny:<gate>`. The map is required even for
+id, a `#` door sentinel — denials beside the allows under `deny:<gate>`. An answer is a list of subjects,
+each the parts it names (`{ "*": [{ "origin": "https://x" }] }`, `[{}]` for every subject). The map is required even for
 `'*'` alone, rather than a bare list meaning "everywhere": one shape, so a reader never guesses which a
 value is. The format before scopes (a list or `true` under the gate id) is migrated once, from the
 **stored** document only — the host hands the policy a reader of it (`HostGate.create(settings,
@@ -181,7 +200,7 @@ session, because a session can be shared and one principal's answer for their wo
 
 **Configured and stored answers combine scope by scope.** Settings layer per key, and a gate's key is
 a map of scopes, so per key an answer given for one subject everywhere hid an installation's
-`'#http': true` for that gate, which is the exact answer that lets a dashboard call it unattended, and
+`'#http': [{}]` for that gate, which is the exact answer that lets a dashboard call it unattended, and
 clearing that answer stored `'*': []`, which hid it just the same. So the policy reads the stored
 document and the configured defaults apart (`HostGate.create`'s `stored`, and core's own
 `configuredSettingsData`) and combines them per scope: a stored scope replaces the configured one for that
@@ -194,30 +213,31 @@ stored "every subject" reverts its scope to the subjects configured there. Delet
 a gate reverts to its configuration whole. A policy built without both readers (`createDefaultGate(settings,
 previous)`) keeps the per-key layering.
 
-**The most specific answer wins**, and the policy still parses nothing to find it: the call site lists an
-act's subjects narrowest first, so a match ranks by how far below the stored subject the nearest subject it
-covers lies (0 for an exact match, otherwise the depth of prefix between them), then by the earliest of the
-call site's subjects at that distance, then this turn's answer, then this session's, before one held everywhere, then a denial
-before an allow should two tie. So an allow of `* node:fs` beside a denial of `* node:` admits that module
-and no other builtin, a denial of one file (`* /p/.env`) or subdirectory carves it out of a directory
-granted to any function or to one, and an allow of one function's directory reopens it inside a denial for
-every function — the cases a flat "a denial always wins" rule could not express. Depth comes first because
-a hierarchical gate's subjects vary along two axes (which function, how deep), and a stored ancestor
-directory is none of them: ranked by the earliest subject it covered, a tree granted to one function
-covered that function's exact file, and so beat a denial of the file for every function — the very
-denial a user writes to exclude one file from a grant. Without separators every match is exact, and the
-call site's order decides alone. The
-subject outranks the scope deliberately: a broad answer for this session does not lift a standing denial
-of something narrower. Where a call site's subjects form a hierarchy it says so, with
-`PermissionRequest.separators`: a stored subject ENDING at one of them then covers everything beneath it,
-so a grant for a directory covers its subtree, and `node:` every builtin, without the request listing
-every level above its subject. Paths declare `[path.sep]`, module specifiers `[':', '/']`.
-It was nearly a `covers` list carrying those ancestors, which grew with the depth of the tree. The
+**The most specific answer wins**, and the policy still parses nothing to find it. A stored answer covers
+an act where each part it names is the act's value; where a call site's subjects form a hierarchy it says
+which part does, with `PermissionRequest.hierarchy` (`{ part: 'path', separators: [path.sep] }`), and a
+stored value of that part ENDING at a separator then covers everything beneath it — a grant for a directory
+covers its subtree, and `{ module: 'node:' }` every builtin. Paths declare `[path.sep]`, module specifiers
+`[':', '/']`. A match ranks by how far below the stored value of the hierarchical part the act lies (0 for
+an exact match; an answer leaving that part out is farthest of all), then by how many parts it names, then
+this turn's answer, then this session's, before one held everywhere, then a denial before an allow should
+two tie. So an allow of `{ module: 'node:fs' }` beside a denial of `{ module: 'node:' }` admits that module
+and no other builtin, a denial of one file (`{ path: '/p/.env' }`) or subdirectory carves it out of a
+directory granted to any function or to one, and an allow of one function's directory reopens it inside a
+denial for every function — the cases a flat "a denial always wins" rule could not express. Depth comes
+first because a hierarchical gate's subjects vary along two axes (which function, how deep): ranked by
+parts named, a tree granted to one function would beat a denial of one file in it for every function — the
+very denial a user writes to exclude one file from a grant. The subject outranks the scope deliberately: a
+broad answer for this session does not lift a standing denial of something narrower.
+`standing` no longer takes part in matching: it is what the prompt OFFERS to remember, narrowest first, each
+in the call site's words. It once did both, the policy matching an act by the list of its generalisations,
+which tied what could be configured to what a prompt happened to offer. It was nearly a `covers` list
+carrying a path's ancestors, which grew with the depth of the tree. The
 boundary is what keeps it sound: a bare prefix would let a file grant cover `notes.txt.bak`, and an origin
 grant cover `api.x.evil`. That is why it is opt-in per request and absent for any gate whose subjects are
 not a hierarchy (`http.secret`, `tool_function.connect`). Like everything else here it is the policy's: the gate
 itself is still yes or no, so an installation authors defaults the ordinary
-way (`default_settings: { '@matatbread/matbot-default-gate': { 'tools.overwrite': { '*': [bash, plugin] } } }` —
+way (`default_settings: { '@matatbread/matbot-default-gate': { 'tools.overwrite': { '*': [{ tool: bash }, { plugin: my-plugin }] } } }` —
 the name of the package the policy was published as until 0.5.0, kept because stored answers and every
 installation are keyed by it; the "names no loaded plugin" warning exempts that one key, since nothing
 loads it).
@@ -257,7 +277,44 @@ from the listing rather than described as "will ask", since an absent key says o
 answered — what happens then is the call site's `fallback` and whatever policy is registered. A
 built-in list of matbot's own ids would also be stale the moment a plugin contributes one of its own,
 so there is none; the enumerable set is what the policy has written, and naming a gate explicitly is
-how you reach one an installation configured (settings have no key listing). `__matbot_core__.overwriteToolsOnCollision` is **not** migrated — the standing
+how you reach one an installation configured (settings have no key listing). `allow`, `deny` and `clear`
+take the subject as the gate's parts, typed per gate in the tool's contract, and `list` reports each
+entry's parts beside a line of prose (`label`), so what a listing or a refusal says is what a call takes back.
+
+**Every gate has a `caller`: the nearest of the calls the asking tool is made inside.** A tool's gate asks
+about its own act, whoever called it, so a function that reaches the network through the `http` tool, not
+its own `fetch`, was asked about with `{ origin }` alone: the only answers on offer covered the origin for
+anyone. The host now passes the stack down. `ToolContext.callStack` is this call and those it is made inside,
+outermost first (the model's call is no frame); the runner, `invokeTool` and the HTTP door start or extend
+it, a tool forwarding its context to `invokeTool` forwards it, and function-tools hands it to a body's tool
+box, which a body cannot set (`toolInContext` takes `provider` and `signal` alone). `bindGate` puts all but
+the asking tool's own frame in `PermissionContext.callers`. The policy, not the call site, then reads the
+reserved part `caller` (`CALLER_PART`) from the nearest — a site's own `caller` part is dropped, so no tool
+claims to be another — and an answer naming it covers the act only when that is the nearest caller:
+`{ origin, caller: 'heating_status' }`. Each subject the site offers is offered first for that caller alone,
+and the prompt names the chain ("asked from "heating_status", called from "morning_report"").
+
+NEAREST, never anywhere in the stack. Matching anywhere would be delegation — a grant to `morning_report`
+covering whatever it calls — and would outlive a redefinition of the inner function nobody reviewed, the hole
+function grants were built to close. So the gate doesn't need the request to carry the caller, and the call
+site states nothing: the stack is the host's, the part the policy's. A turn tool's frame (a session's own
+function) carries its session, and `callerName` names it `<name>#<session>`, as function-tools files that
+function's own grants, so a session function's answers are not a global function's of the same name.
+
+**An answer's owner may take it back, and rewrite what it stored before.** Two optional members of
+`PermissionGate`, since only an owner knows what its parts mean. `forget(parts, namespace?)` drops the ALLOWS
+naming all of those parts, of the gates in one owner's namespace (`<tool>.*`) or, with none, of every gate —
+for `{ caller }`, which any gate's answer may name. It is what function-tools does when a function is
+redefined without leave to keep its grants, or removed: `{ function }` under `tool_function`, and
+`{ caller }` everywhere. `{}` forgets nothing rather than everything. Denials stay: each was a
+refusal a person chose, and forgetting one is theirs to agree to (`gate_action`). `migrate(gate, convert)`
+rewrites a gate's stored answers that are still strings, the format before parts, by the owner's own
+`convert`; one it cannot rewrite is forgotten, and said so. Each owner calls it from `setup` through
+`migrateGateSubjects`, which records the gates done in the owner's own settings (`gateSubjectsMigrated`),
+so a boot reads nothing again and a gate declared later is still migrated. The policy rewrites core's own
+gates itself, its built-in tools having no plugin to do it. A string subject that remains — configured in
+`default_settings:`, which no owner rewrites, or of an owner not loaded — matches nothing and is kept by
+every write until its owner rewrites it, with a warning once naming it. `__matbot_core__.overwriteToolsOnCollision` is **not** migrated — the standing
 answer is re-offered the first time that collision comes round again, so adopt-once machinery would
 exist to save one keystroke. (0.4.x warned an install still authoring it; 0.5.0 does not.)
 
@@ -266,7 +323,7 @@ through a decision*; it does not put that decision out of the model's reach. The
 its standing answers in plugin settings, so they live wherever the active `StorageBackend` keeps
 settings — on the filesystem and SQLite backends, under `.data` (`.data/settings/`, `.data/matbot.db`).
 That is read-write to `bash` (`docker-bash` mounts `settings/` and the SQLite files read-only), so on any
-install that loads `bash` the model can write `{"plugin.add": {"*": true}}` itself (or the SQLite row holding it) and
+install that loads `bash` the model can write `{"plugin.add": {"*": [{}]}}` itself (or the SQLite row holding it) and
 every later install proceeds unasked (reads are not cached, so it
 takes effect at once, not at the next restart). The same was true of the `__matbot_core__` key this
 replaces, over a narrower blast radius. So the property is **"a privileged operation is decided
@@ -282,8 +339,8 @@ therefore means anything that can reach the HTTP endpoint (the model itself, thr
 or `bash` tool) can install any specifier with nobody asked. That is what the answer *says*, and it is
 why the per-subject form is offered first and is the one to reach for. Two other things a policy
 author should be told rather than discover: the provider path **chains gates**
-(`add-unverified` → `add` → `add-unlisted`), so one user-visible operation can cost up to three
-decisions — `add-unlisted` last because listing the endpoint's models sends the profile's credential,
-which nothing has agreed may go there until `add` is answered; and a collision
+(`provider.add-unverified` → `provider.add` → `provider.add-unlisted`), so one user-visible operation can cost up to three
+decisions — `provider.add-unlisted` last because listing the endpoint's models sends the profile's credential,
+which nothing has agreed may go there until `provider.add` is answered; and a collision
 raised while a *replacement* policy plugin is itself loading falls to the host's seeded default.
 

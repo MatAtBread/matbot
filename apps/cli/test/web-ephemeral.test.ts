@@ -23,7 +23,7 @@ const gated: Tool = {
   description: 'asks',
   inputSchema: { type: 'object', properties: {} },
   executor: { async *execute(_input, ctx) {
-    const d: PermissionDecision = await ctx.gate({ gate: 'act', subject: 's', label: 'Do it?', fallback: false, lifetimes: [] });
+    const d: PermissionDecision = await ctx.gate({ gate: 'gated.act', subject: { thing: 's' }, label: 'Do it?', fallback: false, lifetimes: [] } as never);
     yield { type: 'result', value: d.allowed ? 'did it' : 'did not' };
   } },
 };

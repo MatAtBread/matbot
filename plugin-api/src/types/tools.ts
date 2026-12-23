@@ -1,5 +1,5 @@
 import type { FileHandle, FileStore } from './files.js';
-import type { FormField, MessageContent, Session } from './messages.js';
+import type { CallFrame, FormField, MessageContent, Session } from './messages.js';
 import type { MatbotPlugin } from '../plugin.js';
 import type { JSONSchema } from './primitives.js';
 import type { PermissionDecision, PermissionRequest } from './permission.js';
@@ -252,6 +252,22 @@ export interface ToolContext {
    * Absent ⇒ none, or a door that runs no turn (`POST /tools/:name`).
    */
   turnTools?:  ReadonlyMap<string, Tool>;
+  /**
+   * This call and the calls it is made inside, OUTERMOST FIRST, this one last: a model calling
+   * `morning_report`, whose body calls `heating_status`, whose body calls `http`, hands `http`
+   * `[morning_report, heating_status, http]`. The model's own call is not a frame. The host builds it — the
+   * runner, {@link invokeTool} and the HTTP door each start or extend it — and a tool forwarding its context
+   * to {@link invokeTool} forwards it, which is how the callee's gate learns who is asking
+   * ({@link PermissionContext.callers}). Absent ⇒ a door that states none.
+   */
+  callStack?:  readonly CallFrame[];
+  /**
+   * The turn this call is made in (its `traceId`), stated by the runner and forwarded, like
+   * {@link callStack}, by a tool handing its context to {@link invokeTool}: a callee's gate holds and reads
+   * "for this turn" answers against it ({@link PermissionContext.turn}). Without it a tool a function body
+   * calls was never offered that lifetime. Absent ⇒ no turn makes the call.
+   */
+  turn?:       string;
   /** Prompt the user for input. The host provides a readline or form implementation. */
   prompt:      PromptFn;
   /**
@@ -259,29 +275,28 @@ export interface ToolContext {
    * MCP server. The call site declares *that* acceptance is needed; the registered
    * {@link PermissionGate} decides *how* it is obtained (the default asks the user).
    *
-   * `gate` is the SUFFIX (`'add'`): the host qualifies it with this tool's registered name, so one
-   * policy covers both runtimes' implementations of a tool (node's `plugin` and the browser's) and a
-   * plugin cannot address a gate it does not own. `fallback` is what happens when no human is
-   * reachable and no policy decides.
-   *
-   * `namespace` replaces the tool's name as the qualifier, for a tool whose NAME is chosen at run time
-   * (a `function-tools` function asks under `tool_function`): qualified by a model-chosen name, every
-   * definition would mint its own gate id, so a standing answer filed under one could never cover
-   * another. It must name a tool registered by the SAME plugin as this one — the host checks, against
-   * the plugin it stamped on both — so it widens nothing: a plugin still cannot address another's gate.
+   * `gate` is the QUALIFIED id (`'plugin.add'`), declared with its subject's parts in {@link PermissionGates}
+   * — which is what types the call. Its `<tool>` part must be this tool's registered name, or a tool
+   * registered by the same plugin: the host checks, against the plugin it stamped on both, so a plugin
+   * cannot address a gate it does not own. That second form is for a tool whose NAME is chosen at run time
+   * (a `function-tools` function asks `tool_function.import`): qualified by a model-chosen name, every
+   * definition would mint its own gate id, so a standing answer filed under one could never cover another.
+   * Qualifying by TOOL name rather than package is what makes one policy cover both runtimes'
+   * implementations of a tool (node's `plugin` and the browser's). `fallback` is what happens when no
+   * human is reachable and no policy decides.
    *
    * The outcome is `allowed`; `source` names the layer that answered, for the refusal to REPORT (see
    * {@link refusalMessage}) — never to branch on. NOTE the shape: this resolves to an object, so
    * `if (!await ctx.gate(…))` is always false. Test `.allowed`.
    */
-  gate(req: PermissionRequest & { namespace?: string }): Promise<PermissionDecision>;
+  gate(req: PermissionRequest): Promise<PermissionDecision>;
   /**
    * {@link gate}'s answer with nobody to ask, read now and queried SYNCHRONOUSLY — for a call site that
    * interposes on a synchronous API and so can neither prompt nor await (see
-   * {@link PermissionGate.snapshot}). Qualified and namespace-checked exactly as {@link gate} is. Take one
+   * {@link PermissionGate.snapshot}). Checked exactly as {@link gate} is. Take one
    * per invocation; take a fresh one after {@link gate} has obtained an answer it should reflect.
    */
-  gateSnapshot(): Promise<(req: PermissionRequest & { namespace?: string }) => PermissionDecision>;
+  gateSnapshot(): Promise<(req: PermissionRequest) => PermissionDecision>;
   /** Hot-load a plugin by specifier without restarting the process. Returns the loaded plugin.
    *  `refresh` (default false) forces a remote (github/http) plugin to be re-downloaded rather than
    *  re-loaded from its `.plugins/` cache — pass true to pick up changed upstream source. */

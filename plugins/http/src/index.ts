@@ -1,5 +1,5 @@
-import type { Tool, ToolEvent, ToolContext, ToolContract, MatbotPluginSpec, Vault } from '@matatbread/matbot-plugin-api';
-import { PLUGIN_API_VERSION, REFERENCEABLE_KEY_RULE, originGatedFetch, refusalMessage, unreferenceableKey } from '@matatbread/matbot-plugin-api';
+import type { GateId, GateParts, PermissionGates, Tool, ToolEvent, ToolContext, ToolContract, MatbotPluginSpec, Vault } from '@matatbread/matbot-plugin-api';
+import { PLUGIN_API_VERSION, REFERENCEABLE_KEY_RULE, migrateGateSubjects, originGatedFetch, refusalMessage, unreferenceableKey } from '@matatbread/matbot-plugin-api';
 
 // Single arm: the request params paired with `unknown` (the body is parsed text or arbitrary JSON). The
 // params are inlined structurally (not a `HttpInput` reference) so the derived wire text shows real fields.
@@ -7,7 +7,23 @@ declare module '@matatbread/matbot-plugin-api' {
   interface ToolContracts {
     http: ToolContract<unknown, { url: string; method?: 'GET' | 'POST' | 'PUT' | 'DELETE' | 'PATCH' | 'HEAD' | 'OPTIONS'; headers?: Record<string, string | { Vault: string }>; body?: string; responseType?: 'text' | 'json' }>;
   }
+  interface PermissionGates {
+    /** Send a request to this origin — scheme, host and port exactly. */
+    'http.request': { origin: string };
+    /** Send the vault key `key` to this origin, as a header. */
+    'http.secret':  { origin: string; key: string };
+  }
 }
+
+/** A gate whose act is sending a vault key to an origin: this tool's, or another tool's using {@link gateVaultKeys}. */
+export type SecretGate = { [G in GateId]: PermissionGates[G] extends { origin: string; key: string } ? G : never }[GateId];
+
+/** The subject of a secret gate as it was written before subjects had parts: `<origin> <key>`, or `<origin>` for
+ *  any key sent there. For an owner of one, to {@link migrateGateSubjects}. */
+export const legacySecretSubject = (legacy: string): GateParts => {
+  const space = legacy.indexOf(' ');
+  return space < 0 ? { origin: legacy } : { origin: legacy.slice(0, space), key: legacy.slice(space + 1) };
+};
 
 // The schema's `method` enum, as a type, and spelled out again in the contract above. Validation runs at
 // the executor, so the enum binds every caller, a composition included; were the contract `string`,
@@ -119,14 +135,14 @@ export function secretTarget(url: string): Outcome<URL> {
 }
 
 /**
- * Ask, per key, whether it may be sent to `origin` — under the CALLING tool's `secret` gate, so the
- * `http` tool asks `http.secret` and another tool asking the same question asks its own.
+ * Ask, per key, whether it may be sent to `origin` — under the CALLING tool's own `secret` gate (`gate`), so
+ * the `http` tool asks `http.secret` and another tool asking the same question asks its own.
  *
- * One gate call per key, never one per request: the default policy ORs a request's subject with its
- * standing answers, so a batched `A`+`B` would be admitted by an approval only `A` was ever given.
+ * One gate call per key, never one per request: an answer is for one subject, and a batched `A`+`B` is a
+ * subject no answer about `A` or `B` names — so a person could not give one, and one given would be for the pair.
  * Gated before the vault is read, so a refusal reads nothing, and the gate is only ever handed names.
  */
-export async function gateVaultKeys(origin: string, keys: VaultHeaderKeys, ctx: ToolContext): Promise<Outcome<void>> {
+export async function gateVaultKeys(gate: SecretGate, origin: string, keys: VaultHeaderKeys, ctx: ToolContext): Promise<Outcome<void>> {
   for (const [key, names] of keys.usedAs) {
     // Key and origin lead: they are what is being decided. The header name is model-chosen, so a rogue
     // call would give it an innocuous one, and it is never the headline. No value, not even masked — a
@@ -134,10 +150,10 @@ export async function gateVaultKeys(origin: string, keys: VaultHeaderKeys, ctx: 
     const label = `Send the vault key **${key}** to **${origin}** (as the header ${names.map(n => `\`${n}\``).join(', ')})?`;
     // Never "this key, any host": that is the act this gate exists to ask about.
     const permit = await ctx.gate({
-      gate: 'secret', subject: `${origin} ${key}`, label, fallback: false,
+      gate, subject: { origin, key }, label, fallback: false,
       standing: [
-        { subject: `${origin} ${key}`, label: `sending ${key} to ${origin}` },
-        { subject: origin,            label: `sending any vault key to ${origin}` },
+        { subject: { origin, key }, label: `sending ${key} to ${origin}` },
+        { subject: { origin },      label: `sending any vault key to ${origin}` },
       ],
     });
     if (!permit.allowed) return { ok: false, message: refusalMessage(permit, `Sending ${key} to ${origin}`) };
@@ -188,7 +204,7 @@ async function resolveHeaders(
 
   const target = secretTarget(url);
   if (!target.ok) return target;
-  const permit = await gateVaultKeys(target.value.origin, keys.value, ctx);
+  const permit = await gateVaultKeys('http.secret', target.value.origin, keys.value, ctx);
   if (!permit.ok) return permit;
 
   const read = await readVaultHeaders(headers, keys.value, ctx.vault);
@@ -208,8 +224,8 @@ function originGate(ctx: ToolContext): (url: URL) => Promise<void> {
   const decided = new Map<string, Promise<void>>();
   const decide = async (origin: string): Promise<void> => {
     const permit = await ctx.gate({
-      gate: 'request', subject: origin, label: `Send an HTTP request to **${origin}**?`, fallback: false,
-      standing: [{ subject: origin, label: `requests to ${origin}` }],
+      gate: 'http.request', subject: { origin }, label: `Send an HTTP request to **${origin}**?`, fallback: false,
+      standing: [{ subject: { origin }, label: `requests to ${origin}` }],
     });
     if (!permit.allowed) throw new Error(refusalMessage(permit, `A request to ${origin}`));
   };
@@ -321,4 +337,10 @@ export const httpTool: Tool = {
 export const plugin: MatbotPluginSpec = {
   apiVersion: PLUGIN_API_VERSION,
   tools:      [httpTool],
+  async setup(services) {
+    await migrateGateSubjects(services.PermissionGate, services.settings(), {
+      'http.request': legacy => ({ origin: legacy }),
+      'http.secret':  legacySecretSubject,
+    });
+  },
 };

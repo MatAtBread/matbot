@@ -54,6 +54,10 @@ export interface ProfileDirectory {
   // profile id — the bulk form of `ownerOf` (the `owner` action with `id:'*'`). Read from the in-memory
   // shared-in set, so a UI can gate a whole file/session list's share affordance in one round-trip.
   sharedInOwners(namespace: string): Promise<Record<string, string>>;
+  // The other side of the index: every item the current principal owns that is shared into another
+  // partition, with that partition's id. Optional, and so not part of the duck-typed check: a backend without
+  // it is still a profiles backend, whose owner simply cannot list what they have shared.
+  sharedOut?(): Promise<{ namespace: string; id: string; target: string }[]>;
   // Duplicate an item (or `'*'` = the whole namespace) into `target`'s partition as a real, independent
   // copy the target fully owns — unlike `share`'s live read-only link. Item ids are preserved (a fresh
   // isolated partition keeps intra-set references valid); a shared-in source is dereferenced to its live

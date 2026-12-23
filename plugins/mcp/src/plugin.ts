@@ -1,5 +1,5 @@
 import type { Tool, ToolEvent, ToolContract, ToolResultOf, ToolContext, MatbotPluginSpec, MatbotMachine, PluginSettings } from '@matatbread/matbot-plugin-api';
-import { PLUGIN_API_VERSION, refusalMessage } from '@matatbread/matbot-plugin-api';
+import { PLUGIN_API_VERSION, migrateGateSubjects, refusalMessage } from '@matatbread/matbot-plugin-api';
 
 declare module '@matatbread/matbot-plugin-api' {
   interface ToolContracts {
@@ -10,7 +10,7 @@ declare module '@matatbread/matbot-plugin-api' {
   }
 }
 import type { MCPClient, MCPToolDef, MCPRemoteConfig } from '@matatbread/matbot-mcp-http';
-import { gateRemoteHeaders, makeProxyTool, proxyToolName, RemoteMcpManager, type RemoteHeaders } from '@matatbread/matbot-mcp-http';
+import { MCP_LEGACY_SUBJECTS, gateRemoteHeaders, makeProxyTool, proxyToolName, RemoteMcpManager, type RemoteHeaders } from '@matatbread/matbot-mcp-http';
 import { headersSchema } from '@matatbread/matbot-tool-http';
 import process from 'node:process';
 import type { MCPServerConfigLocal, MCPPersistedLocal } from './types.js';
@@ -137,7 +137,7 @@ export function createMCPPlugin(): MatbotPluginSpec {
 
     if (raw.type === 'remote') {
       if (!raw.endpoint) { yield { type: 'error', message: 'Remote MCP servers require an "endpoint".' }; return; }
-      const permit = await ctx.gate({ gate: 'add', subject: raw.name, fallback: false,
+      const permit = await ctx.gate({ gate: 'mcp_action.add', subject: { server: raw.name }, fallback: false,
                                       label: `Connect to MCP server **"${raw.name}"** at ${raw.endpoint}?\n\n_Its tools will be registered and callable until you remove it._` });
       if (!permit.allowed) {
         yield { type: 'result', value: { message: refusalMessage(permit) } };
@@ -159,7 +159,7 @@ export function createMCPPlugin(): MatbotPluginSpec {
     const cmdline = [raw.command, ...(raw.args ?? [])].join(' ');
     const keys = [...new Set(Object.values(raw.env ?? {}).flatMap(v => [...v.matchAll(/\$\{([^}]*)\}/g)].map(m => m[1] ?? '')))];
     const given = keys.length > 0 ? `\n\nIt is given the vault key${keys.length > 1 ? 's' : ''} ${keys.map(k => `**${k}**`).join(', ')}.` : '';
-    const permit = await ctx.gate({ gate: 'add', subject: raw.name, fallback: false,
+    const permit = await ctx.gate({ gate: 'mcp_action.add', subject: { server: raw.name }, fallback: false,
                                     label: `Spawn local MCP server **"${raw.name}"**?\n\n\`${cmdline}\`${given}\n\n_It runs as a child process, and its tools are registered and callable until you remove it._` });
     if (!permit.allowed) {
       yield { type: 'result', value: { message: refusalMessage(permit) } };
@@ -201,7 +201,7 @@ export function createMCPPlugin(): MatbotPluginSpec {
   async function* doRemove(name: string, ctx: ToolContext): AsyncIterable<ToolEvent<ToolResultOf<'mcp_action'>>> {
     // Remote servers belong to the delegated service; everything else is local.
     if (remote!.has(name)) {
-      const permit = await ctx.gate({ gate: 'remove', subject: name, fallback: false, label: `Remove MCP server **"${name}"**?` });
+      const permit = await ctx.gate({ gate: 'mcp_action.remove', subject: { server: name }, fallback: false, label: `Remove MCP server **"${name}"**?` });
       if (!permit.allowed) { yield { type: 'result', value: { message: refusalMessage(permit) } }; return; }
       const ok = await remote!.remove(name);
       yield { type: 'result', value: { message: ok ? `"${name}" disconnected and removed.` : `No MCP server named "${name}".` } };
@@ -212,7 +212,7 @@ export function createMCPPlugin(): MatbotPluginSpec {
     const inConfig  = persisted?.servers.some(s => s.name === name) ?? false;
     if (!localActive.has(name) && !inConfig) { yield { type: 'error', message: `No MCP server named "${name}".` }; return; }
 
-    const permit = await ctx.gate({ gate: 'remove', subject: name, fallback: false, label: `Remove MCP server **"${name}"**?` });
+    const permit = await ctx.gate({ gate: 'mcp_action.remove', subject: { server: name }, fallback: false, label: `Remove MCP server **"${name}"**?` });
     if (!permit.allowed) { yield { type: 'result', value: { message: refusalMessage(permit) } }; return; }
 
     const server = localActive.get(name);
@@ -283,6 +283,7 @@ ACTIONS
       registry = services.tools;
       vault    = services.Vault;
       settings = services.settings();
+      await migrateGateSubjects(services.PermissionGate, settings, MCP_LEGACY_SUBJECTS);
 
       // Embed the remote client directly (hard dependency, satisfied by this package's node_modules).
       // We own it outright — its connect, reconnect, and teardown all run here.

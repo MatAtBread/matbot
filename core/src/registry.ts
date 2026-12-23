@@ -68,16 +68,19 @@ async function resolveToolCollision(
   const label = `Tool \`"${toolName}"\` is already registered by **${owner}**. Overwrite it with the one from **"${incomingOwner}"**?`;
   const decision = await (services.PermissionGate ?? askPermissionGate).decide({
     gate:     'tools.overwrite',
-    subject:  toolName,
+    subject:  { tool: toolName, plugin: incomingOwner },
     label,
     // "Any tool from this plugin" is the answer that makes a RELOAD quiet: unloading a plugin that shadowed
     // a built-in reinstates the built-in, so loading it again collides again, once per tool, after the
-    // reload itself was already agreed to. The policy offers the tool itself first, being the subject, in
-    // its own words. It is `<plugin> *` — a tool name has no space, so it cannot be mistaken for an answer
-    // about one tool — and it is no wider than it reads: the gate guards against a tool changing hands by
-    // accident, not against a plugin, which runs with the host's full access and could rewrite the
-    // registry itself.
-    standing: [{ subject: `${incomingOwner} *`, label: `any tool from "${incomingOwner}" replacing another` }],
+    // reload itself was already agreed to. "This tool, by any plugin" is the answer this gate remembered
+    // before subjects had parts; "any tool from this plugin" is no wider than it reads: the gate guards against a
+    // tool changing hands by accident, not against a plugin, which runs with the host's full access and
+    // could rewrite the registry itself.
+    standing: [
+      { subject: { tool: toolName, plugin: incomingOwner }, label: `"${incomingOwner}" replacing \`${toolName}\`` },
+      { subject: { tool: toolName },                       label: `any plugin replacing \`${toolName}\`` },
+      { subject: { plugin: incomingOwner },                label: `any tool from "${incomingOwner}" replacing another` },
+    ],
     fallback: true,
   // No session: a registration belongs to no piece of work, so no answer can be held for one.
   }, prompt, {});

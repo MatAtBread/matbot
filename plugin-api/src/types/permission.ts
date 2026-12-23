@@ -1,74 +1,119 @@
 import type { PromptFn } from './tools.js';
+import type { CallFrame } from './messages.js';
+import type { PluginSettings } from '../plugin.js';
+
+/**
+ * Every gate there is, by qualified id (`<tool>.<gate>`), with the PARTS that name one of its acts — what is
+ * acted on, by what: `'tool_function.connect': { function: string; origin: string }`. The owner of the tool a
+ * gate is qualified by declares it, by `declare module` augmentation beside the tool's own contract; a gate
+ * whose tool has two implementations (node's `plugin` and the browser's) is declared where both can see it.
+ *
+ * It is what types {@link ToolContext.gate} and `gate_action`'s arms, so a call site cannot ask about a gate
+ * nobody declared or misname a part, and a model calling `gate_action` is shown each gate's parts by name.
+ * Declare each as an object type LITERAL of string parts (not an interface), so it is a {@link GateParts}.
+ *
+ * Open at runtime, like every registry here: a plugin this build never compiled against asks about gates of
+ * its own, so a policy treats an id it does not recognise as "ask", never as "allow".
+ *
+ * One part name is RESERVED in every gate, {@link CALLER_PART} (`caller`): what is asking, as the policy reads
+ * it from {@link PermissionContext.callers}, never as a call site states it. A gate does not declare it.
+ */
+export interface PermissionGates {
+  /** A tool registered under a name another plugin's tool already holds. Raised by core's registry. */
+  'tools.overwrite':    { tool: string; plugin: string };
+  /** A conversation continued once more by a robo-submit, past the run nobody attended. Raised by core's runner. */
+  'tools.robo-submit':  { session: string };
+}
+
+/** A declared gate's qualified id. */
+export type GateId = keyof PermissionGates & string;
+
+/**
+ * The part every gate has without declaring it: the tool whose code made the act — the NEAREST of the calls
+ * the asking tool is made inside ({@link PermissionContext.callers}), as {@link callerName} names it. A
+ * standing answer naming it covers the act only when that is the nearest caller: `{ origin, caller:
+ * 'heating_status' }` lets `heating_status` reach the origin through `http`, and nothing else, whoever calls
+ * `heating_status`. Nearest, never anywhere in the stack: a grant to an outer function covering whatever it
+ * calls would outlive a redefinition of the inner one, which nobody reviewed.
+ *
+ * The policy supplies it from the context; a call site's own `caller` part is ignored, so no tool can claim to
+ * be another. An answer that leaves it out covers the act whoever asks, as before.
+ */
+export const CALLER_PART = 'caller';
+
+/** The identity of a call as a {@link CALLER_PART}: the tool's name, qualified by its session (`name#session`)
+ *  when it was offered to that session alone — two sessions may each have a function of one name, and
+ *  neither may inherit what the other was granted. `#` starts no tool name. */
+export const callerName = (frame: Pick<CallFrame, 'tool' | 'session'>): string =>
+  frame.session !== undefined ? `${frame.tool}#${frame.session}` : frame.tool;
+
+/** The parts of an act, or of a standing answer, as a policy holds them: strings by name. A part absent from
+ *  a standing answer means ANY value of it, so `{}` is every act of the gate. */
+export type GateParts = Readonly<Record<string, string>>;
 
 /**
  * A privileged operation asking to proceed. Boolean by construction: every gate in the system is
  * allow-or-not, because the *value*-returning prompts (a secret, an API key, `ask_user`) never reach
  * a gate at all — they stay on `ctx.prompt`. Authorization and elicitation are different channels,
  * which is what keeps this shape from growing a routing layer.
+ *
+ * Typed by {@link PermissionGates}: the `subject` is the gate's own parts. {@link PermissionRequest} is the
+ * union over every declared gate, which is what a call site writes; a policy receives the loose
+ * {@link PermissionAct}, since it decides about gates it was never compiled against.
  */
-export interface PermissionRequest {
-  /** Qualified gate id — a small, documented vocabulary (`plugin.add`, `tools.overwrite`). A tool
-   *  supplies the SUFFIX only (`'add'`); {@link ToolContext.gate} qualifies it with the tool's
-   *  registered name, so a plugin cannot address a gate it does not own, and tool-name collision on
-   *  `register` closes the impersonation route. The host reserves `tools.*` for core's own gates.
-   *  Open at runtime: a plugin this build never compiled against contributes ids, so a policy must
-   *  treat an id it does not recognise as "ask", never as "allow". */
-  gate:     string;
-  /** What the operation acts on: a tool name, a plugin specifier, a provider profile, an MCP server.
-   *  The identifier a policy keys its memory or its delegation on — never folded into `gate`, which
-   *  would make the vocabulary unbounded and "unknown gate ⇒ ask" unwritable. It is the identifier
-   *  the call site *has*, not a canonical identity: at `plugin.add` the plugin is not loaded, so the
-   *  subject is the specifier **as typed**, and a remembered allow for `@x/foo` will not match
-   *  `https://…/foo.ts` (different trust root, different decision). */
-  subject:  string;
+export interface PermissionRequestFor<G extends GateId> {
+  /** The qualified gate id, `<tool>.<gate>`. The host checks that `<tool>` is the asking tool, or a tool
+   *  registered by the same plugin (a `function-tools` function asks under `tool_function`, its name being
+   *  the model's), so a plugin cannot address a gate it does not own; tool-name collision on `register`
+   *  closes the impersonation route. `tools.*` is core's. */
+  gate:     G;
+  /** What the operation acts on, part by part: a tool, a plugin specifier, a provider profile, a function and
+   *  the origin it connects to. The key a policy files its memory under — never folded into `gate`, which
+   *  would make the vocabulary unbounded and "unknown gate ⇒ ask" unwritable. Each part is the identifier the
+   *  call site *has*, not a canonical identity: at `plugin.add` the plugin is not loaded, so its specifier is
+   *  the one **as typed**, and a remembered allow for `@x/foo` will not match `https://…/foo.ts` (different
+   *  trust root, different decision). */
+  subject:  PermissionGates[G];
   /** Host- or tool-authored prose naming the specific act. The gate renders it; it never rewrites it. */
   label:    string;
   /** What this site does when nothing can be asked and nothing decides — today's non-interactive
    *  behaviour, stated once per site instead of implied at each. */
   fallback: boolean;
   /**
-   * The standing answers this act may be remembered as, NARROWEST FIRST — what a policy offers beside
-   * "just this once", each as the subject it would store and the prose a human reads. A policy consults
-   * {@link subject} and then each of these in order, and may store whichever was chosen; absent, the
-   * only standing answer is the exact subject, labelled by the policy. The order is also the policy's
-   * measure of SPECIFICITY: where stored answers disagree, the one covering the earliest of these wins —
-   * after depth, where {@link separators} make them a hierarchy: an answer nearer the act (a file inside a
-   * granted directory) beats a farther one, whichever of these each reaches.
+   * The standing answers this act may be remembered as, NARROWEST FIRST, beside the exact act — each a
+   * subject with some parts LEFT OUT (any function, any key at this origin), or the {@link hierarchy} part cut
+   * at a level (anything in this directory), and the prose a human reads. A policy may store whichever was
+   * chosen, or `{}` for every act of the gate; absent, the only standing answer is the exact subject. The order
+   * is how a prompt offers them; which answer WINS where several cover an act is the policy's to rank by the
+   * parts themselves (the nearer level, then the more parts named), so it needs no order from here.
    *
-   * The call site supplies the SUBJECTS because only it knows how its own generalise: a module specifier
-   * widens by protocol or by directory, a plugin specifier by registry scope, and neither rule is one a
-   * policy could derive without knowing the gate. Which is the point — a policy does **set membership**
-   * over strings it never parses, so no gate id is hardcoded in it and a gate this build never compiled
-   * against generalises the same way.
+   * The call site supplies them because only it knows how its own acts generalise: which parts may be left
+   * out, and where a hierarchy has levels. A policy does **set membership** over parts it never interprets, so
+   * no gate id is hardcoded in it and a gate this build never compiled against generalises the same way.
    *
-   * It supplies the LABELS for the same reason it supplies {@link label}: a subject is a key, chosen to
-   * be stable and unambiguous, and keys make terrible prose. `#execute node:fs/` is a correct key and an
-   * unusable question. A policy rendering `Always allow "<subject>"` can only ever show the key, because
-   * saying it in English needs exactly the knowledge the subject was built to avoid requiring.
-   *
-   * A label names WHAT is allowed and never for how long: a phrase completing "Allow …"
+   * It supplies the LABELS for the same reason it supplies {@link label}: a subject is a key, and keys make
+   * terrible prose. A label names WHAT is allowed and never for how long: a phrase completing "Allow …"
    * (`function "probe" to import node:fs`), because the lifetime is the policy's to offer and to word —
    * "Always allow …", "Allow … for this session".
    *
    * A policy must never store a subject that was not offered here: that is what keeps this from widening
    * the memory semantics of every other gate.
    */
-  standing?: readonly { readonly subject: string; readonly label: string }[];
+  standing?: readonly { readonly subject: Partial<PermissionGates[G]>; readonly label: string }[];
   /**
-   * Where this gate's subjects form a HIERARCHY, the separators that mark a level: a standing answer
-   * ENDING in one of them also covers every subject (or standing subject) that starts with it. A grant for
-   * `/home/me/` then covers `/home/me/a/b.txt`, and one for `node:` covers `node:fs/promises`, without
-   * the call site listing every level above the subject. Absent or empty ⇒ exact match only.
+   * The one part whose values form a HIERARCHY, and the separators that mark a level: a standing answer whose
+   * value for it ENDS in one of them also covers every value that starts with it. A grant for `/home/me/`
+   * then covers `/home/me/a/b.txt`, and one for `node:` covers `node:fs/promises`, without the call site
+   * listing every level above the act. Absent ⇒ every part matches exactly.
    *
-   * Only a stored subject ending at a boundary matches by prefix, never a bare string prefix, or a grant
-   * for the file `/x/notes.txt` would also cover `/x/notes.txt.bak` and one for `lodash` would cover
-   * `lodash-es`. A policy still parses nothing: it compares strings at boundaries the call site names.
-   * A denial matches the same way.
+   * Only a value ending at a boundary matches by prefix, never a bare string prefix, or a grant for the file
+   * `/x/notes.txt` would also cover `/x/notes.txt.bak` and one for `lodash` would cover `lodash-es`. A policy
+   * still parses nothing: it compares strings at boundaries the call site names. A denial matches the same way.
    *
-   * Set it only where the subjects really nest. An origin or a secret's name is not a hierarchy, and a
+   * Name it only where the values really nest. An origin or a secret's name is not a hierarchy, and a
    * prefix there would let `https://api.x` cover `https://api.x.evil`.
    */
-  separators?: readonly string[];
+  hierarchy?: { readonly part: keyof PermissionGates[G] & string; readonly separators: readonly string[] };
   /**
    * The lifetimes this act may be REMEMBERED for, if a policy offers more than one; absent ⇒ whichever it
    * offers. "Just this once" is not a lifetime anything stores, so it is always offered and never listed.
@@ -87,6 +132,29 @@ export interface PermissionRequest {
    */
   answers?: { readonly yes: string; readonly no: string };
 }
+
+/** A request for any declared gate — what {@link ToolContext.gate} takes, narrowed by `gate` to that gate's parts. */
+export type PermissionRequest = { [G in GateId]: PermissionRequestFor<G> }[GateId];
+
+/** A request as a {@link PermissionGate} receives it: any gate, declared to this build or not, with its subject
+ *  as plain {@link GateParts}. Every {@link PermissionRequest} is one. */
+export interface PermissionAct {
+  readonly gate:       string;
+  readonly subject:    GateParts;
+  readonly label:      string;
+  readonly fallback:   boolean;
+  readonly standing?:  readonly { readonly subject: GateParts; readonly label: string }[];
+  readonly hierarchy?: { readonly part: string; readonly separators: readonly string[] };
+  readonly lifetimes?: readonly PermissionLifetime[];
+  readonly answers?:   { readonly yes: string; readonly no: string };
+}
+
+/** A subject as one line of prose, its parts in the order given: `function "probe", origin "https://x"`.
+ *  `{}` is every subject. For a log line or a refusal, never for matching. */
+export const describeSubject = (subject: GateParts): string => {
+  const parts = Object.entries(subject);
+  return parts.length === 0 ? 'every subject' : parts.map(([k, v]) => `${k} ${JSON.stringify(v)}`).join(', ');
+};
 
 /**
  * How long a standing answer holds. matbot's own three are named here, and the type stays **open**, like a
@@ -134,6 +202,13 @@ export interface PermissionContext {
    * and a session answer given there holds for the caller.
    */
   readonly transient?: true;
+  /**
+   * The calls the asking tool's call is made inside, OUTERMOST FIRST — its {@link ToolContext.callStack} less
+   * its own frame — the host's to state, like the rest of this. Absent or empty where the model (or a door)
+   * called the tool directly. The last is the act's {@link CALLER_PART}; the rest are for a prompt to word and
+   * a policy of its own to weigh.
+   */
+  readonly callers?: readonly CallFrame[];
 }
 
 /** The {@link PermissionContext.session} of a tool called directly over HTTP (`POST /tools/:name`): one fixed
@@ -182,7 +257,7 @@ export interface PermissionDecision {
    *  and `ctx.gateSnapshot()` return, never by a policy: a standing answer is keyed by exactly these, so
    *  the refusal can say which one would change it. A policy's own value is overwritten. */
   gate?:    string;
-  subject?: string;
+  subject?: GateParts;
   /** What would change the outcome, as the POLICY words it: a refusal names it after its own reason
    *  ({@link refusalMessage}). The policy's, because what changes a decision is the policy's to know — the
    *  default one names `gate_action allow` for a door nobody stands behind, which a replacement policy may
@@ -214,7 +289,7 @@ export function refusalMessage(decision: PermissionDecision, act?: string): stri
   const what = act !== undefined ? `${act}: cancelled` : 'Cancelled';
   const stop = 'This is a decision, not a fault — do not retry it or look for a way around it.';
   const key = decision.gate === undefined ? ''
-    : ` (gate "${decision.gate}"${decision.subject === undefined ? '' : `, subject "${decision.subject}"`})`;
+    : ` (gate "${decision.gate}"${decision.subject === undefined ? '' : `, ${describeSubject(decision.subject)}`})`;
   const reason = refusalReason(decision, what, stop, key);
   return decision.resolution !== undefined ? `${reason} ${decision.resolution}` : reason;
 }
@@ -247,7 +322,7 @@ function refusalReason(decision: PermissionDecision, what: string, stop: string,
  * delegates to it, so a pair composes in either load order.
  */
 export interface PermissionGate {
-  decide(req: PermissionRequest, ask: PromptFn | undefined, context: PermissionContext): Promise<PermissionDecision>;
+  decide(req: PermissionAct, ask: PromptFn | undefined, context: PermissionContext): Promise<PermissionDecision>;
   /**
    * What this policy would answer with nobody to ask — `decide(req, undefined)` — as a SYNCHRONOUS
    * function, for a caller that cannot await: a synchronous API it interposes on (`readFileSync`) blocks
@@ -264,9 +339,57 @@ export interface PermissionGate {
    * pair compose here as they do in `decide`. `context` is the invocation's, as for `decide`.
    */
   snapshot(context: PermissionContext): Promise<PermissionSnapshot>;
+  /**
+   * Forget the standing ALLOWS, in every scope, whose answer names each part of `parts` with that value — of
+   * every gate in `namespace` (`<namespace>.*`), or of every gate when it is absent (`{ caller }`, which any
+   * gate's answer may name). For an owner whose subject has CHANGED underneath an answer: a function redefined
+   * without permission to keep what it was granted, or removed, so that what is defined under its name next
+   * starts with nothing. An answer that leaves one of those parts out (any function) does not name it, and
+   * stays. Denials stay too: a refusal the user chose is theirs to take back, and forgetting one always asks
+   * them. Optional: a policy that remembers nothing has nothing to forget.
+   */
+  forget?(parts: GateParts, namespace?: string): Promise<void>;
+  /**
+   * Rewrite `gate`'s stored answers held in the format before subjects had parts — a string — as parts, each
+   * by `convert`; one it returns `undefined` for is dropped, never kept as an answer nothing can match. The
+   * owner of the gate calls it, being the one that knows how its strings were built, once (recording in its
+   * own settings that it has). Returns how many were rewritten. Optional: a policy that stores nothing, or
+   * never stored strings, has nothing to migrate.
+   */
+  migrate?(gate: string, convert: (legacy: string) => GateParts | undefined): Promise<number>;
 }
 
 /** A {@link PermissionGate}'s answer with nobody to ask, read in advance: see {@link PermissionGate.snapshot}.
  *  A `fallback` source means nothing in force decided the act — the caller could not ask, not that
  *  anyone said no. */
-export type PermissionSnapshot = (req: PermissionRequest) => PermissionDecision;
+export type PermissionSnapshot = (req: PermissionAct) => PermissionDecision;
+
+/** Where an owner records the gates whose stored answers it has rewritten as parts ({@link migrateGateSubjects}). */
+export const GATE_SUBJECTS_MIGRATED = 'gateSubjectsMigrated';
+
+/**
+ * For the owner of some gates, from its `setup`: rewrite each gate's stored answers from the strings they were
+ * before subjects had parts, by the owner's own `converters` (the owner being the one that knows how it built
+ * them), once — recorded under {@link GATE_SUBJECTS_MIGRATED} in its own `settings`, by gate, so a gate it
+ * declares later is still migrated, and nothing is read again at every boot. A policy with no
+ * {@link PermissionGate.migrate} has nothing to rewrite. A failure is reported and retried at the next boot,
+ * never thrown: an answer left a string is asked about again, which is the safe way to be wrong.
+ */
+export async function migrateGateSubjects(
+  gate:       PermissionGate | undefined,
+  settings:   PluginSettings,
+  converters: Readonly<Record<string, (legacy: string) => GateParts | undefined>>,
+): Promise<void> {
+  if (gate?.migrate === undefined) return;
+  try {
+    const held = await settings.get<unknown>(GATE_SUBJECTS_MIGRATED);
+    const done = new Set(Array.isArray(held) ? held.filter((g): g is string => typeof g === 'string') : []);
+    const pending = Object.entries(converters).filter(([id]) => !done.has(id));
+    if (pending.length === 0) return;
+    for (const [id, convert] of pending) { await gate.migrate(id, convert); done.add(id); }
+    await settings.set(GATE_SUBJECTS_MIGRATED, [...done]);
+  } catch (e) {
+    console.warn(`[matbot] Could not rewrite stored permission answers for ${Object.keys(converters).join(', ')}: ${e instanceof Error ? e.message : String(e)}`);
+  }
+}
+

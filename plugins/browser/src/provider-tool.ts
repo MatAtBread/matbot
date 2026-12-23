@@ -76,7 +76,7 @@ async function adapterOf(module: string, cfg: ProviderConfig): Promise<ReturnTyp
 async function* confirmModel(
   cfg:  ProviderConfig,
   ctx:  ToolContext,
-  gate: 'add-unlisted' | 'update-unlisted',
+  gate: 'provider.add-unlisted' | 'provider.update-unlisted',
   verb: 'Add' | 'Update',
 ): AsyncGenerator<ToolEvent<ToolResultOf<'provider'>>, string | undefined> {
   const adapter = await adapterOf(cfg.module, cfg);
@@ -163,7 +163,7 @@ export function createBrowserProviderTool(admin: ProviderAdmin): Tool<ToolResult
             name, module: found.module, model: draft.model,
             ...(draft.endpoint ? { endpoint: draft.endpoint } : {}),
             ...(draft.apiKey   ? { credentials: { apiKey: draft.apiKey } } : {}),
-          }, ctx, 'add-unlisted', 'Add');
+          }, ctx, 'provider.add-unlisted', 'Add');
           if (refusal !== undefined) {
             yield { type: 'result', value: { message: refusal } };
             return;
@@ -203,7 +203,7 @@ export function createBrowserProviderTool(admin: ProviderAdmin): Tool<ToolResult
         // followed the endpoint to another origin is detached by the patch.
         const cur = admin.get?.(name);
         if (cur !== undefined && (patch.model !== undefined || patch.endpoint !== undefined)) {
-          const refusal = yield* confirmModel(applyProviderPatch(cur, patch, ctx.vault), ctx, 'update-unlisted', 'Update');
+          const refusal = yield* confirmModel(applyProviderPatch(cur, patch, ctx.vault), ctx, 'provider.update-unlisted', 'Update');
           if (refusal !== undefined) {
             yield { type: 'result', value: { message: refusal } };
             return;

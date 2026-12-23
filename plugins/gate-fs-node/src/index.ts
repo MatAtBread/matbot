@@ -1,10 +1,11 @@
-import { PLUGIN_API_VERSION } from '@matatbread/matbot-plugin-api';
+import { PLUGIN_API_VERSION, migrateGateSubjects } from '@matatbread/matbot-plugin-api';
 import type { MatbotMachine, MatbotPluginSpec } from '@matatbread/matbot-plugin-api';
 import type { WrapperHandle } from '@matatbread/matbot-function-runner-node';
 
 export { wrapFsModule, type HideFromBody } from './wrap.js';
 export { wrapGranted } from './worker-wrap.js';
-export { admit, admitSync, decisionsFor, fsRequest, type Decisions } from './gate.js';
+export { admit, admitSync, decisionsFor, fsRequest, LEGACY_SUBJECTS, type Decisions } from './gate.js';
+import { LEGACY_SUBJECTS } from './gate.js';
 export { caseInsensitiveAt, directoryOf, openAccesses, realResolve, type Access } from './paths.js';
 
 /**
@@ -35,6 +36,7 @@ export const plugin: MatbotPluginSpec = {
   apiVersion: PLUGIN_API_VERSION,
 
   async setup(services: MatbotMachine) {
+    await migrateGateSubjects(services.PermissionGate, services.settings(), LEGACY_SUBJECTS);
     // Registered through the mount table so it follows the runner: replay seeds it against the runner
     // present now, and a remount replaces this plugin's registration rather than adding a second (a
     // reloaded runner keeps the wrappers it had). The handles are withdrawn in teardown(), since a wrapper

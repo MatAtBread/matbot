@@ -177,9 +177,16 @@ changing the subsystem a rule governs.
 - Cross-references between tools point only down the dependency graph, never to optional dependents.
 
 **Permission gates** ([permission gates](docs/design/permission-gates.md))
-- A privileged operation asks `ctx.gate({ gate, subject, label, fallback })`, naming the gate by its
-  suffix; the host qualifies it with the tool's name. The decision is an object: test `.allowed`
-  (`if (!await ctx.gate(…))` is always false), and report a refusal with `refusalMessage(decision)`.
+- A privileged operation asks `ctx.gate({ gate, subject, label, fallback })`, naming the gate by its full
+  id `<tool>.<gate>`, declared with its parts in a `PermissionGates` augmentation; the subject is those
+  named parts, never a string. The host checks that `<tool>` is the asking tool or one its plugin
+  registered. The decision is an object: test `.allowed` (`if (!await ctx.gate(…))` is always false), and
+  report a refusal with `refusalMessage(decision)`.
+- A gate's owner migrates its own stored answers when their shape changes (`migrateGateSubjects`, recorded
+  in its settings), and forgets what it granted when the subject changes underneath it (`forget`).
+- `caller` is reserved in every gate: the policy fills it from the call stack the host passes down
+  (`ToolContext.callStack` → `PermissionContext.callers`). A call site never states it, and a tool forwarding
+  its context to `invokeTool` forwards the stack.
 - An unknown gate id must ask, never allow.
 
 **Notifications** ([notifications](docs/design/notifications.md))

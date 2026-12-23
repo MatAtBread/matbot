@@ -49,14 +49,18 @@ exempt from the "names no loaded plugin" warning, since nothing loads it):
 ```yaml
 default_settings:
   '@matatbread/matbot-default-gate':
-    'tools.overwrite': { '*': [bash, plugin] }   # subjects allowed without asking, everywhere
-    'plugin.add':      { '*': true }             # every subject allowed — see the warning below
+    'tools.overwrite': { '*': [{ tool: bash }, { tool: plugin }] }   # subjects allowed without asking, everywhere
+    'plugin.add':      { '*': [{}] }             # every subject allowed — see the warning below
 ```
 
 A gate's value maps a **scope** to its answer. `'*'` is everywhere — every session and every door; a
 session's id holds only in that session; `#http` holds at the HTTP tool door (`POST /tools/:name`),
-which has no session of its own. An answer is `true` (every subject) or a list of subjects. Anything
-else asks. The map is required even for `'*'` alone: a bare list or `true` under the gate id is the
+which has no session of its own. An answer is a list of subjects, each the **parts** it names —
+`{ tool: bash }`, `{ function: probe, module: 'node:fs' }` — a part left out matching any value of it, so
+`{}` is every subject of the gate (`true` is read the same way). A gate's parts are declared with it, in
+`PermissionGates`. Anything else asks; a subject still written as one string, the format before subjects
+had parts, matches nothing and is warned about once, until the plugin that owns the gate rewrites it. The
+map is required even for `'*'` alone: a bare list or `true` under the gate id is the
 format before 0.5.0, which is migrated once where it was **stored**, and anywhere else — a
 `default_settings:` entry — is ignored with a warning naming the key, so a configured denial in the old
 format does not silently stop denying.
@@ -66,19 +70,36 @@ Denials live beside them, under `deny:<gate>`, in the same shape:
 ```yaml
 default_settings:
   '@matatbread/matbot-default-gate':
-    'deny:plugin.add': { '*': true }              # never install a plugin, and never ask
-    'http.request':    { '#http': ['https://api.example'] }   # what the HTTP door may reach unattended
+    'deny:plugin.add': { '*': [{}] }              # never install a plugin, and never ask
+    'http.request':    { '#http': [{ origin: 'https://api.example' }] }   # what the HTTP door may reach unattended
 ```
 
-**The most specific answer wins.** A call site lists an act's subjects narrowest first (this file, this
-file for every function, its directory, that directory for every function). Where stored answers disagree,
-the one nearest the act decides: an exact match before a prefix, and a deeper prefix before a shallower
-one. Then the earlier of the call site's subjects; then an answer for this session before one held
-everywhere; then a denial, should two answers tie. So an allow of `* node:fs` beside a denial of
-`* node:` admits `node:fs` and no other builtin; a denial of `* /home/me/.ssh/`, or of the one file
-`* /home/me/project/.env`, carves it out of an allow of `* /home/me/` or of one function's
-`probe /home/me/`; and an allow of one function's directory reopens it inside a denial for every
-function. A session's broad allow does not lift a standing denial of something narrower.
+**The most specific answer wins.** An answer applies where every part it names matches the act's. A gate
+may declare one part a **hierarchy** (a path, a module specifier) with its separators, where an answer's
+value also matches as a prefix ending at a separator. Where answers that apply disagree, the one nearest
+the act on that part decides: an exact match before a prefix, a deeper prefix before a shallower one, and
+any value of it (the part left out) last. Then the answer naming more parts; then an answer for this
+session before one held everywhere; then a denial, should two answers tie. So an allow of
+`{ module: 'node:fs' }` beside a denial of `{ module: 'node:' }` admits `node:fs` and no other builtin; a
+denial of `{ path: '/home/me/.ssh/' }`, or of the one file `{ path: '/home/me/project/.env' }`, carves it
+out of an allow of `{ path: '/home/me/' }` or of one function's `{ function: probe, path: '/home/me/' }`;
+and an allow of one function's directory reopens it inside a denial of that directory for every function.
+A session's broad allow does not lift a standing denial of something narrower.
+
+**Every gate also has a `caller`**, which no gate declares: the tool whose code made the act — the nearest
+of the calls the asking tool was made inside, from the call stack the host passes down. A function that
+calls `http` is asked about as `{ origin, caller: heating_status }`, and offered "requests to … from
+`heating_status`" before "requests to …"; the prompt names the chain of calls. An answer naming a caller
+covers the act only when that is the nearest caller, never one further out, and an answer leaving it out
+covers the act whoever asks. A call site cannot state a caller: the policy takes it from the context. A
+session's own function is named `<name>#<session id>`.
+
+**A gate's owner can take its answers back.** `PermissionGate.forget(parts, namespace?)` removes every allow
+naming those parts, in every scope, of one owner's gates or (with no namespace) of every gate, leaving
+denials: `tool_function` forgets a function's grants — its own, and those naming it as `caller` — when it
+is redefined by someone not permitted to keep them, or removed. `migrate(gate, convert)` rewrites the
+gate's stored string subjects as parts; an owner runs it once, through `migrateGateSubjects`, and records
+that it has in its own `gateSubjectsMigrated` setting.
 
 **Where a session answer is kept** is the policy's one option, `'#session-store'` in the same namespace
 (a `#` key is never a gate id): `memory`, the default — kept until matbot restarts, and out of reach of
@@ -101,7 +122,7 @@ from a script is the usual case:
 ```yaml
 default_settings:
   '@matatbread/matbot-default-gate':
-    'mcp_action.add': { '*': true }
+    'mcp_action.add': { '*': [{}] }
 ```
 
 Naming the gate is the whole point of the seam: the alternative is editing the plugin that declares
@@ -122,7 +143,7 @@ An answer means what it says; the per-subject form is offered first.
 human is reachable, so a policy that wants standing answers to apply only to interactive callers is
 four lines — `if (ask === undefined) return req.fallback;` before consulting them. It also runs under
 the ambient security principal, so `tryCurrentPrincipal()` says *who* is asking with no extra plumbing.
-Neither is what the shipped policy does: an installation that configures `'mcp_action.add': true`
+Neither is what the shipped policy does: an installation that configures `'mcp_action.add': { '*': [{}] }`
 precisely wants the non-interactive caller to succeed, so the default honours an answer wherever the
 operation happens. Write the stricter one if your deployment wants it.
 
@@ -143,21 +164,22 @@ what the replaceable seam is for.
   as configured. There is no list of "all the gates" — ids are open, and an absent key says only that
   nobody answered, not what will happen.
 - `{ action: 'list', gate?, match? }` — the same answers one **entry** at a time, each with an `id`:
-  `{ id, gate, effect: 'allow' | 'deny', session?, inMemory?, subject? }`, where an absent `subject` means
-  every subject of the gate, an absent `session` means everywhere, and `inMemory` marks a session answer
-  that a restart forgets. `match` keeps entries whose gate, subject or session contains the text — a
-  host, a URL, a function or plugin name, a session id. It is a substring because a subject's format belongs to the call site that raised the
-  gate, and this policy never parses one; so it can find "every entry mentioning this host", not
+  `{ id, gate, effect: 'allow' | 'deny', subject, label, session?, inMemory? }`, where `subject` is the
+  parts the answer names (`{}`: every subject of the gate), `label` the same as prose, an absent `session`
+  means everywhere, and `inMemory` marks a session answer that a restart forgets. `match` keeps entries
+  whose gate, session or any part of the subject contains the text — a host, a URL, a function or plugin
+  name, a session id. It is a substring because a part's meaning belongs to the gate's owner, and this
+  policy never parses one; so it can find "every entry mentioning this host", not
   "every entry for it", and it lists rather than clears. The id is a digest of the entry itself, so it
   is the same on every listing and needs nothing remembered between the two calls.
 - `{ action: 'clear', ids }` — forget exactly the entries named. An id that matches nothing (already
   cleared) is reported, never applied to something else.
-- `{ action: 'clear' }` — forget everything, one `gate`, or one `subject` within a gate, in every scope. Forgetting a
+- `{ action: 'clear' }` — forget everything, one `gate`, or one `subject` (its parts) within a gate, in every scope. Forgetting a
   whole gate means *revert to the configured default*, so an installation's own `default_settings:`
   floor survives it; forgetting entries of a configured list stores the rest of the list.
 
 Forgetting a **denial**, by any form of `clear`, is itself gated — `gate_action.forget-denial`, subject
-`deny:<gate> <subject>` (or `deny:<gate>` for a denial of every subject), `fallback: false`, and asked
+`{ gate, answer }` (the denied gate, and the denial as prose), `fallback: false`, and asked
 every time: it offers no "always", and no stored or configured answer decides it. A denial is a
 refusal the user chose, and without this a model asking for a refused act could clear the denial and ask
 again; at a door with nobody to ask the act would fall to its site's fallback, which for
@@ -168,10 +190,12 @@ other removed.
 - `{ action: 'deny', gate, subject? }` — a standing denial, everywhere, once the user confirms it
   (`gate_action.deny`, asked every time like forgetting one). It is for what nobody is ever asked about
   because a broader answer allows it: one file inside a granted directory
-  (`{ gate: 'tool_function.fs-read', subject: '* /home/me/project/.env' }`). Without `subject` it denies
-  every subject of the gate. The subject must be spelled as the gate asks about it — `list` shows how a
-  gate's subjects look, and the result says when nothing else is stored to compare with, since a denial
-  that matches no request refuses nothing. `gate_action`'s own gates cannot be denied.
+  (`{ gate: 'tool_function.fs-read', subject: { path: '/home/me/project/.env' } }`). Without `subject` it
+  denies every subject of the gate; a part left out denies any value of it. The parts are the gate's
+  declared ones, so a misnamed part is a type error to a typed caller, but a value must still be spelled
+  as the gate asks about it — `list` shows how a gate's subjects look, and the result says when nothing
+  else is stored to compare with, since a denial that matches no request refuses nothing.
+  `gate_action`'s own gates cannot be denied.
 
 - `{ action: 'session-store', store? }` — where *for this session* answers are kept: absent reports it,
   `'memory'` or `'settings'` sets it, `null` reverts to the configured default. Switching to `settings`
@@ -185,17 +209,29 @@ it stands in for is one that never appears.
 
 ## Gate ids
 
-`tools.overwrite` (subject: tool name) · `plugin.add` / `plugin.provision-deps` / `plugin.remove` /
-`plugin.npm-uninstall` / `plugin.remove-provisioned` / `plugin.load` · `provider.add` / `provider.add-unverified` /
-`provider.add-unlisted` / `provider.update` / `provider.update-unverified` / `provider.update-unlisted` /
-`provider.remove` · `mcp_action.add` /
-`mcp_action.remove` · `gate_action.forget-denial` / `gate_action.deny` · `tool_function.import` / `tool_function.connect` /
-`tool_function.edit` (session only) / `tool_function.fs-read` / `tool_function.fs-write` · `http.request` /
-`http.secret`.
+Each with its subject's parts:
 
-A tool's ids are qualified with the name it is **registered** under, so one answer covers both
-runtimes' implementations of a tool. The list is open — a plugin this build never compiled against
-contributes ids, and an id this policy does not recognise is asked about, never allowed.
+- `tools.overwrite` `{ tool, plugin }` · `tools.robo-submit` `{ session }`
+- `plugin.add` / `plugin.provision-deps` `{ specifier }` · `plugin.load` / `plugin.reload` /
+  `plugin.remove` `{ plugin }` · `plugin.npm-uninstall` `{ package }` · `plugin.remove-provisioned`
+  `{ directory }`
+- `provider.add` / `provider.add-unverified` / `provider.add-unlisted` / `provider.update` /
+  `provider.update-unverified` / `provider.update-unlisted` / `provider.remove` / `provider.alias`
+  `{ profile }`
+- `mcp_action.add` / `mcp_action.remove` `{ server }` · `mcp_action.secret` `{ origin, key }`
+- `gate_action.forget-denial` / `gate_action.deny` `{ gate, answer }` · `gate_action.allow`
+  `{ gate, door, answer }`
+- `tool_function.import` `{ function, module }` · `tool_function.connect` `{ function, origin }` ·
+  `tool_function.write-secret` / `tool_function.replace-secret` `{ function, key }` ·
+  `tool_function.edit` `{ name }` (session only) · `tool_function.fs-read` / `fs-write` / `fs-access`
+  `{ function, path }`
+- `http.request` `{ origin }` · `http.secret` `{ origin, key }`
+
+An id is `<tool>.<gate>`, qualified with the name the tool is **registered** under, so one answer covers
+both runtimes' implementations of a tool; a call site may raise only its own tool's gates, or those of a
+tool its plugin registered. Each is declared, with its parts, by augmenting `PermissionGates`. The list is
+open — a plugin this build never compiled against contributes ids, and an id this policy does not
+recognise is asked about, never allowed.
 
 Gates chain on the provider path (`add-unverified` → `add` → `add-unlisted`, `update-unverified` →
 `update-unlisted` → `update`): one user-visible operation can cost up to three decisions, each carrying

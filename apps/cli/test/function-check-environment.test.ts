@@ -119,13 +119,12 @@ test('a definition is checked against what the gate refuses that function, and o
   await createFunctionToolsPlugin().setup?.(machine);
   const fn = machine.tools.resolve('tool_function')!;
 
-  // A policy with one standing denial: `node:os` for every function, matched the way the default gate
-  // matches — against the subject and each standing subject the call site offers.
+  // A policy with one standing denial: `{ module: 'node:os' }` for every function, matched the way the
+  // default gate matches — each part the answer names, against the act's.
   const asked: PermissionRequest[] = [];
-  const snapshot = (req: PermissionRequest & { namespace?: string }) => {
+  const snapshot = (req: PermissionRequest) => {
     asked.push(req);
-    const candidates = [req.subject, ...(req.standing ?? []).map(o => o.subject)];
-    return candidates.includes('* node:os') && req.namespace === 'tool_function' && req.gate === 'import'
+    return req.gate === 'tool_function.import' && req.subject.module === 'node:os'
       ? { allowed: false, source: 'configuration' } : { allowed: false, source: 'fallback' };
   };
   const call = async (input: unknown): Promise<ToolEvent[]> => {
@@ -140,8 +139,8 @@ test('a definition is checked against what the gate refuses that function, and o
   const refused = await call({ action: 'define', definition: 'host(): Promise<string> { const os = await import("node:os"); return os.hostname(); }' });
   assert.equal(refused.at(-1)?.type, 'error', JSON.stringify(refused.at(-1)));
   assert.match((refused.at(-1) as { message: string }).message, /IMPORT-GATE[\s\S]*'node:os' is refused/);
-  // Asked as the call would ask: under the function's own subject, with the `*` answer among its standing.
-  assert.ok(asked.some(r => /^host@[0-9a-f]+ node:os$/.test(r.subject)), asked.map(r => r.subject).join(', '));
+  // Asked as the call would ask: under the function's own name.
+  assert.ok(asked.some(r => JSON.stringify(r.subject) === JSON.stringify({ function: 'host', module: 'node:os' })), JSON.stringify(asked.map(r => r.subject)));
 
   // The unprefixed spelling is the same module, and the same refusal.
   const bare = await call({ action: 'define', definition: 'host2(): Promise<string> { const os = await import("os"); return os.hostname(); }' });

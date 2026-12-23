@@ -1,5 +1,5 @@
 import type { JSONSchema } from './primitives.js';
-import type { PermissionDecision, PermissionGate, PermissionRequest, PermissionSnapshot } from './permission.js';
+import type { PermissionDecision, PermissionGate, PermissionGates, PermissionRequest, PermissionSnapshot } from './permission.js';
 
 // ── TypeScript ──────────────────────────────────────────────────────────────
 
@@ -85,13 +85,13 @@ export interface FunctionCall {
 /**
  * The invocation a module is imported for, as the consumer that runs it states it: who is asking, and the
  * gate it asks through — so code mediating a granted module (a per-path `node:fs` check) puts its question
- * to the same policy, under the same identity, as the import itself was put. The consumer qualifies and
- * keys the request; the mediator supplies only the act (`gate` suffix, subject after {@link fn}, label,
- * standing answers).
+ * to the same policy, under the same identity, as the import itself was put. The mediator writes the whole
+ * request (its gate in the consumer's namespace, declared in {@link PermissionGates}; {@link fn} as the
+ * subject's `function` part), and the consumer asks it as its own.
  */
 export interface ImportCaller {
-  /** The function's part of a subject — `<name>@<version>`, or a fixed key for a one-off body. A subject
-   *  is `${fn} ${what}`, and a standing answer for every function is `* ${what}`. */
+  /** The `function` part of a subject — the function's name, or a fixed key for a one-off body. A standing
+   *  answer for every function leaves the part out. */
   readonly fn:  string;
   /** The function as prose, for a label: `function "scrape_prices"`. */
   readonly who: string;

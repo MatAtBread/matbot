@@ -12,7 +12,7 @@ export const mediaPanel: Panel<TypedCall> = {
   refresh: ['files'],
   groups: [{ list: { tool: 'media_action', params: { action: 'query' } }, rows: 'items',
     by: [{ path: 'sessionId', verbs: [openSection] }, 'mimeType', 'createdAt', 'size'],
-    item: { id: 'id',
+    item: { id: 'id', store: { namespace: 'files' },
       fields: [
         { path: 'originalName', as: 'label', when: { op: 'exists', field: 'originalName', value: true } },
         { path: 'id', as: 'label', when: { op: 'exists', field: 'originalName', value: false } },

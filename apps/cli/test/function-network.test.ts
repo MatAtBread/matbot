@@ -33,16 +33,18 @@ async function serve(handler: (url: string) => { status?: number; headers?: Reco
   return { origin: `http://127.0.0.1:${port}`, seen, close: () => new Promise(r => { server.closeAllConnections(); server.close(() => r()); }) };
 }
 
-async function run(def: string, allow: (req: PermissionRequest) => boolean = () => true):
-  Promise<{ final: ToolEvent | undefined; asked: (PermissionRequest & { namespace?: string })[] }> {
-  const asked: (PermissionRequest & { namespace?: string })[] = [];
+/** A request with each subject as one line — the function (`*` for any) and the origin — which is all these assert on. */
+type Asked = Omit<PermissionRequest, 'subject' | 'standing'> & { subject: string; standing?: { subject: string; label: string }[] };
+const line = (s: Readonly<Record<string, string>>): string => `${s['function'] ?? '*'} ${s['origin']}`;
+
+async function run(def: string, allow: (req: Asked) => boolean = () => true):
+  Promise<{ final: ToolEvent | undefined; asked: Asked[] }> {
+  const asked: Asked[] = [];
   const ctx = {
     callId: 'c1', session: { id: 's1' }, signal: new AbortController().signal,
     prompt: () => Promise.reject(new Error('non-interactive')),
-    // The version half of `probe@<digest>` is function-imports' to pin; here only the origin matters.
-    gate: (req: PermissionRequest & { namespace?: string }) => {
-      const subject = req.subject.replace(/^probe@[0-9a-f]{32} /, 'probe ');
-      const seen = { ...req, subject, ...(req.standing !== undefined ? { standing: req.standing.map(o => ({ ...o, subject: o.subject.replace(/^probe@[0-9a-f]{32} /, 'probe ') })) } : {}) };
+    gate: (req: PermissionRequest) => {
+      const seen = { ...req, subject: line(req.subject), ...(req.standing !== undefined ? { standing: req.standing.map(o => ({ ...o, subject: line(o.subject) })) } : {}) } as Asked;
       asked.push(seen); return Promise.resolve(allow(seen) ? permitted('user') : refused('user'));
     },
   } as unknown as ToolContext;
@@ -58,7 +60,7 @@ test("a body's fetch asks about the origin, once per invocation, named for the f
     const { final, asked } = await run(`probe() { return Promise.all([fetch('${api.origin}/a'), fetch('${api.origin}/b')]).then(rs => Promise.all(rs.map(r => r.text()))); }`);
     assert.deepEqual(final, { type: 'result', value: ['pong', 'pong'] });
     assert.equal(asked.length, 1);
-    assert.deepEqual([asked[0]?.namespace, asked[0]?.gate, asked[0]?.subject, asked[0]?.fallback], ['tool_function', 'connect', `probe ${api.origin}`, false]);
+    assert.deepEqual([asked[0]?.gate, asked[0]?.subject, asked[0]?.fallback], ['tool_function.connect', `probe ${api.origin}`, false]);
     assert.deepEqual(asked[0]?.standing?.map(s => s.subject), [`probe ${api.origin}`, `* ${api.origin}`]);
   } finally { await api.close(); }
 });
@@ -103,4 +105,32 @@ test('a WebSocket waits for the gate: refused, it fails with the reason and neve
     assert.equal((allowed.final as { value: { code: number } }).value.code, 1006);
     assert.equal(api.seen[0]?.upgrade, 'websocket');
   } finally { await api.close(); }
+});
+
+test('a tool a body calls is told the function is asking, so its gate can be answered for that function alone', async () => {
+  const contexts: unknown[] = [];
+  const target = {
+    name: 'gated_target', description: 'd', inputSchema: { type: 'object' }, pluginName: 'p',
+    executor: { async *execute(_i: unknown, ctx: ToolContext) {
+      await ctx.gate({ gate: 'gated_target.act', subject: {}, label: 'l', fallback: false } as never);
+      yield { type: 'result', value: 'done' };
+    } },
+  } as unknown as Tool;
+  const withTarget = {
+    ...machine,
+    tools: { list: () => [target], resolve: (n: string) => n === 'gated_target' ? target : null, register: () => {}, remove: () => false },
+    PermissionGate: { decide: async (_r: unknown, _a: unknown, c: unknown) => { contexts.push(c); return permitted('user'); }, snapshot: async () => () => permitted('user') },
+    Vault: {},
+  } as unknown as MatbotMachine;
+  const ctx = {
+    callId: 'c1', session: { id: 's1' }, signal: new AbortController().signal,
+    prompt: () => Promise.reject(new Error('non-interactive')),
+    gate: () => Promise.resolve(permitted('user')),
+    callStack: [{ tool: 'probe', plugin: '@matatbread/matbot-function-tools' }],
+  } as unknown as ToolContext;
+  const fn = await buildAsyncFn(host, `probe() { return tool.gated_target({}); }`, []);
+  let final: ToolEvent | undefined;
+  for await (const ev of runFunction(withTarget, ctx, fn, [], { tool: 'probe', source: '' })) final = ev;
+  assert.deepEqual(final, { type: 'result', value: 'done' });
+  assert.deepEqual(contexts, [{ session: 's1', callers: [{ tool: 'probe', plugin: '@matatbread/matbot-function-tools' }] }]);
 });

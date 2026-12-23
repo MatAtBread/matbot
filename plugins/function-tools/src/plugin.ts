@@ -7,7 +7,8 @@ import { buildAsyncFn, buildBodyFn, importRefusal, onFirstCall, runFunction, INJ
 import { DEFINITION_INVALID, DefinitionError, parseSignature, paramsSchema, unwrapPromise, type ParsedParam, type ParsedSignature } from './signature.js';
 import { parsePackage, buildPackageFn, exportFn, type ParsedPackage } from './package.js';
 import { MARKER_CREATOR, sessionFunctions, turnContracts, sessionTypes, shadowMessage, type SessionFunctionMarker, type SessionFunctionRecord, type SessionFunctionRow } from './session.js';
-import { Lineage, carriedNote } from './lineage.js';
+import { Grants, carriedNote, sessionGrants } from './grants.js';
+import { definitionsOf, migrateGrants } from './migrate.js';
 
 const PLUGIN_NAME       = 'function-tools';
 const NAMESPACE         = 'functions';
@@ -248,8 +249,8 @@ function globalTypeError(report: ToolCheckReport, sessionNames: Iterable<string>
  *  (where its description says it came from) and `check` (the input gate a session one needs, having no
  *  registry entry for a validator to find it by). */
 function definedTool(
-  machine: MatbotMachine, lineage: Lineage, rec: FunctionRecord, sig: ParsedSignature, fn: CompiledFn,
-  origin: string, extra?: { wire?: true; check?: (input: Record<string, unknown>) => string | undefined; inputSchema?: JSONSchema | undefined },
+  machine: MatbotMachine, rec: FunctionRecord, sig: ParsedSignature, fn: CompiledFn,
+  origin: string, extra?: { wire?: true; check?: (input: Record<string, unknown>) => string | undefined; inputSchema?: JSONSchema | undefined; session?: true },
 ): Tool {
   const paramNames = sig.params.map(p => p.name);
   const contract   = contractOf(sig);
@@ -274,7 +275,10 @@ function definedTool(
         const obj = (input ?? {}) as Record<string, unknown>;
         const bad = extra?.check?.(obj);
         if (bad !== undefined) return (async function* () { yield { type: 'error', message: bad, code: DEFINITION_INVALID } satisfies ToolEvent; })();
-        return runFunction(machine, ctx, fn, paramNames.map(p => obj[p]), { tool: rec.name, source: rec.definition, resolve: lineage.resolve });
+        return runFunction(machine, ctx, fn, paramNames.map(p => obj[p]), {
+          tool: rec.name, source: rec.definition,
+          ...(extra?.session === true ? { grantedAs: sessionGrants(rec.name, ctx.session.id) } : {}),
+        });
       },
     },
   };
@@ -305,6 +309,20 @@ declare module '@matatbread/matbot-plugin-api' {
       | ToolContract<{ available: boolean; dts: string },                         { action: 'types'  }>
       | ToolContract<{ message: string },                                         { action: 'remove'; name: string } | { action: 'remove'; package: string }>;
   }
+  // What a function body reaches past itself for, each asked on its behalf under `tool_function`: `function` is
+  // the function's name (`#execute` for a one-off body), left out of a standing answer for ANY function.
+  interface PermissionGates {
+    /** Import a module — a builtin or an installed package. Modules nest at `:` and `/`. */
+    'tool_function.import':         { function: string; module: string };
+    /** Connect to an origin, by `fetch` or `WebSocket`. */
+    'tool_function.connect':        { function: string; origin: string };
+    /** Store a new vault key. */
+    'tool_function.write-secret':   { function: string; key: string };
+    /** Replace a vault key's value. Asked every time. */
+    'tool_function.replace-secret': { function: string; key: string };
+    /** Keep a function's grants across a redefinition — `name` the function's, or a package's for all its exports. */
+    'tool_function.edit':           { name: string };
+  }
 }
 
 type ToolFunctionAction =
@@ -328,13 +346,13 @@ type ToolFunctionAction =
 class FunctionStore {
   private readonly machine: MatbotMachine;
   private readonly store:   Store<FunctionDoc>;
-  private readonly lineage: Lineage;
+  private readonly grants:  Grants;
   private readonly registered = new Set<string>();
 
-  constructor(machine: MatbotMachine, store: Store<FunctionDoc>, lineage: Lineage) {
+  constructor(machine: MatbotMachine, store: Store<FunctionDoc>, grants: Grants) {
     this.machine = machine;
     this.store   = store;
-    this.lineage = lineage;
+    this.grants  = grants;
   }
 
   /** Register a tool for every stored function, dropping any this plugin registered that is no longer
@@ -384,7 +402,7 @@ class FunctionStore {
     if (index !== undefined && !noTypeCheck) {
       const report = await index.check(checkSnippet(sig), {
         parametersOf: ['__fn'],
-        ...await refusedFor(this.machine, ctx, [{ tool: sig.name, compiled: definition, resolve: this.lineage.resolve }]),
+        ...await refusedFor(this.machine, ctx, [{ tool: sig.name }]),
       });
       if (!report.ok) throw new DefinitionError(globalTypeError(report, sessionNames));
       // An index that cannot check says so, and a clean report from one proves nothing. The browser
@@ -422,7 +440,7 @@ class FunctionStore {
     try { await this.store.set(doc.id, doc); }
     catch (e) { throw refusedWrite(e, 'a function', 'by `name`'); }
     this.commit(tool);
-    const carried = await this.lineage.carry(ctx, { kind: 'function', name: sig.name }, [{ tool: sig.name, before, after: definition }]);
+    const carried = await this.grants.carry(ctx, { kind: 'function', name: sig.name }, [{ tool: sig.name, before, after: definition }]);
     return { name: sig.name, parameters: sig.params, carried };
   }
 
@@ -455,7 +473,7 @@ class FunctionStore {
       else {
         try {
           report = await index.check(checkSnippet(parseSignature(doc.definition)),
-            await refusedFor(this.machine, ctx, [{ tool: doc.id, compiled: doc.definition, resolve: this.lineage.resolve }]));
+            await refusedFor(this.machine, ctx, [{ tool: doc.id }]));
         }
         catch (e) { report = findingRow('PARSE', e instanceof Error ? e.message : String(e)); }
       }
@@ -475,6 +493,7 @@ class FunctionStore {
     await this.store.delete(name, doc.version);
     if (this.owns(name)) this.machine.tools.remove(name);
     this.registered.delete(name);
+    await this.grants.forget([name]);
     return true;
   }
 
@@ -497,7 +516,7 @@ class FunctionStore {
     const fn    = deferCompile
       ? onFirstCall(() => buildAsyncFn(this.machine, rec.definition, names))
       : await buildAsyncFn(this.machine, rec.definition, names);
-    return definedTool(this.machine, this.lineage, rec, sig, fn, `Defined via ${TOOL_NAME}.`, { inputSchema });
+    return definedTool(this.machine, rec, sig, fn, `Defined via ${TOOL_NAME}.`, { inputSchema });
   }
 
   private commit(tool: Tool): void {
@@ -515,13 +534,13 @@ class FunctionStore {
 class PackageStore {
   private readonly machine: MatbotMachine;
   private readonly store:   Store<PackageDoc>;
-  private readonly lineage: Lineage;
+  private readonly grants:  Grants;
   private readonly owned = new Map<string, Set<string>>();
 
-  constructor(machine: MatbotMachine, store: Store<PackageDoc>, lineage: Lineage) {
+  constructor(machine: MatbotMachine, store: Store<PackageDoc>, grants: Grants) {
     this.machine = machine;
     this.store   = store;
-    this.lineage = lineage;
+    this.grants  = grants;
   }
 
   async reload(): Promise<void> {
@@ -574,7 +593,7 @@ class PackageStore {
     if (index !== undefined && !noTypeCheck) {
       const report = await index.check(definition, {
         parametersOf: parsed.exports.map(e => e.name),
-        ...await refusedFor(this.machine, ctx, parsed.exports.map(e => ({ tool: e.toolName, compiled: definition, resolve: this.lineage.resolve }))),
+        ...await refusedFor(this.machine, ctx, parsed.exports.map(e => ({ tool: e.toolName }))),
       });
       if (!report.ok) throw new DefinitionError(globalTypeError(report, sessionNames));
       checked = report.checked;
@@ -597,7 +616,7 @@ class PackageStore {
     // package is one question for all of them. An export new in this version has nothing to keep.
     let had: Set<string> = new Set();
     if (before !== undefined) { try { had = new Set(parsePackage(name, before).exports.map(e => e.toolName)); } catch { /* nothing to keep */ } }
-    const carried = await this.lineage.carry(ctx, { kind: 'package', name },
+    const carried = await this.grants.carry(ctx, { kind: 'package', name },
       parsed.exports.filter(e => had.has(e.toolName)).map(e => ({ tool: e.toolName, before, after: definition })));
     return { tools: parsed.exports.map(e => e.toolName), carried };
   }
@@ -622,7 +641,7 @@ class PackageStore {
         report = shadowed.length > 0
           ? findingRow('SHADOWED', shadowed.map(s => shadowedMessage(s.tool, s.by, `package "${doc.id}"`)).join('\n'))
           : await index.check(doc.definition,
-              await refusedFor(this.machine, ctx, exported.map(tool => ({ tool, compiled: doc.definition, resolve: this.lineage.resolve }))));
+              await refusedFor(this.machine, ctx, exported.map(tool => ({ tool }))));
       } catch (e) { report = findingRow('PARSE', e instanceof Error ? e.message : String(e)); }
       results.push({
         name: doc.id, package: true, ...verdict(report),
@@ -637,8 +656,10 @@ class PackageStore {
   async remove(name: string): Promise<boolean> {
     const doc = await this.store.get(name);
     if (doc === null) return false;
+    const exported = [...this.owned.get(name) ?? []];
     await this.store.delete(name, doc.version);
     this.unregister(name);
+    await this.grants.forget(exported);
     return true;
   }
 
@@ -666,7 +687,6 @@ class PackageStore {
       }
     }
     const machine = this.machine;
-    const lineage = this.lineage;
     return parsed.exports.map(e => {
       const fn = exportFn(pkg, e.name);
       return {
@@ -678,7 +698,7 @@ class PackageStore {
         pluginName:   PLUGIN_NAME,
         executor: {
           execute(input: unknown, ctx: ToolContext): AsyncIterable<ToolEvent> {
-            return runFunction(machine, ctx, fn, e.param === undefined ? [] : [input ?? {}], { tool: e.toolName, source: e.source, compiled: definition, resolve: lineage.resolve });
+            return runFunction(machine, ctx, fn, e.param === undefined ? [] : [input ?? {}], { tool: e.toolName, source: e.source, compiled: definition });
           },
         },
       } satisfies Tool;
@@ -712,13 +732,18 @@ const BUILD_CACHE_LIMIT = 256;
  */
 class SessionFunctions {
   private readonly machine: MatbotMachine;
-  private readonly lineage: Lineage;
+  private readonly grants:  Grants;
   private readonly built  = new Map<string, Promise<Tool | Error>>();
   private readonly warned = new Set<string>();
 
-  constructor(machine: MatbotMachine, lineage: Lineage) {
+  constructor(machine: MatbotMachine, grants: Grants) {
     this.machine = machine;
-    this.lineage = lineage;
+    this.grants  = grants;
+  }
+
+  /** Forget the allows given to the session function `name` in `session` — removed, or promoted to a global one. */
+  forget(name: string, session: string): Promise<void> {
+    return this.grants.forget([sessionGrants(name, session)]);
   }
 
   /** The tools to offer `session` this round — the source the screen hook hands the runner. */
@@ -755,7 +780,7 @@ class SessionFunctions {
     if (index !== undefined && !noTypeCheck) {
       const report = await index.check(checkSnippet(sig) + sessionContext(this.machine, ctx, { name: sig.name, contract: contractOf(sig) }), {
         parametersOf: ['__fn'],
-        ...await refusedFor(this.machine, ctx, [{ tool: sig.name, compiled: definition, resolve: this.lineage.resolve }]),
+        ...await refusedFor(this.machine, ctx, [{ tool: sig.name, grantedAs: sessionGrants(sig.name, ctx.session.id) }]),
       });
       if (!report.ok) throw new DefinitionError(`type error(s) — fix and re-define, or pass noTypeCheck to bypass:\n${renderCheck(report)}`);
       checked = report.checked;
@@ -772,7 +797,7 @@ class SessionFunctions {
     const built = await this.build(rec);   // compiles: a bad source fails here, before any marker exists
     if (built instanceof Error) throw built;
     const before = sessionFunctions(ctx.session).get(sig.name)?.definition;
-    const carried = await this.lineage.carry(ctx, { kind: 'function', name: sig.name }, [{ tool: sig.name, before, after: definition }]);
+    const carried = await this.grants.carry(ctx, { kind: 'function', name: sig.name }, [{ tool: sessionGrants(sig.name, ctx.session.id), before, after: definition }]);
     return { marker: { op: 'define', ...rec }, name: sig.name, parameters: sig.params, carried };
   }
 
@@ -792,7 +817,7 @@ class SessionFunctions {
         try {
           const sig = parseSignature(rec.definition);
           report = await index.check(checkSnippet(sig) + sessionContext(this.machine, ctx, { name: rec.name, contract: contractOf(sig) }),
-            await refusedFor(this.machine, ctx, [{ tool: rec.name, compiled: rec.definition, resolve: this.lineage.resolve }]));
+            await refusedFor(this.machine, ctx, [{ tool: rec.name, grantedAs: sessionGrants(rec.name, ctx.session.id) }]));
         } catch (e) { report = findingRow('PARSE', e instanceof Error ? e.message : String(e)); }
       }
       results.push({
@@ -813,8 +838,8 @@ class SessionFunctions {
       try {
         const sig = parseSignature(rec.definition);
         const fn  = await buildAsyncFn(this.machine, rec.definition, sig.params.map(p => p.name));
-        return definedTool(this.machine, this.lineage, rec, sig, fn, `Defined via ${TOOL_NAME} for this conversation only.`,
-          { wire: true, check: paramsGate(rec.name, sig.params), inputSchema: rec.inputSchema });
+        return definedTool(this.machine, rec, sig, fn, `Defined via ${TOOL_NAME} for this conversation only.`,
+          { wire: true, check: paramsGate(rec.name, sig.params), inputSchema: rec.inputSchema, session: true });
       } catch (e) { return e instanceof Error ? e : new Error(String(e)); }
     })();
     this.built.set(key, made);
@@ -1073,7 +1098,7 @@ function functionTool(machine: MatbotMachine, store: FunctionStore, packages: Pa
               // Promotion: a session function of this name would now be shadowed by its own global
               // successor, and told so every turn. Retire it with the same marker a remove writes.
               const promoted = mine.has(name);
-              if (promoted) yield sessionMarker({ op: 'remove', name });
+              if (promoted) { await sessions.forget(name, ctx.session.id); yield sessionMarker({ op: 'remove', name }); }
               const params = parameters.map(p => p.name).join(', ');
               yield { type: 'result', value: { message: `Defined tool "${name}"${params ? ` (${params})` : ''}.${note}${promoted ? ' It replaces the session function of that name.' : ''}${carriedNote(carried)} Call it directly to run.`, tool: name, parameters } };
             } catch (e) { yield caught(e); }
@@ -1165,6 +1190,7 @@ function functionTool(machine: MatbotMachine, store: FunctionStore, packages: Pa
             // A global one first: in the rare case both exist, the session one is already shadowed, and a
             // person saying "remove the X tool" means the one they can see everywhere.
             if (!await store.has(act.name) && sessionFunctions(ctx.session).has(act.name)) {
+              await sessions.forget(act.name, ctx.session.id);
               yield sessionMarker({ op: 'remove', name: act.name });
               yield { type: 'result', value: { message: `Removed session function "${act.name}".` } };
               return;
@@ -1194,12 +1220,16 @@ export function createFunctionToolsPlugin(): MatbotPluginSpec {
     manifest: { description: 'Author and run TypeScript functions that compose registered tools (`tool_function`: execute/define/package/check/list/types/remove).' },
 
     async setup(services) {
-      const lineage = new Lineage(services.settings());
-      const fns = new FunctionStore(services, services.createStore<FunctionDoc>(NAMESPACE), lineage);
+      const functionDocs = services.createStore<FunctionDoc>(NAMESPACE);
+      const packageDocs  = services.createStore<PackageDoc>(PACKAGE_NAMESPACE);
+      await migrateGrants(services, services.settings(), async () =>
+        definitionsOf((await functionDocs.query({ immutable: true })).items, (await packageDocs.query({ immutable: true })).items));
+      const grants = new Grants(services);
+      const fns = new FunctionStore(services, functionDocs, grants);
       store = fns;
-      const pkgs = new PackageStore(services, services.createStore<PackageDoc>(PACKAGE_NAMESPACE), lineage);
+      const pkgs = new PackageStore(services, packageDocs, grants);
       packages = pkgs;
-      const sessionFns = new SessionFunctions(services, lineage);
+      const sessionFns = new SessionFunctions(services, grants);
       await fns.reload();
       await pkgs.reload();
       // The registered tools are state derived from the store at setup time, so they must be rebuilt

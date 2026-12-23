@@ -9,6 +9,113 @@ filled**, and **Bug fixes** cover `core` (the contract consumers depend on);
 **Optional** covers new or updated plugins, frontends, and apps — more likely to
 churn and less likely to affect a consumer who doesn't use them.
 
+## 0.6.2
+
+### Breaking changes
+
+- **A gate's subject is named parts, not a string, and every gate is declared** (#138). `PermissionRequest`'s
+  `subject` is an object of string parts — `{ function: 'probe', origin: 'https://api.x' }` — typed per gate
+  by the new `PermissionGates` registry, which each gate's owner augments (`'tool_function.connect':
+  { function: string; origin: string }`). A string subject was built by one routine per gate
+  (`probe@<digest> https://api.x`, `<plugin> *`) that no caller could reliably reproduce, and a mistyped one
+  matched nothing, silently. A standing answer leaves a part out for "any value of it", so `*` is gone, and
+  `{}` is every subject of the gate (`true` is still read as `[{}]`).
+  - `ctx.gate` takes the **full** gate id, `<tool>.<gate>`, not a suffix: the host checks that `<tool>` is the
+    asking tool or one registered by the same plugin. `PermissionRequest` is the union over the declared
+    gates; a `PermissionGate` receives the looser `PermissionAct`, and `PermissionSnapshot` takes one.
+  - `separators` is replaced by `hierarchy: { part, separators }`, naming the one part whose values nest.
+  - `standing` is only what a prompt offers to remember, narrowest first; the default policy no longer ranks
+    by its order. Where answers disagree it ranks by nearness on the hierarchy part, then by the number of
+    parts named, then scope, then deny before allow.
+  - `PermissionDecision.subject` is parts; `refusalMessage` renders them.
+  - `gate_action`'s `subject` (for `clear`, `deny`, `allow`) is the gate's parts, typed per declared gate;
+    `list` entries carry `subject` as parts (`{}` for every subject) and a prose `label`; `match` searches
+    each part's value.
+  - The default policy stores and reads answers as lists of parts. A configured or stored subject still a
+    string matches nothing and is warned about once; each gate's owner rewrites its own stored ones at boot
+    (below). A `default_settings:` entry in the old format must be rewritten by hand.
+
+### API gaps filled
+
+- **`PermissionGates`, `GateId`, `GateParts`, `PermissionRequestFor<G>`, `PermissionAct`**, and
+  **`describeSubject(parts)`**, which renders a subject as prose for a log line or a refusal.
+- **`PermissionGate.forget(parts, namespace?)`**, optional: forgets the standing allows naming those parts, in
+  every scope, of every gate in `namespace` or, with none, of every gate; denials are kept, and `{}` forgets
+  nothing. For an owner whose subject has changed underneath an answer.
+- **The call stack, and a gate's `caller`.** `ToolContext.callStack` is this call and the calls it is made
+  inside, outermost first; the runner, `invokeTool` and the HTTP door build it, and `InvokeToolOptions`
+  forwards it. `bindGate` passes the enclosing frames as `PermissionContext.callers`. `CallFrame.session`
+  marks a turn tool's frame, and `callerName(frame)` names it (`<name>#<session>` for a turn tool). Every gate
+  has the reserved part `CALLER_PART` (`caller`), which the policy fills from the nearest caller and a call
+  site cannot state: the default policy offers each subject for that caller alone first, names the chain of
+  calls in the prompt, and lets an answer naming a caller cover the act only when that is the nearest one.
+  `gate_action`'s subjects accept it. A function that reaches the network through the `http` tool can now be
+  allowed that origin alone, not every caller.
+- **`PermissionGate.migrate(gate, convert)`**, optional, and **`migrateGateSubjects(gate, settings,
+  converters)`**: an owner rewrites its gates' stored string subjects as parts, once, recording each gate under
+  its own `GATE_SUBJECTS_MIGRATED` setting. The default policy migrates core's gates (`tools.*`, `plugin.*`,
+  `provider.*`, `gate_action.*`) itself.
+- **`ToolContext.turn`**: the turn a call is made in. The runner sets it, `InvokeToolOptions` forwards it, and
+  `invokeTool` binds the callee's gate with it.
+
+### Bug fixes
+
+- **A tool called through `invokeTool` (a function body's `tool.x()`) was never offered "for this turn"**, and
+  read no turn answers: its gate was bound with no turn. It now runs in its caller's turn.
+
+### Optional
+
+- **`function-tools`: a function's grants name the function, not a version of its text.** The version digest
+  is gone from every `tool_function.*` subject, so `gate_action allow` and `deny` can name a function by name.
+  A redefinition the user does not permit to keep its grants (`tool_function.edit`, subject `{ name }`)
+  forgets its allows through `PermissionGate.forget`, as removing it does; denials are kept. A session
+  function's grants are filed under `<name>#<session>`. What a tool a function calls was allowed for it alone
+  (answers naming it as `caller`) is forgotten with its own grants, and an edit of a text that calls tools now
+  asks whether to keep them too. A body's tool calls carry the function's call stack. At boot, grants filed under a function's current
+  version are rewritten under its name, older versions' dropped, and the `lineage:*` settings deleted.
+  Subjects: `import` `{ function, module }`, `connect` `{ function, origin }`, `write-secret` /
+  `replace-secret` `{ function, key }`.
+- **`gate-fs-node`**: `fs-read` / `fs-write` / `fs-access` subjects are `{ function, path }`, `path` the
+  hierarchy part; stored ones are migrated.
+  A directory is named with its trailing separator, as itself and everything in it, so an answer for "anything
+  in /x/" covers listing `/x` (it was asked again at every `readdir` of `/x`), and a denial of a subtree refuses
+  listing it. The prompt no longer offers "the directory itself, not anything in it".
+- **`http`**: `http.request` `{ origin }`, `http.secret` `{ origin, key }`; migrated.
+- **`mcp-http` / `mcp`**: `mcp_action.add` / `remove` `{ server }`, `mcp_action.secret` `{ origin, key }`;
+  migrated.
+- **`function-runner-node`**, **`telegram`**, **`browser`**, the CLI's `plugin` and `provider` tools, and
+  **`control-ui`**'s gate panel move to full gate ids and parts subjects.
+- **`frontend-web`: a filter box over every sidebar list**: Conversations, Skills and each described panel.
+  It filters what the page drew, calling nothing. Every word typed must appear; a word found in a row counts
+  for the rows inside it, so `bash exec` finds the `exec` tool under the `bash` plugin. A panel row is
+  searched by all its fields, including the tooltip's text and the code drawn only when it is open, and a row
+  closed over a match is opened to show it. A section or group label that matches shows all its rows. Each
+  view keeps its filter while the page is open, a link into a panel clears that panel's filter, and a verb
+  given `$visible` gets only the rows the filter leaves.
+- **`control-ui`: a grouping by each key of an object, `{ keys: '<path>', verbs? }` in a group's `by`**, for rows
+  whose objects differ in shape. The view offers one grouping per key any listed row has there, by name,
+  labelled with the key (or the title of a field at `<path>.<key>`); a row without the key is in the section
+  without one. A section verb's ref names the key (`groups.0.by.2.key.origin.verbs.0`), so `run` finds the same
+  sections and no frontend changes. The Permissions panel groups by each part its answers' subjects name
+  (`function`, `origin`, `path`, `caller`…) after gate and effect, each section with Clear all.
+- **Sharing wherever a row is a stored item** (#140). Sharing was offered only for the open conversation,
+  from the chat header.
+  - **`control-ui`**: an item may say which stored item its rows are, `store: { namespace, id? }`, and a plugin
+    adds verbs for every such row with `FrontendControlUI.addStoreVerbs({ name, verbs })`, where `$store.namespace`
+    and `$store.id` name the item. An input's choices may be listed by a tool, `{ call, rows, value, text? }`.
+    A verb with an input that has no choices is no longer offered: before, it showed an empty list, and
+    submitting it sent an empty answer.
+  - **`storage-profiles`**: adds **Share** and **Copy to** to every such row, offering only the profiles that
+    isolate the item's namespace, and registers a **Shared** panel: *Shared with me*, unshared from this
+    profile's view, and *Shared by me*, unshared from the recipient's. The `share` tool gains `targets`
+    (the profiles an item of a namespace can go to) and `shared` (both lists). `namespace` and `id` are no
+    longer required by its schema, since neither of those actions names an item; each other action still
+    refuses without them. `ProfileDirectory.sharedOut` is optional, so another profiles backend need not
+    implement it.
+  - **`workspace`**, **`media-query`**, **`triggers`** and **`more-panels`** (functions, packages and each
+    tool-store store) declare `store` on their rows.
+  - **`frontend-web`**: the chat header's share menu lists its profiles with `share targets`.
+
 ## 0.6.1
 
 ### Breaking changes

@@ -1,13 +1,13 @@
 import { PLUGIN_API_VERSION, RegistryChangeKind } from '@matatbread/matbot-plugin-api';
 import type { MatbotMachine, MatbotPluginSpec, Tool, ToolResultOf } from '@matatbread/matbot-plugin-api';
-import { checkPanel, checkStructure } from './check.js';
+import { checkPanel, checkStoreVerbs, checkStructure } from './check.js';
 import { OWN_PANELS, PANELS_PANEL } from './panels.js';
-import { PanelError, type CheckReport, type FrontendControlUI, type ListedPanel, type Panel, type Registration, type ViewContext } from './types.js';
+import { PanelError, type CheckReport, type FrontendControlUI, type ListedPanel, type Panel, type Registration, type StoreVerbs, type ViewContext } from './types.js';
 import { Resolver } from './view.js';
 
 export * from './types.js';
 export * from './syntax.js';
-export { checkStructure } from './check.js';
+export { checkStoreVerbs, checkStructure } from './check.js';
 
 export const PANELS_REGISTRY = 'panels';
 export { PANELS_PANEL };
@@ -16,9 +16,37 @@ export { PANELS_PANEL };
 // `hidden: [...]` in default_settings, and showing one stores the list without it, which overrides that.
 const HIDDEN_KEY = 'hidden';
 
+// Per name, every registration in order: the last is current, and withdrawing it restores the one before.
+class Stacks<T> {
+  private readonly byName = new Map<string, T[]>();
+  push(name: string, held: T, changed: (operation: 'added' | 'removed') => void): Registration {
+    const stack = this.byName.get(name) ?? [];
+    stack.push(held);
+    this.byName.set(name, stack);
+    changed('added');
+    let withdrawn = false;
+    return {
+      withdraw: () => {
+        if (withdrawn) return;
+        withdrawn = true;
+        const s = this.byName.get(name);
+        if (!s) return;
+        const i = s.indexOf(held);
+        if (i < 0) return;
+        const wasCurrent = i === s.length - 1;
+        s.splice(i, 1);
+        if (s.length === 0) this.byName.delete(name);
+        if (wasCurrent) changed(s.length === 0 ? 'removed' : 'added');
+      },
+    };
+  }
+  current(): T[] { return [...this.byName.values()].map(s => s[s.length - 1]!); }
+  get(name: string): T | undefined { const s = this.byName.get(name); return s?.[s.length - 1]; }
+}
+
 class Registry implements FrontendControlUI {
-  // Per name, every registration in order: the last is current, and withdrawing it restores the one before.
-  private readonly byName = new Map<string, Panel[]>();
+  private readonly panels = new Stacks<Panel>();
+  private readonly stored = new Stacks<StoreVerbs>();
 
   private readonly services: MatbotMachine;
   constructor(services: MatbotMachine) { this.services = services; }
@@ -27,36 +55,25 @@ class Registry implements FrontendControlUI {
     const { problems } = checkStructure(panel);
     if (problems.length > 0) throw new PanelError(typeof panel?.name === 'string' ? panel.name : '?', problems);
     const held = structuredClone(panel);
-    const stack = this.byName.get(held.name) ?? [];
-    stack.push(held);
-    this.byName.set(held.name, stack);
-    this.changed(held.name, 'added');
-    let withdrawn = false;
-    return {
-      withdraw: () => {
-        if (withdrawn) return;
-        withdrawn = true;
-        const s = this.byName.get(held.name);
-        if (!s) return;
-        const i = s.indexOf(held);
-        if (i < 0) return;
-        const wasCurrent = i === s.length - 1;
-        s.splice(i, 1);
-        if (s.length === 0) this.byName.delete(held.name);
-        if (wasCurrent) this.changed(held.name, s.length === 0 ? 'removed' : 'added');
-      },
-    };
+    return this.panels.push(held.name, held, op => this.changed(held.name, op));
   }
 
+  // Announced as a change to the panels: what a row offers is part of what a frontend draws.
+  addStoreVerbs(set: StoreVerbs): Registration {
+    const { problems } = checkStoreVerbs(set);
+    if (problems.length > 0) throw new PanelError(typeof set?.name === 'string' ? set.name : '?', problems);
+    const held = structuredClone(set);
+    return this.stored.push(held.name, held, op => this.changed(held.name, op));
+  }
+
+  storeVerbs(): StoreVerbs[] { return this.stored.current(); }
+
   list(): Panel[] {
-    const all = [...this.byName.values()].map(s => s[s.length - 1]!);
+    const all = this.panels.current();
     return [...all.filter(p => p.name !== PANELS_PANEL), ...all.filter(p => p.name === PANELS_PANEL)];
   }
 
-  get(name: string): Panel | undefined {
-    const s = this.byName.get(name);
-    return s?.[s.length - 1];
-  }
+  get(name: string): Panel | undefined { return this.panels.get(name); }
 
   check(panel: unknown): Promise<CheckReport> {
     return checkPanel(panel, this.services.ToolTypeIndex, t => this.services.tools.resolve(t) !== null);
@@ -139,7 +156,7 @@ function controlUiTool(registry: FrontendControlUI, machine: MatbotMachine): Too
             const all = registry.list();
             const panels = all.filter(p => !hidden.has(p.name));
             const r = new Resolver(machine, ctx, visible);
-            const tools = new Set(panels.flatMap(p => checkStructure(p).calls.map(c => c.tool)));
+            const tools = new Set([...panels.flatMap(p => checkStructure(p).calls), ...registry.storeVerbs().flatMap(v => checkStoreVerbs(v).calls)].map(c => c.tool));
             const listed: ListedPanel[] = all.map(p => p.name === PANELS_PANEL ? p : { ...p, hidden: hidden.has(p.name) });
             yield { type: 'result', value: { panels: listed, registered: [...tools].filter(t => r.registered(t)), shown: panels.filter(p => r.shown(p)).map(p => p.name) } };
             return;
@@ -155,7 +172,7 @@ function controlUiTool(registry: FrontendControlUI, machine: MatbotMachine): Too
           case 'check': yield { type: 'result', value: await registry.check(req.panel) }; return;
           // A failure here is the verb's or the listing's, for the frontend to show: reported, not thrown.
           case 'view': case 'run': {
-            const r = new Resolver(machine, ctx, visible, req.context);
+            const r = new Resolver(machine, ctx, visible, req.context, registry.storeVerbs());
             try {
               yield { type: 'result', value: req.action === 'view' ? await r.view(named(req.panel), req.where, req.group) : await r.run(named(req.panel), req.verb, req) };
             } catch (e) {

@@ -281,7 +281,7 @@ async function* confirmModel(
   plugin: MatbotPlugin,
   cfg:    ProviderConfig,
   ctx:    ToolContext,
-  gate:   'add-unlisted' | 'update-unlisted',
+  gate:   'provider.add-unlisted' | 'provider.update-unlisted',
   verb:   'Add' | 'Update',
   retry = false,
 ): AsyncGenerator<ToolEvent<ToolResultOf<'provider'>>, ModelVerdict> {
@@ -425,7 +425,7 @@ function makeExecutor(
           yield { type: 'stdout', chunk: `Testing ${endpoint} …\n` };
           const err = await checkEndpoint(endpoint);
           if (err) {
-            const permit = await ctx.gate({ gate: 'add-unverified', subject: name, fallback: false,
+            const permit = await ctx.gate({ gate: 'provider.add-unverified', subject: { profile: name }, fallback: false,
                                             label: `Endpoint check failed: ${err}\n\nAdd **"${name}"** anyway?` });
             if (!permit.allowed) {
               yield { type: 'result', value: { message: refusalMessage(permit) } };
@@ -440,13 +440,13 @@ function makeExecutor(
         // reachability probe above has already contacted the endpoint. One that lists without a key
         // (OpenRouter, a local server) is then checked at the cost of no extra question.
         const bare: ProviderConfig = { name, module: yamlModule, model, ...(endpoint !== undefined ? { endpoint } : {}) };
-        const keyless = yield* confirmModel(adapterPlugin, bare, ctx, 'add-unlisted', 'Add', envVarName !== undefined);
+        const keyless = yield* confirmModel(adapterPlugin, bare, ctx, 'provider.add-unlisted', 'Add', envVarName !== undefined);
         if (typeof keyless === 'object') {
           yield { type: 'result', value: { message: keyless.refusal } };
           return;
         }
 
-        const permit = await ctx.gate({ gate: 'add', subject: name, fallback: false,
+        const permit = await ctx.gate({ gate: 'provider.add', subject: { profile: name }, fallback: false,
                                         label: `Add provider profile **"${name}"** (${model} via ${yamlModule})?` });
         if (!permit.allowed) {
           yield { type: 'result', value: { message: refusalMessage(permit) } };
@@ -459,7 +459,7 @@ function makeExecutor(
 
         // With the credential only after the approval: until then nothing has agreed it may go there.
         if (keyless === 'unchecked' && credentials !== undefined) {
-          const keyed = yield* confirmModel(adapterPlugin, { ...bare, credentials }, ctx, 'add-unlisted', 'Add');
+          const keyed = yield* confirmModel(adapterPlugin, { ...bare, credentials }, ctx, 'provider.add-unlisted', 'Add');
           if (typeof keyed === 'object') {
             yield { type: 'result', value: { message: keyed.refusal } };
             return;
@@ -542,7 +542,7 @@ function makeExecutor(
           yield { type: 'stdout', chunk: `Testing ${patch.endpoint} …\n` };
           const err = await checkEndpoint(patch.endpoint);
           if (err) {
-            const permit = await ctx.gate({ gate: 'update-unverified', subject: name, fallback: false,
+            const permit = await ctx.gate({ gate: 'provider.update-unverified', subject: { profile: name }, fallback: false,
                                             label: `Endpoint check failed: ${err}\n\nUpdate **"${name}"** anyway?` });
             if (!permit.allowed) {
               yield { type: 'result', value: { message: refusalMessage(permit) } };
@@ -558,7 +558,7 @@ function makeExecutor(
         if (patch.model !== undefined || patch.endpoint !== undefined) {
           const plugin = findLoadedAdapter(cur.module, path.dirname(configPath), pluginNameToOrigPath);
           if (plugin !== undefined) {
-            const verdict = yield* confirmModel(plugin, next, ctx, 'update-unlisted', 'Update');
+            const verdict = yield* confirmModel(plugin, next, ctx, 'provider.update-unlisted', 'Update');
             if (typeof verdict === 'object') {
               yield { type: 'result', value: { message: verdict.refusal } };
               return;
@@ -581,7 +581,7 @@ function makeExecutor(
 
         // Confirmed like add/remove, and for a reason particular to update: the block is regenerated,
         // so any comment inside it does not survive. The caller sees that before it happens.
-        const permit = await ctx.gate({ gate: 'update', subject: name, fallback: false,
+        const permit = await ctx.gate({ gate: 'provider.update', subject: { profile: name }, fallback: false,
                                         label: `Update provider profile **"${name}"**?\n${diff}${detached}\n\n_(the profile's block in matbot.yaml is rewritten; comments inside it are lost)_` });
         if (!permit.allowed) {
           yield { type: 'result', value: { message: refusalMessage(permit) } };
@@ -647,7 +647,7 @@ function makeExecutor(
           return;
         }
 
-        const permit = await ctx.gate({ gate: 'remove', subject: name, fallback: false,
+        const permit = await ctx.gate({ gate: 'provider.remove', subject: { profile: name }, fallback: false,
                                         label: isProviderAlias(entry)
                                           ? `Remove provider alias **"${name}"** (of "${entry.alias}")?`
                                           : `Remove provider profile **"${name}"**?` });
@@ -694,7 +694,7 @@ function makeExecutor(
         // it — every message a pinned classifier judges, say — to another model and endpoint.
         const runsOn = providers.get(target);
         const via    = runsOn !== undefined && !isProviderAlias(runsOn) ? ` (${runsOn.model} via ${runsOn.module})` : '';
-        const permit = await ctx.gate({ gate: 'alias', subject: name, fallback: false,
+        const permit = await ctx.gate({ gate: 'provider.alias', subject: { profile: name }, fallback: false,
                                         label: cur !== undefined
                                           ? `Point provider alias **"${name}"** at **"${target}"**${via}, instead of "${cur.alias}"?`
                                           : `Add provider alias **"${name}"** for **"${target}"**${via}?` });

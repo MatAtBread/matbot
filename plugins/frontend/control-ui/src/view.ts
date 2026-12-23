@@ -2,8 +2,8 @@ import { CURRENT_RUNTIME, invokeTool, toolResult } from '@matatbread/matbot-plug
 import type { MatbotMachine, ToolContext } from '@matatbread/matbot-plugin-api';
 import { bindParams, bindPrompt, holds, resolve, scan, type Bindings } from './syntax.js';
 import type {
-  Call, FieldKind, FieldStyle, FieldView, Group, GroupBy, GroupView, InputView, Item, LinkView, Panel, PanelView,
-  RowView, RunOutcome, SectionVerb, VerbView, ViewContext, Verb,
+  Call, FieldKind, FieldStyle, FieldView, Group, GroupBy, GroupByKeys, GroupView, InputView, Item, LinkView, Panel, PanelView,
+  RowView, RunOutcome, SectionVerb, StoreVerbs, VerbView, ViewContext, Verb,
 } from './types.js';
 
 // A panel resolved where its tools are: every list call made once, conditions and placeholders settled, and
@@ -22,10 +22,35 @@ const present = (v: unknown): boolean => v !== undefined && v !== null && v !== 
 const idOf = (row: unknown, item: Item): string => { const v = resolve(row, item.id); return v == null ? '' : String(v); };
 const matches = (row: unknown, where: Record<string, string>): boolean =>
   Object.entries(where).every(([p, v]) => String(resolve(row, p) ?? '') === String(v ?? ''));
-const byPath = (b: string | GroupBy): string => typeof b === 'string' ? b : b.path;
+const isKeys = (b: string | GroupBy | GroupByKeys): b is GroupByKeys => typeof b === 'object' && 'keys' in b;
+// A key a path can name: one segment.
+const isKey = (k: string): boolean => k !== '' && !/[.[\]\s$]/.test(k);
+
+/** A grouping a group offers: its `by` entry `j`, and for a `keys` entry the key. */
+interface Offer { path: string; j: number; key?: string }
+// Each `by` entry's path, or for a `keys` entry one per key any row has there, in order of name.
+function offers(g: Group, rows: unknown[]): Offer[] {
+  return (g.by ?? []).flatMap((b, j): Offer[] => {
+    if (!isKeys(b)) return [{ path: typeof b === 'string' ? b : b.path, j }];
+    const keys = new Set<string>();
+    for (const r of rows) {
+      const o = resolve(r, b.keys);
+      if (o !== null && typeof o === 'object' && !Array.isArray(o)) for (const k of Object.keys(o)) if (isKey(k)) keys.add(k);
+    }
+    return [...keys].sort().map(key => ({ path: `${b.keys}.${key}`, j, key }));
+  });
+}
 // The section a row falls in when grouped by `path`: null for none.
 const keyOf = (row: unknown, path: string): string | null => { const v = resolve(row, path); return present(v) ? text(v) : null; };
 const eachOf = (item: Item | undefined, name: string): Verb | undefined => item?.verbs?.find(v => v.name === name);
+// The stored item a row is, when its item says and the row has an id there.
+function storeOf(item: Item, row: unknown, id: string): Bindings['store'] {
+  if (!item.store) return undefined;
+  const sid = item.store.id !== undefined ? resolve(row, item.store.id) : id;
+  return present(sid) ? { namespace: item.store.namespace, id: String(sid) } : undefined;
+}
+// A store verb's ref: the item's place, then the set's name and the verb's index in it.
+const STORE_REF = /^(groups\.\d+\.item(?:\.children\.item)*)\.store\.([^.]+)\.(\d+)$/;
 
 // A date, size or number offered as a grouping orders the rows instead, largest or newest first: a section
 // per value of one would be a section per row.
@@ -41,12 +66,14 @@ export class Resolver {
   private readonly machine: MatbotMachine;
   private readonly ctx: ToolContext;
   private readonly panels: (name: string) => Panel | undefined;
+  private readonly storeVerbs: StoreVerbs[];
   private readonly base: Bindings;
 
-  constructor(machine: MatbotMachine, ctx: ToolContext, panels: (name: string) => Panel | undefined, context: ViewContext = {}) {
+  constructor(machine: MatbotMachine, ctx: ToolContext, panels: (name: string) => Panel | undefined, context: ViewContext = {}, storeVerbs: StoreVerbs[] = []) {
     this.machine = machine;
     this.ctx = ctx;
     this.panels = panels;
+    this.storeVerbs = storeVerbs;
     this.base = {
       runtime: CURRENT_RUNTIME,                           // the machine's, where plugins load: this process
       ...(context.session !== undefined ? { session: context.session } : {}),
@@ -96,11 +123,14 @@ export class Resolver {
   // changed since it was chosen), the first offered: the view always comes back, saying which it used.
   async view(panel: Panel, where?: Record<string, string>, group?: string): Promise<PanelView> {
     const groups = panel.groups.map((g, i) => ({ g, i })).filter(({ g }) => this.groupShown(g));
+    // A `keys` grouping is offered per key the rows have, so those groups are listed first (once: calls are kept).
+    const offered = new Map<Group, Offer[]>(await Promise.all(groups.map(async ({ g }) =>
+      [g, offers(g, g.by?.some(isKeys) ? await this.rows(g).catch(() => []) : [])] as const)));
     const options: { path: string; label: string }[] = [];
-    for (const { g } of groups) for (const path of (g.by ?? []).map(byPath)) {
+    for (const { g } of groups) for (const { path, key } of offered.get(g) ?? []) {
       if (options.some(o => o.path === path)) continue;
       const f = g.item.fields.find(x => x.path === path);
-      options.push({ path, label: f?.title ?? path, ...(f ? { kind: kindOf(f.as) } : {}) });
+      options.push({ path, label: f?.title ?? key ?? path, ...(f ? { kind: kindOf(f.as) } : {}) });
     }
     const current = group === '' ? null : options.some(o => o.path === group) ? group! : options[0]?.path ?? null;
     const view: PanelView = {
@@ -120,10 +150,10 @@ export class Resolver {
       catch (e) { return { ...label, rows: [], error: e instanceof Error ? e.message : String(e) }; }
       const shown = where ? rows.filter(r => matches(r, where)) : rows;
       const at = `groups.${i}.item`;
-      const j = current !== null ? (g.by ?? []).findIndex(b => byPath(b) === current) : -1;
-      const by = j >= 0 ? current! : undefined;
-      const entry = j >= 0 ? g.by![j] : undefined;
-      if (by === undefined) return { ...label, rows: await Promise.all(shown.map(r => this.row(g.item, r, at))) };
+      const offer = current !== null ? offered.get(g)?.find(o => o.path === current) : undefined;
+      if (!offer) return { ...label, rows: await Promise.all(shown.map(r => this.row(g.item, r, at))) };
+      const by = offer.path;
+      const entry = g.by![offer.j];
       const field = g.item.fields.find(f => f.path === by);
       const fieldKind = field ? kindOf(field.as) : undefined;
       if (fieldKind !== undefined && ORDERED.has(fieldKind)) {
@@ -143,7 +173,9 @@ export class Resolver {
       parts.delete(null);
       if (none) parts.set(null, none);
       const kind = fieldKind !== undefined ? { kind: fieldKind } : {};
-      const sverbs = typeof entry === 'object' ? (entry.verbs ?? []).map((v, k) => ({ v, ref: `groups.${i}.by.${j}.verbs.${k}` })) : [];
+      // A `keys` grouping's verb carries its key in the ref, so `run` finds the same sections.
+      const sat = `groups.${i}.by.${offer.j}` + (offer.key !== undefined ? `.key.${offer.key}` : '');
+      const sverbs = typeof entry === 'object' ? (entry.verbs ?? []).map((v, k) => ({ v, ref: `${sat}.verbs.${k}` })) : [];
       const sections = await Promise.all([...parts].map(async ([key, part]) => ({
         key, ...kind,
         rows:  await Promise.all(part.map(r => this.row(g.item, r, at, by))),
@@ -158,7 +190,8 @@ export class Resolver {
   // shows, left out of the row.
   private async row(item: Item, row: unknown, at: string, by?: string): Promise<RowView> {
     const id = idOf(row, item);
-    const b: Bindings = { ...this.base, selected: id, row };
+    const store = storeOf(item, row, id);
+    const b: Bindings = { ...this.base, selected: id, row, ...(store ? { store } : {}) };
     const fields: FieldView[] = [];
     for (const f of item.fields) {
       if (f.path === by) continue;
@@ -181,7 +214,9 @@ export class Resolver {
           fields.push({ kind, styles, value: text(v), ...title });
       }
     }
-    const verbs = await this.verbs((item.verbs ?? []).map((v, i) => ({ v, ref: `${at}.verbs.${i}` })).filter(({ v }) => holds(row, v.when, this.base)));
+    const own = (item.verbs ?? []).map((v, i) => ({ v, ref: `${at}.verbs.${i}` }));
+    const added = store ? this.storeVerbs.flatMap(set => set.verbs.map((v, i) => ({ v, ref: `${at}.store.${set.name}.${i}` }))) : [];
+    const verbs = await this.verbs([...own, ...added].filter(({ v }) => holds(row, v.when, this.base)), undefined, b);
     const links: LinkView[] = [];
     for (const l of item.links ?? []) {
       const target = this.panels(l.panel);
@@ -204,13 +239,15 @@ export class Resolver {
   }
 
   // `ref`: the verb's place in the description, which `run` is given back. A verb run on each row asks the
-  // inputs of the item's verb it names, once for them all.
-  private async verbs(vs: { v: Verb | SectionVerb; ref: string }[], item?: Item): Promise<VerbView[]> {
+  // inputs of the item's verb it names, once for them all. `b`: what a call listing an input's choices is bound to.
+  private async verbs(vs: { v: Verb | SectionVerb; ref: string }[], item?: Item, b: Bindings = this.base): Promise<VerbView[]> {
     const out: VerbView[] = [];
     for (const { v, ref } of vs) {
       if (!this.verbShown(v, item)) continue;
       const asks = typeof v.do === 'object' && 'each' in v.do ? eachOf(item, v.do.each)?.input : v.input;
-      const input = asks ? await this.inputs(asks) : undefined;
+      const input = asks ? await this.inputs(asks, b) : undefined;
+      // Nothing to choose from: the verb cannot be answered, so it is not offered.
+      if (input && Object.values(input).some(i => i.choices !== undefined && i.choices.length === 0)) continue;
       const opens = typeof v.do === 'object' && 'session' in v.do ? 'session' as const
         : typeof v.do === 'object' && 'file' in v.do ? 'file' as const
         : v.url !== undefined ? 'url' as const : undefined;
@@ -225,12 +262,23 @@ export class Resolver {
     return out;
   }
 
-  private async inputs(input: NonNullable<Verb['input']>): Promise<Record<string, InputView>> {
+  private async inputs(input: NonNullable<Verb['input']>, b: Bindings): Promise<Record<string, InputView>> {
     const out: Record<string, InputView> = {};
     for (const [name, inp] of Object.entries(input)) {
       let choices: InputView['choices'];
       if (Array.isArray(inp.choices)) choices = inp.choices.map(c => ({ value: c, text: c }));
-      else if (inp.choices) {
+      else if (inp.choices && 'call' in inp.choices) {
+        const { call, rows, value, text: label } = inp.choices;
+        const listed = await this.call(call, b).then(r => resolve(r, rows), () => undefined);
+        choices = Array.isArray(listed)
+          ? listed.flatMap(r => {
+              const v = resolve(r, value);
+              if (!present(v)) return [];
+              const t = label !== undefined ? resolve(r, label) : undefined;
+              return [{ value: String(v), text: present(t) ? String(t) : String(v) }];
+            })
+          : [];
+      } else if (inp.choices && 'panel' in inp.choices) {
         choices = (await this.panelRows(inp.choices.panel)).map(({ row, item }) => {
           const value = idOf(row, item);
           const lf = item.fields.find(f => kindOf(f.as) === 'label' && holds(row, f.when, this.base));
@@ -248,11 +296,19 @@ export class Resolver {
   async run(panel: Panel, ref: string, req: {
     selected?: string; input?: Record<string, string>; visible?: string[]; key?: string | null; where?: Record<string, string>;
   }): Promise<RunOutcome> {
-    const section = /^groups\.(\d+)\.by\.(\d+)\.verbs\.\d+$/.exec(ref);
+    const section = /^groups\.(\d+)\.by\.(\d+)(?:\.key\.([^.]+))?\.verbs\.(\d+)$/.exec(ref);
+    const stored = section ? null : STORE_REF.exec(ref);
     const g = section ? panel.groups[Number(section[1])] : undefined;
     const entry = section ? g?.by?.[Number(section[2])] : undefined;
-    const verb = resolve(panel, ref) as Verb | SectionVerb | undefined;
-    if (!verb || typeof verb !== 'object' || typeof verb.name !== 'string' || verb.do === undefined || (section && typeof entry !== 'object'))
+    const key = section?.[3];
+    // The path the sections were made by: a `keys` entry's names the key, which only its ref says.
+    const sectionPath = typeof entry !== 'object' ? undefined
+      : isKeys(entry) ? (key !== undefined && isKey(key) ? `${entry.keys}.${key}` : undefined)
+      : key === undefined ? entry.path : undefined;
+    const verb = (section ? typeof entry === 'object' ? entry.verbs?.[Number(section[4])] : undefined
+      : stored ? this.storeVerbs.find(s => s.name === stored[2])?.verbs[Number(stored[3])]
+      : resolve(panel, ref)) as Verb | SectionVerb | undefined;
+    if (!verb || typeof verb !== 'object' || typeof verb.name !== 'string' || verb.do === undefined || (section && sectionPath === undefined))
       throw new Error(`No verb at ${JSON.stringify(ref)} in panel ${JSON.stringify(panel.name)}`);
     if (!this.verbShown(verb, g?.item)) throw new Error(`${verb.name}: its tool is not registered`);
     // Unbound, `$visible` would pass a tool no list at all, which a tool may read as "every one".
@@ -263,15 +319,25 @@ export class Resolver {
       ...(req.input !== undefined ? { input: req.input } : {}),
       ...(req.visible !== undefined ? { visible: req.visible } : {}),
     };
-    if (g && typeof entry === 'object') {
+    if (g && sectionPath !== undefined) {
       if (req.key === undefined) throw new Error(`${verb.name}: no "key" to say which section`);
       b.key = req.key;
       const each = typeof verb.do === 'object' && 'each' in verb.do ? eachOf(g.item, verb.do.each) : undefined;
       if (each || uses(verb, 'rows')) {
-        const rows = (await this.rows(g)).filter(r => (!req.where || matches(r, req.where)) && keyOf(r, entry.path) === req.key);
+        const rows = (await this.rows(g)).filter(r => (!req.where || matches(r, req.where)) && keyOf(r, sectionPath) === req.key);
         if (each) return this.each(verb.name, each, g.item, rows, req.input);
         b.rows = rows.map(r => idOf(r, g.item));
       }
+    } else if (stored) {
+      // The row is read afresh, for the id its item says the stored item has.
+      const item = resolve(panel, stored[1]!) as Item | undefined;
+      if (req.selected === undefined) throw new Error(`${verb.name}: no "selected" row`);
+      const row = await this.findRow(panel, ref, req.selected);
+      if (row === undefined || !item) throw new Error(`${verb.name}: no row ${JSON.stringify(req.selected)} any longer`);
+      const store = storeOf(item, row, req.selected);
+      if (!store) throw new Error(`${verb.name}: row ${JSON.stringify(req.selected)} is no stored item`);
+      b.row = row;
+      b.store = store;
     } else if (req.selected !== undefined && uses(verb, 'row')) {
       const row = await this.findRow(panel, ref, req.selected);
       if (row === undefined) throw new Error(`${verb.name}: no row ${JSON.stringify(req.selected)} any longer`);

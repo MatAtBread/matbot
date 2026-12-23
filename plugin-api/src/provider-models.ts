@@ -117,11 +117,11 @@ export async function confirmUnlistedModel(
   check:  Extract<ModelCheck, { kind: 'unlisted' }>,
   config: ProviderConfig,
   ctx:    Pick<ToolContext, 'gate'>,
-  gate:   'add-unlisted' | 'update-unlisted',
+  gate:   'provider.add-unlisted' | 'provider.update-unlisted',
   verb:   'Add' | 'Update',
 ): Promise<string | undefined> {
   const near = check.closest.length > 0 ? ` Closest: ${check.closest.join(', ')}.` : '';
-  const permit = await ctx.gate({ gate, subject: config.name, fallback: false,
+  const permit = await ctx.gate({ gate, subject: { profile: config.name }, fallback: false,
                                   label: `**"${config.model}"** is not among the ${check.count} models the endpoint lists.${near}\n\n${verb} **"${config.name}"** with it anyway?` });
   if (permit.allowed) return undefined;
   return `${refusalMessage(permit, `Using unlisted model "${config.model}"`)} The endpoint lists ${check.count} models.${near}`;

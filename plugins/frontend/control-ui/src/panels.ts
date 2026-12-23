@@ -82,10 +82,11 @@ const clearSection: SectionVerb<TypedCall<'gate_action'>>[] = [{ name: 'Clear al
 const gates: Panel<TypedCall<'gate_action'>> = {
   name: 'gates', title: 'Permissions', icon: '🛡️',
   groups: [{ list: { tool: 'gate_action', params: { action: 'list' } }, rows: 'entries',
-    by: [{ path: 'gate', verbs: clearSection }, { path: 'effect', verbs: clearSection }],
+    // Then by each part any answer's subject names (function, origin, path, caller…): the parts are each gate's own.
+    by: [{ path: 'gate', verbs: clearSection }, { path: 'effect', verbs: clearSection }, { keys: 'subject', verbs: clearSection }],
     item: { id: 'id',
       fields: [
-        { path: 'subject', as: 'label' },
+        { path: 'label', as: 'label' },
         { path: 'gate', as: 'id' },
         { path: 'effect', as: ['badge', 'color: green'], when: { op: 'eq', field: 'effect', value: 'allow' } },
         { path: 'effect', as: ['badge', 'color: red'], when: { op: 'eq', field: 'effect', value: 'deny' } },

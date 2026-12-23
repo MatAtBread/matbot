@@ -44,8 +44,8 @@ export interface Group<C extends Call = Call> {
   list:   C;
   rows:   Path;
   when?:  Cond;                   // a row is in the group only when this holds of it
-  by?:    (Path | GroupBy<C>)[];  // what the rows can be grouped by, a section per value (a date, size or
-                                  // number: ordered by, largest first); the first is the default
+  by?:    (Path | GroupBy<C> | GroupByKeys<C>)[];  // what the rows can be grouped by, a section per value (a
+                                  // date, size or number: ordered by, largest first); the first is the default
   item:   Item<C>;
 }
 
@@ -55,12 +55,36 @@ export interface GroupBy<C extends Call = Call> {
   verbs?: SectionVerb<C>[];
 }
 
+/** A grouping by each key of the object at `keys` that any row listed has, labelled with the key: for rows
+ *  whose objects differ in shape, as a permission's subject, whose parts are the gate's own. A row without
+ *  the key is in the section without one. */
+export interface GroupByKeys<C extends Call = Call> {
+  keys:   Path;
+  verbs?: SectionVerb<C>[];
+}
+
 export interface Item<C extends Call = Call> {
   id:        Path;
   fields:    Field[];
   children?: { rows: Path; item: Item<C> };
   verbs?:    Verb<C>[];  // in order of preference: a frontend may make the first the row's default
   links?:    Link[];
+  store?:    Stored;
+}
+
+/** The stored item a row is: the namespace it is in, and the path of its id there (the item's `id` when absent).
+ *  A row that says so is offered the {@link StoreVerbs} plugins add, after its own. */
+export interface Stored {
+  namespace: string;
+  id?:       Path;
+}
+
+/** Verbs for every row that is a stored item, added by the plugin that can act on any such item (sharing it, say)
+ *  rather than by each panel listing one. In them `$store.namespace` and `$store.id` are the row's {@link Stored}. */
+export interface StoreVerbs<C extends Call = Call> {
+  /** A key: one segment, no dots. A later set of a name replaces an earlier one until it is withdrawn. */
+  name:  string;
+  verbs: Verb<C>[];
 }
 
 // `session` is a session id, which a frontend shows as its conversation; a verb opens one with `do: { session }`.
@@ -102,10 +126,21 @@ export interface SectionVerb<C extends Call = Call> extends Omit<Verb<C>, 'do'> 
   do: C | string | OpenSession | OpenFile | Each;
 }
 
+// An input whose choices are none cannot be answered, so its verb is not offered.
 export interface Input {
   prompt:   string;
-  choices?: string[] | { panel: string };
+  choices?: string[] | { panel: string } | CallChoices;
   default?: string;
+}
+
+/** Choices a tool lists: the list at `rows` in its result, and in each entry the paths of the value and of the text
+ *  shown for it (the value's when absent). Its params may use the verb's placeholders but `$input`. A call that
+ *  fails lists none. */
+export interface CallChoices {
+  call:  Call;
+  rows:  Path;
+  value: Path;
+  text?: Path;
 }
 
 export interface Link {
@@ -125,7 +160,8 @@ export interface FieldView { kind: FieldKind; styles: FieldStyle[]; value: strin
 
 export interface InputView { prompt: string; choices?: { value: string; text: string }[]; default?: string }
 
-/** A verb whose tool is registered. `ref` is its place in the description: give it back to `run`. `opens`: what
+/** A verb whose tool is registered. `ref` is its place in the description, or for a {@link StoreVerbs} verb the
+ *  item's place then `store.<name>.<index>`: give it back to `run`. `opens`: what
  *  running it opens, changing nothing a description shows; a frontend that cannot open that leaves it out. */
 export interface VerbView { ref: string; name: string; icon?: string; opens?: 'url' | 'session' | 'file'; input?: Record<string, InputView> }
 
@@ -211,6 +247,9 @@ export interface FrontendControlUI {
   register(panel: Panel): Registration;
   list(): Panel[];
   get(name: string): Panel | undefined;
+  /** Add verbs to every row that is a stored item. Refuses a set whose structure is wrong, naming every problem. */
+  addStoreVerbs(set: StoreVerbs): Registration;
+  storeVerbs(): StoreVerbs[];
   /** What an author runs: the structure, and each call against the live tool types when they are loaded. */
   check(panel: unknown): Promise<CheckReport>;
   /** The names of the hidden panels, registered now or not. Read from this plugin's settings each time, so

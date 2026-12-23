@@ -243,8 +243,8 @@ export async function* addPlugin(configPath: string, specifier: string, ctx: Too
       `${remotePlan !== undefined ? ' into its cache directory' : ''}:\n${toInstall.packages.map(p => `- ${p}`).join('\n')}`
     : '';
   const confirmed = await ctx.gate({
-    gate:     'add',
-    subject:  specifier,
+    gate:     'plugin.add',
+    subject:  { specifier },
     fallback: false,
     label:    `Install plugin **"${specifier}"**?${description !== undefined ? `\n_${description}_` : ''}${deps}`,
   });

@@ -251,3 +251,31 @@ declare module './tools.js' {
     provider: ProviderToolContract;
   }
 }
+
+// Declared here rather than by either implementation, for the reason the contracts are: node's `plugin` and
+// `provider` tools and the browser's raise the same gates, and one policy answers both.
+declare module './permission.js' {
+  interface PermissionGates {
+    /** Install a plugin, by the specifier as typed. */
+    'plugin.add':                { specifier: string };
+    /** Load a configured plugin that is not loaded. */
+    'plugin.load':               { plugin: string };
+    /** Load a plugin's changed code in place of what was approved. */
+    'plugin.reload':             { plugin: string };
+    'plugin.remove':             { plugin: string };
+    /** Install the dependencies a refreshed remote plugin now declares. */
+    'plugin.provision-deps':     { specifier: string };
+    /** Uninstall the npm package adding a plugin installed. */
+    'plugin.npm-uninstall':      { package: string };
+    /** Delete what adding a plugin provisioned, in this directory. */
+    'plugin.remove-provisioned': { directory: string };
+    'provider.add':              { profile: string };
+    'provider.add-unverified':   { profile: string };
+    'provider.add-unlisted':     { profile: string };
+    'provider.update':           { profile: string };
+    'provider.update-unverified':{ profile: string };
+    'provider.update-unlisted':  { profile: string };
+    'provider.remove':           { profile: string };
+    'provider.alias':            { profile: string };
+  }
+}

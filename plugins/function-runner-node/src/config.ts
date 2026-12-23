@@ -83,6 +83,10 @@ declare module '@matatbread/matbot-plugin-api' {
       | ToolContract<RunnerConfig, { action: 'set'; timeoutMs?: number | null; memoryMb?: number | null }>
       | ToolContract<RunnerConfig, { action: 'clear' }>;
   }
+  interface PermissionGates {
+    /** Change this runner's bounds: `setting` the one changed, absent for a change to several. */
+    'function_runner_config.set': { setting?: string };
+  }
 }
 
 /** Prose for the gate: a subject is a key and keys make terrible questions. */
@@ -163,12 +167,13 @@ export function createRunnerConfigTool(
 
           const keys = [...changes.keys()];
           // One question, about exactly what changes: a standing answer for one key does not cover both.
-          const subject = keys.length === 1 ? keys[0]! : '*';
+          const one = keys.length === 1 ? keys[0]! : undefined;
           const permit = await ctx.gate({
-            gate: 'set', subject, label: labelFor(await current(), keys), fallback: false,
+            gate: 'function_runner_config.set', subject: one !== undefined ? { setting: one } : {},
+            label: labelFor(await current(), keys), fallback: false,
             standing: [
-              ...(keys.length === 1 ? [{ subject, label: `changing \`${subject}\`` }] : []),
-              { subject: '*', label: 'changing this runner\'s settings' },
+              ...(one !== undefined ? [{ subject: { setting: one }, label: `changing \`${one}\`` }] : []),
+              { subject: {}, label: 'changing this runner\'s settings' },
             ],
           });
           if (!permit.allowed) {

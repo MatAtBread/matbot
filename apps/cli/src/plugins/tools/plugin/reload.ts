@@ -49,7 +49,7 @@ export async function* reloadPlugin(configPath: string, specifier: string, refre
   // (changed code was asked about above). But if nothing was unloaded, "reload" is really a first-time
   // load of code they haven't consented to, so gate it with the same confirmation as add/remove.
   if (!wasLoaded) {
-    const permit = await ctx.gate({ gate: 'load', subject: entry, fallback: false,
+    const permit = await ctx.gate({ gate: 'plugin.load', subject: { plugin: entry }, fallback: false,
                                     label: `Plugin **"${entry}"** is not currently loaded — load it now?` });
     if (!permit.allowed) {
       yield { type: 'result', value: { message: refusalMessage(permit) } };
@@ -171,8 +171,8 @@ async function* provisionRemoteDependencies(
   }
 
   const offer = await ctx.gate({
-    gate:     'provision-deps',
-    subject:  specifier,
+    gate:     'plugin.provision-deps',
+    subject:  { specifier },
     fallback: false,
     label:
       `**"${specifier}"** now declares dependencies its cached copy does not have. Install ` +
@@ -207,8 +207,8 @@ async function approveNewCode(ctx: ToolContext, entry: string, now: Promise<stri
   const [was, is] = await Promise.all([before, now]);
   if (was !== undefined && was === is) return undefined;
   return ctx.gate({
-    gate: 'reload', subject: entry, fallback: false,
+    gate: 'plugin.reload', subject: { plugin: entry }, fallback: false,
     label: `The code of plugin **"${entry}"** has changed since it was loaded. Load the new code? It runs with matbot's full access.`,
-    standing: [{ subject: entry, label: `reloading "${entry}" when its code has changed` }],
+    standing: [{ subject: { plugin: entry }, label: `reloading "${entry}" when its code has changed` }],
   });
 }

@@ -1,23 +1,48 @@
 import * as path from 'node:path';
-import { refusalMessage } from '@matatbread/matbot-plugin-api';
-import type { ImportCaller, PermissionDecision, PermissionRequest, PermissionSnapshot } from '@matatbread/matbot-plugin-api';
+import { describeSubject, refusalMessage } from '@matatbread/matbot-plugin-api';
+import type { GateParts, ImportCaller, PermissionDecision, PermissionRequest, PermissionRequestFor, PermissionSnapshot } from '@matatbread/matbot-plugin-api';
 import { caseInsensitiveAt, directoryOf, realResolve, refusal, type Access } from './paths.js';
 
+declare module '@matatbread/matbot-plugin-api' {
+  // Asked through function-tools' caller, so under its `tool_function` namespace: `function` is the body's (left
+  // out of a standing answer for ANY function), `path` a realpath, nesting at the platform's separator.
+  interface PermissionGates {
+    'tool_function.fs-read':   { function: string; path: string };
+    'tool_function.fs-write':  { function: string; path: string };
+    'tool_function.fs-access': { function: string; path: string };
+  }
+}
+
+/** The gates whose stored answers this plugin rewrites from the strings they were before subjects had parts:
+ *  `<function> <path>`, where `*` was any function and `#execute` a one-off body, kept as they are. A function
+ *  was named `<name>@<digest>` of one version's text, and which version's grants today's function should keep
+ *  is function-tools' to know, not this plugin's — so those are dropped, and asked about again. */
+export const LEGACY_SUBJECTS: Readonly<Record<string, (legacy: string) => GateParts | undefined>> = Object.fromEntries(
+  (['read', 'write', 'access'] as const).map(a => [`tool_function.fs-${a}`, (legacy: string): GateParts | undefined => {
+    const space = legacy.indexOf(' ');
+    if (space <= 0) return undefined;
+    const fn = legacy.slice(0, space), real = legacy.slice(space + 1);
+    return fn === '*' ? { path: real } : fn.includes('@') ? undefined : { function: fn, path: real };
+  }]),
+);
+
 /**
- * The question a path is put as. Gate `fs-read` or `fs-write` (qualified by the consumer as
- * `tool_function.fs-read`), subject `<function> <realpath>` — the same shape as the import gate's, so one
+ * The question a path is put as. Gate `tool_function.fs-read`, `-write` or `-access` (function-tools' gates,
+ * asked through its caller), subject `{ function, path }` — the same shape as the import gate's, so one
  * policy files and reports both.
  *
- * Standing answers, narrowest first: this path, this path for ANY function, everything in its directory,
- * and that directory for any function. The file for any function is what excludes one file from a directory
- * granted (`deny:tool_function.fs-read`: `* /home/me/project/.env` inside `* /home/me/project/`), and it
- * comes before the function's own directory so that, at the same depth, the file is the narrower answer.
- * Subjects are a hierarchy at `path.sep` (`PermissionRequest.separators`), so a directory
+ * Standing answers offered, narrowest first: this path, this path for ANY function (`function` left out),
+ * everything in its directory, and that directory for any function. A DIRECTORY is named with its trailing
+ * separator, as the directory and everything in it: an answer for "anything in /x/" is the one a user gives
+ * expecting `readdir('/x')` to be covered, and a denial of a subtree must refuse listing it too. So a
+ * directory is offered only as itself, for this function and for any. The file for any function is what
+ * excludes one file from a directory granted (`deny:tool_function.fs-read`: `{ path: '/home/me/project/.env' }`
+ * inside `{ path: '/home/me/project/' }`). Paths are a hierarchy at `path.sep` (`hierarchy`), so a directory
  * answer covers everything below it, whatever directory a later request is in. A body reaching ABOVE a
  * granted directory is asked again. The realpath keeps that sound: a symlink inside a granted tree that
- * points out of it is asked about at its target. The `*` form is also how an installation configures a
+ * points out of it is asked about at its target. Leaving `function` out is also how an installation configures a
  * directory for every function, allow or deny, under `default_settings:`
- * (`'tool_function.fs-read': { '*': ['* /home/me/project/'] }`, `'deny:tool_function.fs-read': { '*': ['* /home/me/.ssh/'] }`).
+ * (`'tool_function.fs-read': { '*': [{ path: '/home/me/project/' }] }`, `'deny:tool_function.fs-read': { '*': [{ path: '/home/me/.ssh/' }] }`).
  * The most specific answer wins, so a configured deny carves a subtree out of a broader grant, and an allow
  * of one directory reopens it inside a broader deny. "For this session" is how a piece of work reaches a
  * directory without granting it for ever.
@@ -29,32 +54,43 @@ export const DENIED: Readonly<Record<Access, string>> = {
   read: 'which may not be read', write: 'which may not be written to', access: 'whose permissions, owner and timestamps may not be changed',
 };
 
-export function fsRequest(caller: Pick<ImportCaller, 'fn' | 'who'>, access: Access, op: string, real: string): PermissionRequest {
+export function fsRequest(caller: Pick<ImportCaller, 'fn' | 'who'>, access: Access, op: string, real: string): PermissionRequestFor<`tool_function.fs-${Access}`> {
   const dir  = directoryOf(real);
   const verb = VERB[access];
   const { fn, who } = caller;
-  // A subject ending at the separator covers everything below it, so an answer for the root — even for
-  // "this path", `/` itself — would be an answer for every path: path gating switched off, from a prompt
-  // about one file. That is removing this plugin, and is said so rather than offered.
+  const label = `Allow ${who} to ${verb} **${real}** (\`fs.${op}\`)?` +
+                (access === 'write' ? ' Writing includes creating, changing and deleting.' : '');
+  if (dir === real + path.sep) {
+    return {
+      gate:     `tool_function.fs-${access}`,
+      subject:  { function: fn, path: dir },
+      label,
+      fallback: false,
+      standing: [
+        { subject: { function: fn, path: dir }, label: `${who} to ${verb} ${dir} and anything in it` },
+        { subject: { path: dir },               label: `ANY function to ${verb} ${dir} and anything in it` },
+      ],
+      hierarchy: { part: 'path', separators: [path.sep] },
+    };
+  }
+  // A subject ending at the separator covers everything below it, so an answer for the root would be an
+  // answer for every path: path gating switched off, from a prompt about one file. That is removing this
+  // plugin, and is said so rather than offered.
   const atRoot = dir === path.parse(real).root;
-  // A directory's own subject reaches nothing in it, so it says so: "read /home/me" reads as the files in it,
-  // and an answer given for the walk of a tree would otherwise allow only the listing of its top.
-  const itself = dir === real + path.sep ? `the directory ${real} itself, not anything in it` : real;
   return {
-    gate:     `fs-${access}`,
-    subject:  `${fn} ${real}`,
-    label:    `Allow ${who} to ${verb} **${real}** (\`fs.${op}\`)?` +
-              (access === 'write' ? ' Writing includes creating, changing and deleting.' : ''),
+    gate:     `tool_function.fs-${access}`,
+    subject:  { function: fn, path: real },
+    label,
     fallback: false,
     standing: [
-      { subject: `${fn} ${real}`, label: `${who} to ${verb} ${itself}` },
-      { subject: `* ${real}`,     label: `ANY function to ${verb} ${itself}` },
+      { subject: { function: fn, path: real }, label: `${who} to ${verb} ${real}` },
+      { subject: { path: real },               label: `ANY function to ${verb} ${real}` },
       ...(atRoot ? [] : [
-        { subject: `${fn} ${dir}`,  label: `${who} to ${verb} anything in ${dir}` },
-        { subject: `* ${dir}`,      label: `ANY function to ${verb} anything in ${dir}` },
+        { subject: { function: fn, path: dir }, label: `${who} to ${verb} anything in ${dir}` },
+        { subject: { path: dir },               label: `ANY function to ${verb} anything in ${dir}` },
       ]),
     ],
-    separators: [path.sep],
+    hierarchy: { part: 'path', separators: [path.sep] },
   };
 }
 
@@ -90,7 +126,7 @@ export function decisionsFor(caller: ImportCaller): Promise<Decisions> {
   return got;
 }
 
-const keyOf = (req: PermissionRequest): string => `${req.gate}\0${req.subject}`;
+const keyOf = (req: PermissionRequest): string => `${req.gate}\0${describeSubject(req.subject)}`;
 
 /**
  * On a volume that ignores case, a standing DENIAL of the path spelled in lower case. A subject is the name

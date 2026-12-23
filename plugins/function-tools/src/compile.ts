@@ -2,7 +2,7 @@ import { FUNCTION_MEMORY, FUNCTION_TIMEOUT, importableByName, makeToolBox, refus
 import { DefinitionError, stripLeadingTrivia } from './signature.js';
 import { gatedNetwork, type Asker } from './network.js';
 import { gatedSecretWriter } from './secrets.js';
-import type { MatbotMachine, ComposedCallContext, FunctionCall, FunctionRunSettings, FunctionRunner, ImportCaller, PermissionRequest, ToolContext, ToolEvent } from '@matatbread/matbot-plugin-api';
+import type { MatbotMachine, ComposedCallContext, FunctionCall, FunctionRunSettings, FunctionRunner, ImportCaller, PermissionRequest, PermissionRequestFor, ToolContext, ToolEvent } from '@matatbread/matbot-plugin-api';
 
 /** The invocation's own part first — the gated loader and the settings read for it, which are the
  *  runner's to wire, not bindings the body names — then the ambient values a body has in scope, then its
@@ -179,10 +179,10 @@ export function compileUnder(
  * answer there covers every one-off body, which the label says outright rather than implying narrowness
  * it cannot deliver.
  *
- * A defined function is named by name AND version ({@link versionedSubject}), so redefining it — the one
- * door the model controls — asks again rather than inheriting what the reviewed version was granted. The
- * cost is a question per attempt while a model iterates on a body; the grant that spans versions is the
- * user's to give, as the "any function" standing answer.
+ * A defined function is named by its name, and redefining it — the one door the model controls — does not
+ * inherit what the reviewed version was granted unless the user permits that edit to keep them (`Grants`):
+ * otherwise its grants are forgotten, so the new text is asked about afresh. The grant that spans every
+ * function is the user's to give, as the "any function" standing answer.
  *
  * Only a builtin or an installed package is ever asked about ({@link importableByName}): a path or a URL
  * is refused without a prompt, because downloading or placing code is a plugin install's job, not a
@@ -201,10 +201,10 @@ function gatedImport(machine: MatbotMachine, ctx: ToolContext, asker: Asker): Im
   const caller: ImportCaller = {
     fn:  asker.fn,
     who: asker.who,
-    gate: req => ctx.gate({ ...req, namespace: asker.namespace }),
+    gate: req => ctx.gate(req),
     snapshot: async () => {
       const snapshot = await ctx.gateSnapshot();
-      return req => snapshot({ ...req, namespace: asker.namespace });
+      return req => snapshot(req as PermissionRequest);
     },
   };
   return async (written: string, options?: ImportCallOptions): Promise<unknown> => {
@@ -275,20 +275,21 @@ async function decide(ctx: ToolContext, asker: Asker, spec: string): Promise<voi
  *
  * Asked under `tool_function`, not the function's own name: that name is the MODEL's, so a gate qualified
  * by it would mint a fresh id per definition, and a standing answer for "any function" filed under one
- * would never be read by another. Which function asked lives in the subject instead. Specifiers nest at
- * `:` (`node:` holds every builtin) and `/` (`node:fs/` holds its submodules), so a standing answer
- * ending at either covers what lies beneath it, configured ones included (`* node:`).
+ * would never be read by another. Which function asked is the subject's `function` part instead. Modules
+ * nest at `:` (`node:` holds every builtin) and `/` (`node:fs/` holds its submodules), so a standing answer
+ * ending at either covers what lies beneath it, configured ones included (`{ module: 'node:' }`).
  */
-function importRequest({ namespace, fn, who }: Asker, spec: string): PermissionRequest & { namespace: string } {
+function importRequest({ fn, who }: Asker, spec: string): PermissionRequestFor<'tool_function.import'> {
   const label = spec.startsWith('node:')
     ? `Allow ${who} to import **${spec}**? It gets whatever that module can do, with matbot's full access.`
     : `Allow ${who} to import **${spec}** and everything it imports? Imported code runs with matbot's full access, not the function's.`;
-  return { namespace, gate: 'import', subject: `${fn} ${spec}`, label, fallback: false,
-           standing: standingAnswers(fn, who, spec), separators: [':', '/'] };
+  return { gate: 'tool_function.import', subject: { function: fn, module: spec }, label, fallback: false,
+           standing: standingAnswers(fn, who, spec), hierarchy: { part: 'module', separators: [':', '/'] } };
 }
 
-/** Who a check is for: a defined function, or an `execute` body (`undefined`). */
-export type CheckSubject = { tool: string; compiled: string; resolve?: (versioned: string) => Promise<string> } | undefined;
+/** Who a check is for: a defined function — `grantedAs` the name its grants are filed under, where that is not
+ *  its own (a session function's) — or an `execute` body (`undefined`). */
+export type CheckSubject = { tool: string; grantedAs?: string } | undefined;
 
 /**
  * For {@link ToolCheckOptions.importRefused}: whether the gate in force REFUSES an import outright for
@@ -302,14 +303,13 @@ export type CheckSubject = { tool: string; compiled: string; resolve?: (versione
  * `undefined` where no runner routes a body's imports: then nothing reaches the gate, and a refusal the
  * check reported would be one nothing enforces.
  *
- * A redefinition is asked about under its NEW version, which the lineage links only once the edit is
- * permitted, after the check — so at define time a grant or denial for that function's earlier versions
- * is not consulted, only the ones for every function. The call, which is authoritative, sees both.
+ * A redefinition is checked against the grants its NAME holds now; whether the edit keeps them is asked
+ * after the check, and the call, which is authoritative, sees what was decided.
  */
 export async function importRefusal(machine: MatbotMachine, ctx: ToolContext, subjects: readonly CheckSubject[]): Promise<((spec: string) => boolean) | undefined> {
   const runner = machine.FunctionRunner;
   if (runner === undefined) return undefined;
-  const askers = await Promise.all(subjects.map(askerFor));
+  const askers = subjects.map(askerFor);
   const snapshot = await ctx.gateSnapshot();
   return spec => {
     const canonical = runner.canonicalImport?.(spec) ?? spec;
@@ -321,27 +321,14 @@ export async function importRefusal(machine: MatbotMachine, ctx: ToolContext, su
 }
 
 /**
- * Who is asking, for every gate a body reaches. The subject is `<name>@<version>`, the version a digest of
- * the text that was COMPILED — computed here, from what this layer holds, never from anything the body
- * reports about itself (`Function.prototype.toString` is the body's to override). So any change to a
- * definition, by any route, is a different subject. `@` cannot appear in a function name.
- *
- * `resolve` maps that subject to the one its grants are filed under: the first version of the lineage it
- * descends from by edits the user permitted to keep them (see `Lineage`), else itself. An `execute` body
- * keeps its fixed `#execute`: it has no identity to version, and its label already says a standing answer
- * covers every one-off body.
+ * Who is asking, for every gate a body reaches: the subject's `function` part is the function's NAME, which
+ * keeps its grants across a redefinition only where the user permitted that edit to (`Grants`). An `execute`
+ * body keeps its fixed `#execute`: it has no name, and its label already says a standing answer covers every
+ * one-off body.
  */
-async function askerFor(label: CheckSubject): Promise<Asker> {
-  if (label === undefined) return { namespace: TOOL_NAME, fn: EXECUTE_SUBJECT, who: 'a one-off function body' };
-  const versioned = await versionedSubject(label.tool, label.compiled);
-  return { namespace: TOOL_NAME, fn: label.resolve !== undefined ? await label.resolve(versioned) : versioned, who: `function "${label.tool}"` };
-}
-
-/** `<name>@<version>`: the version is the first 128 bits of the SHA-256 of `compiled`, enough that no body
- *  can be searched for that collides with an approved one. */
-export async function versionedSubject(name: string, compiled: string): Promise<string> {
-  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(compiled)));
-  return `${name}@${[...digest.subarray(0, 16)].map(b => b.toString(16).padStart(2, '0')).join('')}`;
+function askerFor(label: CheckSubject): Asker {
+  if (label === undefined) return { fn: EXECUTE_SUBJECT, who: 'a one-off function body' };
+  return { fn: label.grantedAs ?? label.tool, who: `function "${label.tool}"` };
 }
 
 /** The function part of a subject for an `execute` body, which has no name of its own. Not a bare
@@ -354,7 +341,7 @@ export const EXECUTE_SUBJECT = '#execute';
  * under its directory, any builtin (for a `node:` one), then the module across every function.
  *
  * Each carries its own prose. A subject is a KEY — stable, unambiguous, and parsed by nobody — and keys
- * make terrible questions: `#execute node:fs/` is correct and unreadable. Only here is it known that `#`
+ * make terrible questions: `{ function: '#execute', module: 'node:fs/' }` is correct and unreadable. Only here is it known that `#`
  * means "a one-off body", that `node:` means "any builtin" and that a trailing slash means "anything
  * under"; a policy rendering the raw subject can only ever show the key.
  *
@@ -368,19 +355,19 @@ export const EXECUTE_SUBJECT = '#execute';
  * and, for a policy, the gate-wide standing answer — both installation authoring, which belongs in yaml
  * rather than in an answer to a prompt.
  */
-function standingAnswers(fnName: string, who: string, spec: string): { subject: string; label: string }[] {
+function standingAnswers(fnName: string, who: string, spec: string): { subject: { function?: string; module: string }; label: string }[] {
   // Only for a SUBPATH, cut at its last `/`. A scoped package's root has a `/` of its own, and cutting
   // `@aws-sdk/client-s3` there offered every package in the `@aws-sdk` scope as "anything under".
   const root = spec.split('/', spec.startsWith('@') ? 2 : 1).join('/');
   const dir = spec !== root ? spec.slice(0, spec.lastIndexOf('/') + 1) : undefined;
-  const out = [{ subject: `${fnName} ${spec}`, label: `${who} to import ${spec}` }];
+  const out: { subject: { function?: string; module: string }; label: string }[] = [{ subject: { function: fnName, module: spec }, label: `${who} to import ${spec}` }];
   if (dir !== undefined) {
-    out.push({ subject: `${fnName} ${dir}`, label: `${who} to import anything under ${dir}` });
+    out.push({ subject: { function: fnName, module: dir }, label: `${who} to import anything under ${dir}` });
   }
   if (spec.startsWith('node:')) {
-    out.push({ subject: `${fnName} node:`, label: `${who} to import any node builtin` });
+    out.push({ subject: { function: fnName, module: 'node:' }, label: `${who} to import any node builtin` });
   }
-  out.push({ subject: `* ${spec}`, label: `ANY function to import ${spec}` });
+  out.push({ subject: { module: spec }, label: `ANY function to import ${spec}` });
   return out;
 }
 
@@ -389,7 +376,7 @@ export async function* runFunction(
   ctx:       ToolContext,
   fn:        CompiledFn,
   argValues: unknown[],
-  label?:    { tool: string; source: string; compiled?: string; gateSubject?: string; resolve?: (versioned: string) => Promise<string> },
+  label?:    { tool: string; source: string; compiled?: string; gateSubject?: string; grantedAs?: string },
 ): AsyncIterable<ToolEvent> {
   const queue: ToolEvent[] = [];
   let wake: (() => void) | null = null;
@@ -408,8 +395,8 @@ export async function* runFunction(
   const signal = AbortSignal.any([ctx.signal, lifetime.signal]);
   const gated = refusingOnceStopped(ctx, signal);
   // `gateSubject` marks an `execute` body, whose label is prose ("tool_function execute"), not a name.
-  const asker = await askerFor(label === undefined || label.gateSubject !== undefined ? undefined
-                               : { tool: label.tool, compiled: label.compiled ?? label.source, ...(label.resolve !== undefined ? { resolve: label.resolve } : {}) });
+  const asker = askerFor(label === undefined || label.gateSubject !== undefined ? undefined
+                         : { tool: label.tool, ...(label.grantedAs !== undefined ? { grantedAs: label.grantedAs } : {}) });
   // Every value the body stores is redacted from what leaves this call from then on: its events, its result
   // and its error.
   const secrets = gatedSecretWriter(gated, asker, `${label?.source ?? ''}\n${label?.compiled ?? ''}`);
@@ -424,6 +411,11 @@ export async function* runFunction(
     // Without this a body's `tool.session_action({ action: 'append' })` on an ephemeral run reaches the
     // machine's appender, not the run's: past the run's own idea of where its reports go.
     ...(ctx.appender  !== undefined ? { appender:  ctx.appender  } : {}),
+    // So what the body calls knows this function is the one asking (PermissionContext.callers): its gates may
+    // then be answered for this function alone.
+    ...(ctx.callStack !== undefined ? { callStack: ctx.callStack } : {}),
+    // So a "for this turn" answer given to what the body calls holds for the rest of the turn.
+    ...(ctx.turn      !== undefined ? { turn:      ctx.turn      } : {}),
   }, {
     onEvent: emit,
     // The runner's, read once for this call: its tool calls are host code acting for the body, which a

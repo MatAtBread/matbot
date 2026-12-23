@@ -1,9 +1,9 @@
 import { refusalMessage } from '@matatbread/matbot-plugin-api';
 import type { ToolContext } from '@matatbread/matbot-plugin-api';
 
-/** Who is asking, as {@link gatedNetwork} words and files it: the gate's namespace, the function's part of
- *  the subject, and the function as prose. */
-export interface Asker { namespace: string; fn: string; who: string }
+/** Who is asking, as {@link gatedNetwork} words and files it: the subject's `function` part, and the function
+ *  as prose. */
+export interface Asker { fn: string; who: string }
 
 const NETWORK = new Set(['http:', 'https:', 'ws:', 'wss:']);
 
@@ -37,13 +37,13 @@ export function gatedNetwork(ctx: ToolContext, asker: Asker): { admit: (url: str
   };
 }
 
-async function decide(ctx: ToolContext, { namespace, fn, who }: Asker, origin: string): Promise<void> {
+async function decide(ctx: ToolContext, { fn, who }: Asker, origin: string): Promise<void> {
   const permit = await ctx.gate({
-    namespace, gate: 'connect', subject: `${fn} ${origin}`, fallback: false,
+    gate: 'tool_function.connect', subject: { function: fn, origin }, fallback: false,
     label: `Allow ${who} to connect to **${origin}**? It can send there anything it can read.`,
     standing: [
-      { subject: `${fn} ${origin}`, label: `${who} to connect to ${origin}` },
-      { subject: `* ${origin}`,     label: `ANY function to connect to ${origin}` },
+      { subject: { function: fn, origin }, label: `${who} to connect to ${origin}` },
+      { subject: { origin },               label: `ANY function to connect to ${origin}` },
     ],
   });
   if (!permit.allowed) throw new Error(refusalMessage(permit, `Connecting to ${origin}`));

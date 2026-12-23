@@ -12,7 +12,7 @@ export const filesPanel: Panel<TypedCall> = {
   refresh: ['files'],
   groups: [{ list: { tool: 'workspace_action', params: { action: 'list' } }, rows: '',
     by: ['mimeType', { path: 'sessionId', verbs: [openSection, { name: 'Delete all', icon: '×', do: { each: 'Delete' } }] }, 'createdAt', 'size'],
-    item: { id: 'name',
+    item: { id: 'name', store: { namespace: 'files' },
       fields: [
         { path: 'name', as: 'label' },
         { path: 'size', as: 'size', title: 'size' },

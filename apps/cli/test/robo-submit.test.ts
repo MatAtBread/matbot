@@ -151,9 +151,9 @@ function runnerWith(session: Session, allow: boolean) {
       return (async function* () { yield { type: 'text-delta', delta: 'answered' }; yield { type: 'done' }; })();
     },
   };
-  const asked: Array<{ gate: string; subject: string; prompt: boolean }> = [];
+  const asked: Array<{ gate: string; subject: Record<string, string>; prompt: boolean }> = [];
   const gate = {
-    decide: async (req: { gate: string; subject: string }, ask: PromptFn | undefined) => {
+    decide: async (req: { gate: string; subject: Record<string, string> }, ask: PromptFn | undefined) => {
       asked.push({ gate: req.gate, subject: req.subject, prompt: ask !== undefined });
       return { allowed: allow, source: 'user' };
     },
@@ -196,7 +196,7 @@ test(`past ${UNATTENDED_ROBO_SUBMITS} in a row a person is asked whether to cont
 
   const allowed = runnerWith(structuredClone(session), true);
   await allowed.submit('again');
-  assert.deepEqual(allowed.asked, [{ gate: 'tools.robo-submit', subject: session.id, prompt: true }]);
+  assert.deepEqual(allowed.asked, [{ gate: 'tools.robo-submit', subject: { session: session.id }, prompt: true }]);
   assert.equal(allowed.docs.get(session.id)!.messages.length, session.messages.length + 2, 'continued');
 
   const refused = runnerWith(structuredClone(session), false);

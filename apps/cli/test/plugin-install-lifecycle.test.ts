@@ -53,10 +53,12 @@ function run(configPath: string, load: Load, allow: (gate: string) => boolean = 
   const labels: string[] = [];
   const ctx = {
     callId: 't', signal: new AbortController().signal, prompt: async () => undefined,
-    gate: async (req: { gate: string; subject: string; label: string }) => {
-      asked.push(`${req.gate} ${req.subject}`);
+    // Recorded as `<gate suffix> <its one part>`: every plugin gate names one thing.
+    gate: async (req: { gate: string; subject: Record<string, string>; label: string }) => {
+      const suffix = req.gate.slice(req.gate.indexOf('.') + 1);
+      asked.push(`${suffix} ${Object.values(req.subject).join(' ')}`);
       labels.push(req.label);
-      return { allowed: allow(req.gate), source: 'user' };
+      return { allowed: allow(suffix), source: 'user' };
     },
     loadPlugin: load, unloadPlugin: async () => true,
   } as unknown as ToolContext;

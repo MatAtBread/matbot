@@ -20,7 +20,7 @@ export async function* removePlugin(configPath: string, specifier: string, ctx: 
   }
 
   // Same security rationale as add: out-of-band prompt, not a confirmable parameter.
-  const permit = await ctx.gate({ gate: 'remove', subject: entry, fallback: false,
+  const permit = await ctx.gate({ gate: 'plugin.remove', subject: { plugin: entry }, fallback: false,
                                   label: `Remove plugin **"${entry}"**?` });
   if (!permit.allowed) {
     yield { type: 'result', value: { message: refusalMessage(permit) } };
@@ -63,7 +63,7 @@ export async function* removePlugin(configPath: string, specifier: string, ctx: 
   // created. Whether the project declares the package now is no evidence of who put it there: read that
   // way, `remove` offered to uninstall a project's own peer dependency.
   if (record?.dependency !== undefined) {
-    const offer = await ctx.gate({ gate: 'npm-uninstall', subject: record.dependency, fallback: false,
+    const offer = await ctx.gate({ gate: 'plugin.npm-uninstall', subject: { package: record.dependency }, fallback: false,
                                    label: `Also uninstall the npm package **"${record.dependency}"** that adding the plugin installed?` });
     if (offer.allowed) {
       try {
@@ -82,7 +82,7 @@ export async function* removePlugin(configPath: string, specifier: string, ctx: 
     const what = [record.provisioned.nodeModules ? 'node_modules' : '', record.provisioned.lockfile ? 'package-lock.json' : '']
       .filter(Boolean).join(' and ');
     if (what !== '') {
-      const offer = await ctx.gate({ gate: 'remove-provisioned', subject: record.provisioned.dir, fallback: false,
+      const offer = await ctx.gate({ gate: 'plugin.remove-provisioned', subject: { directory: record.provisioned.dir }, fallback: false,
                                      label: `Also delete the ${what} that adding the plugin created in **${record.provisioned.dir}**?` });
       if (offer.allowed) {
         const removed = await removeProvisioned(record.provisioned);

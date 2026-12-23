@@ -725,6 +725,9 @@ importers:
 
   plugins/storage/profiles:
     dependencies:
+      '@matatbread/matbot-control-ui-types':
+        specifier: workspace:^
+        version: link:../../frontend/control-ui-types
       '@matatbread/matbot-storage-filesystem':
         specifier: workspace:^
         version: link:../filesystem

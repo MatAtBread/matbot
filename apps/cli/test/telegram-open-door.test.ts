@@ -19,7 +19,7 @@ async function open(decide: (req: PermissionRequest) => PermissionDecision): Pro
 test('opening the door asks, and refuses with nobody to ask', async () => {
   const no = await open(() => refused('fallback'));
   assert.equal(no.events[0]?.type, 'error');
-  assert.deepEqual(no.asked.map(r => [r.gate, r.subject, r.fallback]), [['open', 'join', false]]);
+  assert.deepEqual(no.asked.map(r => [r.gate, r.subject, r.fallback]), [['telegram_open_door.open', { door: 'join' }, false]]);
 
   const yes = await open(() => permitted('user'));
   assert.equal(yes.events[0]?.type, 'result');

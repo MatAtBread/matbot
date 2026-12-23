@@ -4,8 +4,8 @@ import { join } from 'node:path';
 import { HookRegistry } from '@matatbread/matbot-core';
 import type { MatbotMachine, Tool, ToolTypeIndex } from '@matatbread/matbot-core';
 import { createToolTypesPlugin } from '@matatbread/matbot-tool-types';
-import { plugin, checkStructure, bindParams, bindPrompt, holds, PanelError } from '@matatbread/matbot-control-ui';
-import type { FrontendControlUI, Panel, PanelView } from '@matatbread/matbot-control-ui';
+import { plugin, checkStructure, checkStoreVerbs, bindParams, bindPrompt, holds, PanelError } from '@matatbread/matbot-control-ui';
+import type { FrontendControlUI, Panel, PanelView, StoreVerbs } from '@matatbread/matbot-control-ui';
 import { triggersPanel } from '@matatbread/matbot-triggers';
 import { filesPanel, plugin as workspacePlugin } from '@matatbread/matbot-tool-workspace';
 import { mediaPanel, plugin as mediaPlugin } from '@matatbread/matbot-media-query';
@@ -303,6 +303,57 @@ test('control-ui: a grouping\'s verbs act on each section: by its key, its rows,
   assert.match(String(err.message ?? err), /no "key"/);
 });
 
+test('control-ui: a keys grouping offers one per key the rows have, and its section verbs find the same sections', async () => {
+  const { m, reg } = machine({ Vault: {} });
+  await plugin.setup!(m);
+  const ui = (m as unknown as { FrontendControlUI: FrontendControlUI }).FrontendControlUI;
+  const tool = (name: string, run: (p: Record<string, unknown>) => unknown): void => reg.set(name, {
+    name, description: '', inputSchema: { type: 'object' },
+    executor: { async *execute(p) { yield { type: 'result', value: run(p as Record<string, unknown>) }; } },
+  });
+  const entries = [
+    { id: 'a', gate: 'connect', subject: { function: 'f', origin: 'https://x' } },
+    { id: 'b', gate: 'connect', subject: { function: 'g', origin: 'https://x' } },
+    { id: 'c', gate: 'read',    subject: { path: '/tmp/', 'a.b': 1 } },
+    { id: 'd', gate: 'read',    subject: {} },
+  ];
+  tool('things', () => ({ entries }));
+  tool('bulk', p => ({ said: `${(p.ids as string[]).join(',')} in ${String(p.key)}` }));
+  const verbs = [{ name: 'Bulk', do: { tool: 'bulk', params: { ids: '$rows', key: '$key' } }, result: 'said' }];
+  ui.register({
+    name: 'things',
+    groups: [{ list: { tool: 'things' }, rows: 'entries', by: ['gate', { keys: 'subject', verbs }],
+      item: { id: 'id', fields: [{ path: 'gate', as: 'label' }, { path: 'subject.path', as: 'id', title: 'Path' }] } }],
+  } as Panel);
+  const exec = async (req: Record<string, unknown>): Promise<unknown> => {
+    let last: unknown;
+    for await (const e of reg.get('control_ui')!.executor.execute(req, { session: { id: 's1' }, signal: new AbortController().signal } as never)) last = e;
+    return (last as { value?: unknown; message?: string }).value ?? last;
+  };
+  const view = await exec({ action: 'view', panel: 'things' }) as PanelView;
+  assert.deepEqual(view.grouping, { current: 'gate', options: [
+    { path: 'gate', label: 'gate', kind: 'label' },
+    { path: 'subject.function', label: 'function' },
+    { path: 'subject.origin', label: 'origin' },
+    { path: 'subject.path', label: 'Path', kind: 'id' },
+  ] }, 'one per key any row has, by name, labelled with the key or its field\'s title; a key no path can name is passed over');
+  const byOrigin = await exec({ action: 'view', panel: 'things', group: 'subject.origin' }) as PanelView;
+  const sections = byOrigin.groups[0]!.sections!;
+  assert.deepEqual(sections.map(s => [s.key, s.rows.map(r => r.id)]), [['https://x', ['a', 'b']], [null, ['c', 'd']]],
+    'a row without the key is in the section without one');
+  assert.deepEqual(sections[0]!.verbs, [{ ref: 'groups.0.by.1.key.origin.verbs.0', name: 'Bulk' }], 'the ref carries the key');
+  assert.deepEqual(await exec({ action: 'run', panel: 'things', verb: 'groups.0.by.1.key.origin.verbs.0', key: 'https://x' }),
+    { kind: 'done', message: 'a,b in https://x' });
+  assert.deepEqual(await exec({ action: 'run', panel: 'things', verb: 'groups.0.by.1.key.function.verbs.0', key: 'g' }),
+    { kind: 'done', message: 'b in g' });
+  for (const verb of ['groups.0.by.1.verbs.0', 'groups.0.by.0.key.origin.verbs.0']) {
+    const err = await exec({ action: 'run', panel: 'things', verb, key: 'x' }) as { message?: string };
+    assert.match(String(err.message ?? err), /No verb at/, `${verb}: a keys grouping's ref names a key, and only its ref does`);
+  }
+  assert.deepEqual(at(panel({ groups: [{ list: { tool: 't' }, rows: '', item, by: [{ keys: '' }, { keys: 's', path: 'p' }, { keys: 's', verbs: [{ name: 'x' }] }] }] })),
+    ['groups.0.by.0.keys', 'groups.0.by.1', 'groups.0.by.2.verbs.0']);
+});
+
 test('control-ui: the structure check names each problem where it is', () => {
   assert.deepEqual(at(panel()), []);
   assert.deepEqual(at({ name: 'p', groups: [] }), ['groups']);
@@ -382,6 +433,81 @@ test('control-ui: a later registration replaces, and withdrawing it restores the
   assert.throws(() => ui.register({ name: 'bad', groups: [] } as unknown as Panel), PanelError);
 });
 
+test('control-ui: a row that is a stored item is offered the verbs added for every stored item (#140)', async () => {
+  const { m, reg, notes } = machine();
+  await plugin.setup!(m);
+  const ui = (m as unknown as { FrontendControlUI: FrontendControlUI }).FrontendControlUI;
+  const calls: unknown[] = [];
+  const tool = (name: string, run: (p: Record<string, unknown>) => unknown): void => reg.set(name, {
+    name, description: '', inputSchema: { type: 'object' },
+    executor: { async *execute(p) { calls.push([name, p]); yield { type: 'result', value: run(p as Record<string, unknown>) }; } },
+  });
+  tool('docs', () => ({ rows: [{ id: 'a', key: 'doc-a', name: 'A' }, { id: 'b', name: 'B' }] }));
+  tool('notes', () => ({ rows: [{ id: 'n1', name: 'N' }] }));
+  // Destinations per namespace: `notes` has none, so nothing on its rows can be answered.
+  tool('dest', p => ({ to: p.namespace === 'docs' ? [{ id: 'x', label: 'Ex' }, { id: 'y' }, { label: 'no id' }] : [] }));
+  tool('give', p => ({ said: `${String(p.ns)}/${String(p.id)} to ${String(p.to)}` }));
+
+  ui.register({ name: 'docs', groups: [{ list: { tool: 'docs' }, rows: 'rows',
+    item: { id: 'id', store: { namespace: 'docs', id: 'key' }, fields: [{ path: 'name', as: 'label' }], verbs: [{ name: 'Own', do: 'Look at $selected' }] } }] });
+  ui.register({ name: 'notes', groups: [{ list: { tool: 'notes' }, rows: 'rows',
+    item: { id: 'id', store: { namespace: 'notes' }, fields: [{ path: 'name', as: 'label' }] } }] });
+  ui.register({ name: 'plain', groups: [{ list: { tool: 'notes' }, rows: 'rows', item: { id: 'id', fields: [{ path: 'name', as: 'label' }] } }] });
+  notes.length = 0;
+  const set: StoreVerbs = { name: 'give', verbs: [
+    { name: 'Give', input: { to: { prompt: 'To whom?', choices: { call: { tool: 'dest', params: { namespace: '$store.namespace' } }, rows: 'to', value: 'id', text: 'label' } } },
+      do: { tool: 'give', params: { ns: '$store.namespace', id: '$store.id', to: '$input.to' } }, result: 'said' },
+    { name: 'Absent', do: { tool: 'missing', params: { id: '$store.id' } } },
+  ] };
+  const added = ui.addStoreVerbs(set);
+  assert.deepEqual(notes.map(n => (n as { name: string }).name), ['give'], 'announced as a change to what the panels draw');
+
+  const exec = async (req: Record<string, unknown>): Promise<unknown> => {
+    let last: unknown;
+    for await (const e of reg.get('control_ui')!.executor.execute(req, { session: { id: 's1' }, signal: new AbortController().signal } as never)) last = e;
+    return (last as { value?: unknown; message?: string }).value ?? last;
+  };
+  const docs = await exec({ action: 'view', panel: 'docs' }) as PanelView;
+  const [a, b] = docs.groups[0]!.rows;
+  assert.deepEqual(a!.verbs.map(v => v.ref), ['groups.0.item.verbs.0', 'groups.0.item.store.give.0'],
+    'after the row\'s own, and not one whose tool is not registered');
+  assert.deepEqual(a!.verbs[1]!.input!.to!.choices, [{ value: 'x', text: 'Ex' }, { value: 'y', text: 'y' }], 'an entry without a value is left out');
+  assert.deepEqual(b!.verbs.map(v => v.ref), ['groups.0.item.verbs.0'], 'a row without an id where its item says is no stored item');
+  assert.equal(calls.filter(c => (c as [string])[0] === 'dest').length, 1, 'the choices of every row of one namespace are one call');
+
+  const notesView = await exec({ action: 'view', panel: 'notes' }) as PanelView;
+  assert.deepEqual(notesView.groups[0]!.rows[0]!.verbs, [], 'nothing to choose from: the verb is not offered');
+  const plain = await exec({ action: 'view', panel: 'plain' }) as PanelView;
+  assert.deepEqual(plain.groups[0]!.rows[0]!.verbs, [], 'a row that is no stored item is offered none');
+
+  assert.deepEqual(await exec({ action: 'run', panel: 'docs', verb: 'groups.0.item.store.give.0', selected: 'a', input: { to: 'x' } }),
+    { kind: 'done', message: 'docs/doc-a to x' }, '$store.id is the row\'s, read afresh, at the path its item says');
+  const gone = await exec({ action: 'run', panel: 'docs', verb: 'groups.0.item.store.give.0', selected: 'b', input: { to: 'x' } }) as { message?: string };
+  assert.match(String(gone.message ?? gone), /no stored item/);
+  const stale = await exec({ action: 'run', panel: 'docs', verb: 'groups.0.item.store.other.0', selected: 'a' }) as { message?: string };
+  assert.match(String(stale.message ?? stale), /No verb at/);
+  const listed = await exec({ action: 'list' }) as { registered: string[] };
+  assert.ok(listed.registered.includes('dest') && listed.registered.includes('give'), 'the tools a store verb calls are reported with the panels\'');
+
+  added.withdraw();
+  const after = await exec({ action: 'view', panel: 'docs' }) as PanelView;
+  assert.deepEqual(after.groups[0]!.rows[0]!.verbs.map(v => v.ref), ['groups.0.item.verbs.0'], 'withdrawn, the rows offer their own alone');
+  assert.deepEqual(ui.storeVerbs(), []);
+
+  const problems = (v: unknown): string[] => checkStoreVerbs(v).problems.map(p => p.at);
+  assert.deepEqual(problems(set), []);
+  assert.deepEqual(problems({ name: 'a.b', verbs: [] }), ['name', 'verbs']);
+  assert.deepEqual(problems({ name: 's', verbs: [{ name: 'v', do: { tool: 't', params: { a: '$store.other', b: '$visible' } } },
+    { name: 'w', input: { x: { prompt: '?', choices: { call: { tool: 't', params: { y: '$input.x' } }, rows: 'r' } } }, do: 'x' }] }),
+    ['verbs.0.do.params.a', 'verbs.0.do.params.b', 'verbs.1.input.x.choices.call.params.y', 'verbs.1.input.x.choices'],
+    'only namespace and id are a stored item\'s; choices are listed before any input is answered, and need a value');
+  assert.throws(() => ui.addStoreVerbs({ name: '', verbs: [] }), PanelError);
+  assert.deepEqual(at(panel({ groups: [{ list: { tool: 't' }, rows: '', item: { ...item, verbs: [{ name: 'v', do: { tool: 't', params: { id: '$store.id' } } }] } }] })),
+    ['groups.0.item.verbs.0.do.params.id'], 'a row that is no stored item has no $store');
+  assert.deepEqual(at(panel({ groups: [{ list: { tool: 't' }, rows: '', item: { ...item, store: { namespace: '' } } },
+    { list: { tool: 't' }, rows: '', item: { ...item, store: 'docs' } }] })), ['groups.0.item.store.namespace', 'groups.1.item.store']);
+});
+
 test('control-ui: a hidden panel is not there but for list, and its tools are not called', async () => {
   const { m, reg, notes, stored } = machine();
   await plugin.setup!(m);
@@ -418,7 +544,7 @@ test('control-ui: a hidden panel is not there but for list, and its tools are no
   assert.equal(listings, 0, 'its tools are not called');
   const other = (await exec({ action: 'view', panel: 'other' })).value as PanelView;
   assert.deepEqual(other.groups[0]!.rows[0]!.links, [], 'nor linked to');
-  assert.deepEqual(other.verbs[0]!.input!.which!.choices, [], 'nor offered as choices');
+  assert.deepEqual(other.verbs, [], 'nor offered as choices: so the verb choosing from it, with none, is not offered');
   assert.equal((await exec({ action: 'run', panel: 'things', verb: 'groups.0.item.verbs.0', selected: 'a' })).message, 'No panel "things"');
 
   const cog = (await exec({ action: 'view', panel: 'panels' })).value as PanelView;

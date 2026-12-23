@@ -141,6 +141,9 @@ export type Marker<K extends string = string> = {
  *   choose. It is the field to decide on. Absent for a tool registered outside any plugin.
  * - `callId` is set on the frame of a call the transcript records (the runner's own), so the frame can be
  *   joined to its `tool-call` block. A nested call is recorded nowhere, so it has none.
+ * - `session` is set where the tool called was one offered to that session alone (a turn tool, such as a
+ *   session's own function), not a registered one: the same name in another session is another tool. Set on
+ *   the frames of a {@link ToolContext.callStack}; see {@link callerName}.
  *
  * Absent `by` means the marker was not yielded by a tool: a hook's, the runner's own bookkeeping, or one
  * written before 0.5.0. Its absence is not an answer to "who wrote this".
@@ -148,6 +151,7 @@ export type Marker<K extends string = string> = {
 export interface CallFrame {
   tool:     string;
   plugin?:  string;
+  session?: string;
   callId?:  string;
 }
 

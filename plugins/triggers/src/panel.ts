@@ -7,7 +7,7 @@ export const triggersPanel: Panel<TypedCall> = {
   name: 'triggers', title: 'Triggers', icon: '⚡',
   refresh: ['triggers'],
   groups: [{ list: { tool: 'trigger_action', params: { action: 'list' } }, rows: 'triggers',
-    item: { id: 'id',
+    item: { id: 'id', store: { namespace: 'triggers' },
       fields: [
         { path: 'invoke.tool', as: 'label' },
         { path: 'enabled', as: 'badge', when: { op: 'not', clause: { op: 'eq', field: 'enabled', value: true } }, title: 'disabled' },
