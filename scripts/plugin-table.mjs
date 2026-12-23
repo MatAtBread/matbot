@@ -25,7 +25,7 @@ function pluginDirs() {
   const walk = (rel, depth) => {
     for (const e of readdirSync(path.join(root, rel), { withFileTypes: true })) {
       if (!e.isDirectory() || e.name === 'node_modules') continue;
-      const dir = path.join(rel, e.name);
+      const dir = path.posix.join(rel, e.name);   // a link in the README, so `/` on every platform
       if (existsSync(path.join(root, dir, 'package.json'))) out.push(dir);
       else if (depth < 1) walk(dir, depth + 1);
     }

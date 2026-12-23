@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import {
   compareVersions, highestVersion, nextFreePatch, planRelease, renameTopSection, addGuard, PUBLISH_GUARD, PUBLISH_GUARD_ENV, readTree, diffTrees, classifyManifestChange,
-  parseChangeset, classifyChangeset, isPublishConflict, mapLimit, admits, NPMJS, parseRegistry, registryEnv,
+  parseChangeset, classifyChangeset, isPublishConflict, mapLimit, admits, NPMJS, parseRegistry, registryEnv, skippedTests,
 } from '../../../scripts/publish-lib.mjs';
 
 async function fixture(files: Record<string, string>) {
@@ -24,6 +24,13 @@ async function diffFixtures(local: Record<string, string>, npm: Record<string, s
   const [l, n] = [await fixture(local), await fixture(npm)];
   try { return diffTrees(readTree(l), readTree(n)); } finally { await rm(l, { recursive: true }); await rm(n, { recursive: true }); }
 }
+
+test('skipped tests are counted by the reason they gave', () => {
+  assert.deepEqual(skippedTests([
+    '✔ a (1.5ms)', '﹣ b (0.1ms) # needs docker', '  ﹣ c # d (0.25ms) # needs docker', '﹣ e (1ms) # SKIP', 'ℹ skipped 3',
+  ].join('\n')), ['2: needs docker', '1: no reason given']);
+  assert.deepEqual(skippedTests('✔ a (1.5ms)\nℹ skipped 0'), []);
+});
 
 test('identical trees are the same, whatever the manifest key order', async () => {
   const d = await diffFixtures(

@@ -13,6 +13,9 @@ import path from 'node:path';
 import { runtimesOf, searchText, withoutSearchText } from '../plugin-api/src/runtimes.ts';
 import { regenerated, regeneratedHeaders } from './plugin-table.mjs';
 
+// A path within the repo is always written with `/`, whatever the platform: the rules below match on it.
+const { posix } = path;
+const fromRoot = (file) => path.relative(root, file).split(path.sep).join('/');
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 const SCOPE = '@matatbread/';
@@ -29,8 +32,8 @@ function workspaceDirs() {
     for (const part of g.split('/')) {
       level = level.flatMap((base) => part === '*'
         ? readdirSync(path.join(root, base), { withFileTypes: true })
-          .filter((e) => e.isDirectory() && e.name !== 'node_modules').map((e) => path.join(base, e.name))
-        : [path.join(base, part)]);
+          .filter((e) => e.isDirectory() && e.name !== 'node_modules').map((e) => posix.join(base, e.name))
+        : [posix.join(base, part)]);
     }
     dirs.push(...level.filter((d) => existsSync(path.join(root, d, 'package.json'))));
   }
@@ -59,7 +62,7 @@ const isTest = (rel) => /(^|\/)test\//.test(rel) || /\.test\.[cm]?[jt]sx?$/.test
 function sources(dir, all = false) {
   const out = [];
   for (const e of readdirSync(path.join(root, dir), { withFileTypes: true })) {
-    const rel = path.join(dir, e.name);
+    const rel = posix.join(dir, e.name);
     if (e.isDirectory()) {
       if (['node_modules', 'dist', '.data', '.plugins'].includes(e.name) || nested.has(rel)) continue;
       out.push(...sources(rel, all));
@@ -113,8 +116,8 @@ function target(spec) {
 }
 
 function resolveRelative(fromFile, spec) {
-  const base = path.normalize(path.join(path.dirname(fromFile), spec));
-  for (const c of [base.replace(/\.js$/, '.ts'), base + '.ts', path.join(base, 'index.ts'), base]) {
+  const base = posix.join(posix.dirname(fromFile), spec);
+  for (const c of [base.replace(/\.js$/, '.ts'), base + '.ts', posix.join(base, 'index.ts'), base]) {
     if (existsSync(path.join(root, c)) && statSync(path.join(root, c)).isFile()) return c;
   }
   return null;
@@ -162,7 +165,7 @@ function entryFile(p, subpath) {
   const key = subpath === '.' ? '.' : '.' + subpath;
   const rel = typeof exp === 'string' && key === '.' ? exp : exp?.[key];
   const file = typeof rel === 'string' ? rel : rel?.import ?? rel?.default;
-  return file ? path.normalize(path.join(p.dir, file)) : null;
+  return file ? posix.join(p.dir, file) : null;
 }
 
 // ---- gather every cross-package import ----
@@ -243,8 +246,8 @@ const rules = [
   {
     id: 'plugin-readme-header-stale',
     why: 'each plugin README opens with a header generated from its package.json: run node scripts/plugin-table.mjs',
-    check: () => regeneratedHeaders().flatMap((h) => h.problem ? [`${path.relative(root, h.file)}: ${h.problem}`]
-      : h.next !== h.text ? [path.relative(root, h.file)] : []),
+    check: () => regeneratedHeaders().flatMap((h) => h.problem ? [`${fromRoot(h.file)}: ${h.problem}`]
+      : h.next !== h.text ? [fromRoot(h.file)] : []),
   },
   {
     id: 'plugin-depends-on-core',

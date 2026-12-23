@@ -8,9 +8,9 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { promisify } from 'node:util';
-import { npm } from './fixtures/npm.ts';
+import { npm, pnpmPack } from './fixtures/npm.ts';
 
 // What a user does: an empty directory, `npm i @matatbread/matbot-cli`, run it, and have the model add a plugin.
 // Nothing of this checkout is linked in: every package is packed by pnpm (which rewrites `workspace:` ranges, as
@@ -70,7 +70,7 @@ async function tarballs(packages: Workspace[], dest: string): Promise<Map<string
   await Promise.all(packages.map(async ({ dir, manifest: { name, version } }) => {
     let bytes = fromNpm ? await published(name, version) : undefined;
     if (!bytes) {
-      const { stdout } = await run('pnpm', ['pack', '--json', '--pack-destination', dest], { cwd: dir });
+      const stdout = await pnpmPack(dir, dest);
       bytes = await readFile((JSON.parse(stdout) as { filename: string }).filename);
     }
     served.set(name, { manifest: await manifestOf(bytes, dest), bytes });
@@ -81,7 +81,8 @@ async function tarballs(packages: Workspace[], dest: string): Promise<Map<string
 async function manifestOf(bytes: Buffer, scratch: string): Promise<Record<string, unknown>> {
   const file = join(scratch, `${createHash('sha1').update(bytes).digest('hex')}.tgz`);
   await writeFile(file, bytes);
-  const { stdout } = await run('tar', ['xzf', file, '-O', 'package/package.json'], { encoding: 'utf8' });
+  // By name within its directory: GNU tar, which Git Bash puts first on Windows, takes `C:` for a remote host.
+  const { stdout } = await run('tar', ['xzf', basename(file), '-O', 'package/package.json'], { cwd: scratch, encoding: 'utf8' });
   return JSON.parse(stdout) as Record<string, unknown>;
 }
 

@@ -42,7 +42,7 @@ import { promisify } from 'node:util';
 import path from 'node:path';
 import {
   compareVersions, highestVersion, planRelease, renameTopSection, addGuard, PUBLISH_GUARD, PUBLISH_GUARD_ENV, readTree, diffTrees,
-  parseChangeset, classifyChangeset, isPublishConflict, mapLimit, NPMJS, parseRegistry, registryEnv,
+  parseChangeset, classifyChangeset, isPublishConflict, mapLimit, NPMJS, parseRegistry, registryEnv, skippedTests,
 } from './publish-lib.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -583,7 +583,7 @@ function checkHostWebScript(pkgs, problems) {
 
 // The code a release publishes typechecks and passes its tests; then the documents generated from it are
 // current. The generated checks come last because a failing build would make their report noise.
-function checkSuite(problems) {
+function checkSuite(problems, advisories) {
   const checks = [
     ['TYPECHECK', 'pnpm typecheck',       ['pnpm', ['typecheck']]],
     ['TESTS',     'pnpm test',            ['pnpm', ['test']]],
@@ -592,11 +592,14 @@ function checkSuite(problems) {
   ];
   for (const [label, command, [cmd, args]] of checks) {
     try {
-      run(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+      const passed = run(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'] });
       console.log(`   ${c.green('✓')} ${command}`);
+      // What this machine could not test does not block; whether it matters is the releaser's to judge, so say it.
+      const skipped = label === 'TESTS' ? skippedTests(passed) : [];
+      if (skipped.length) advisories.push(`tests skipped on this machine, by reason:\n${skipped.map(s => `       ${s}`).join('\n')}`);
     } catch (err) {
       const out = `${err.stdout ?? ''}\n${err.stderr ?? ''}`.split('\n')
-        .filter(l => /error TS|✖|not ok|fail|stale|✗/i.test(l) && !/^\s*(ℹ|#) fail 0/.test(l)).slice(0, 8);
+        .filter(l => /error TS|✖|not ok|fail|stale|✗/i.test(l) && !/^\s*✔/.test(l) && !/^\s*(ℹ|#) fail 0/.test(l)).slice(0, 8);
       problems.push(`${label}: \`${command}\` fails.\n${out.map(l => `     ${l.trim()}`).join('\n')}\n     Reproduce: ${command}`);
       if (label === 'TYPECHECK' || label === 'TESTS') break;
     }
@@ -765,7 +768,7 @@ if (alignOnly) {
   console.log(c.dim('\n   Commit the result, then `pnpm publish-check`.'));
   process.exit(0);
 }
-checkSuite(problems);
+checkSuite(problems, advisories);
 checkWebBundle(pkgs, problems);
 checkStandaloneInstall(problems);
 

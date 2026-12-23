@@ -15,7 +15,9 @@ pnpm publish-all        # preflight → publish → reconcile → verify
 and `pnpm check:reference` (a stale TOOLS-REFERENCE or API-REFERENCE; `pnpm reference` rewrites them),
 and then `apps/cli/test/standalone-install.test.ts` against the registry as the release would leave it
 (`npm i @matatbread/matbot-cli` in an empty directory, and the CLI adding a plugin).
-Any failure blocks the release.
+Any failure blocks the release. A test that cannot run on the machine (it needs a browser, symlinks, or a script
+standing in for `docker`, which Windows cannot run) skips with its reason instead. Skips do not block: they are
+listed by reason, and whether to release from that machine is your judgement.
 
 **One release version.** The harness — `core`, `plugin-api` and the apps, the `fixed` group in
 `.changeset/config.json` — always carries it, and so does every package *being released*: anything whose

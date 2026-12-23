@@ -20,6 +20,18 @@ export function registryEnv(env, registry) {
   return { ...Object.fromEntries(rest), npm_config_registry: `${registry}/`, pnpm_config_registry: `${registry}/` };
 }
 
+// ── tests ────────────────────────────────────────────────────────────────────
+
+// The tests a run skipped, from node's spec reporter: one line per reason, with how many gave it.
+export function skippedTests(output) {
+  const byReason = new Map();
+  for (const [, reason] of output.matchAll(/^\s*﹣ .* \([\d.]+ms\) # (.+?)\s*$/gm)) {
+    const why = reason === 'SKIP' ? 'no reason given' : reason;
+    byReason.set(why, (byReason.get(why) ?? 0) + 1);
+  }
+  return [...byReason].map(([why, n]) => `${n}: ${why}`);
+}
+
 // ── versions ─────────────────────────────────────────────────────────────────
 
 const SEMVER = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;
