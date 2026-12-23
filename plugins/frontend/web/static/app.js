@@ -4668,7 +4668,9 @@ async function init() {
   // most recently updated session by itself, which must dwell before it is marked read.
   const fromFragment = fragmentSid !== '' && sessions.some(s => s.id === fragmentSid);
   const startId      = fromFragment ? fragmentSid : sessions[0]?.id;
-  if (startId === 'new') {
+  if (fragmentSid === 'new') {
+    // Taken out of the history: coming back to it would create another.
+    history.replaceState(null, '', location.pathname + location.search);
     await handleNewSession();
   } else if (startId) {
     await openSession(startId, fragmentNav?.msg, fromFragment ? 'user' : 'boot');

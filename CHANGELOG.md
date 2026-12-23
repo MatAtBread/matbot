@@ -221,6 +221,7 @@ to 1.0.0, run it once on 0.6.2; the steps are in [docs/UPGRADING.md](docs/UPGRAD
 - **frontend-web: opening a long conversation no longer freezes the page while every message is drawn.** The
   messages in view are drawn at once, and the rest a few milliseconds at a time after. Drawing any message, live
   ones included, costs about half what it did.
+- **frontend-web: the + button opened in a new tab starts a new conversation**; it opened the latest one.
 - **frontend-web: a long reply is drawn faster while it streams**, in a browser with its own HTML sanitiser (Chrome,
   Edge and Firefox): the whole reply is sanitised again on each frame, which that does about ten times quicker.
   Markdown goes to it; a message with raw HTML in it, and every message in other browsers, goes to DOMPurify as
