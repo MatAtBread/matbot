@@ -214,6 +214,10 @@ to 1.0.0, run it once on 0.6.2; the steps are in [docs/UPGRADING.md](docs/UPGRAD
   answered turn, so the action landed on another message. It now names the message by id.
 - **sessions: `session_action messages`** returns only the messages named by `messageIds`, or those of one turn
   (`traceId`), each with its current `index`.
+- **frontend-web: a change to one conversation re-reads that conversation, not the whole list.** Each turn listed
+  every session twice, which reads them all from the store. The page now asks for the session that changed
+  (`session_action list` takes `sessionIds`) and replaces its row. It still reads the whole list when it opens, when
+  tools, storage or profile change, and on reconnecting after its event stream drops, which it did not do before.
 - **sessions: `session_action mark_read`** records that a session has been shown without returning it. `frontend-web`
   uses it after each turn and on returning to the tab, where it fetched the whole session to do so.
 - **frontend-web: a reply that lands after its new session has been left shows as unread.** The page creates a

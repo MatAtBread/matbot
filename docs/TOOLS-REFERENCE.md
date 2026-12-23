@@ -437,7 +437,7 @@ Declared in [plugins/sessions/src/tools.ts](../plugins/sessions/src/tools.ts).
 
 ```ts
 session_action:
-  | ToolContract<SessionSummary[], { action: 'list'; includeArchived?: boolean }>
+  | ToolContract<SessionSummary[], { action: 'list'; includeArchived?: boolean; sessionIds?: string[] }>
       | ToolContract<
           { items: SessionSummary[]; cursor?: string; total?: number },
           { action: 'query' } & Omit<StoreQuery, 'immutable'>

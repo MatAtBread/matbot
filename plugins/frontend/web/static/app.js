@@ -553,9 +553,10 @@ function runWebEnv(expression) {
 
 // ── API ───────────────────────────────────────────────────────────────────────
 
-async function apiListSessions() {
+/** The sessions named, or every one; null when they could not be read. @param {string[]} [sessionIds] */
+async function apiListSessions(sessionIds) {
   try {
-    const sessions = await callTool('session_action', { action: 'list' });
+    const sessions = await callTool('session_action', { action: 'list', ...(sessionIds ? { sessionIds } : {}) });
     sessionsBanner.style.display = 'none';
     // Ownership is a profiles concern the session tool knows nothing about — resolve the whole list's
     // shared-in owners in one call, so every render can gate on it.
@@ -569,33 +570,47 @@ async function apiListSessions() {
     return sessions;
   } catch (e) {
     if (String(e).includes('404')) sessionsBanner.style.display = 'flex';
-    return [];
+    return null;
   }
 }
 // Every trigger for "re-draw the session list" funnels through here, and they coalesce.
 //
-// `session_action list` is the most expensive call this UI makes: the store has no projection, so
-// listing re-reads and JSON-parses every session document in full — whole message histories — to build
-// four summary fields per row. It must therefore run once per change, not once per *notice* of a change.
-// Before this, deleting a session paid for two: the click handler listed immediately, and the change
-// notification listed again ~150ms later, re-rendering a sidebar that had already settled.
+// Listing everything is the most expensive call this UI makes: the store has no projection, so it reads every
+// session document in full — whole message histories — to build a few fields per row. A change says which
+// session it was to, so only that one is read and its row replaced; naming none reads the whole list, for
+// when what changed is unknown or is all of it.
 //
-// A trailing debounce collapses them: the click schedules a run, the notification it causes lands inside
-// the window and joins it, and both get the same promise. Nothing depends on the notification arriving —
-// the click's own call is what guarantees the refresh — so a disconnected SSE degrades to exactly the
-// old behaviour rather than a stale list.
-let sessionsRefresh = null;
-function refreshSessions(delay = 150) {
-  if (sessionsRefresh) return sessionsRefresh;
-  sessionsRefresh = new Promise(resolve => {
-    setTimeout(async () => {
-      sessionsRefresh = null;
-      const sessions = await apiListSessions();
-      renderSessions(sessions);
-      resolve(sessions);
-    }, delay);
-  });
-  return sessionsRefresh;
+// The trailing debounce joins a click's own refresh and the notification its write causes. Nothing depends on
+// the notification arriving: the click names the session itself.
+//
+// One read at a time, or a whole list asked for earlier could land after a row read later and undo it. What
+// is asked for during a read waits for it, as one more read.
+let listedSessions   = null;   // as last read; null until it has been, and after a failure, when one row is no use
+let sessionsDue      = null;
+let sessionsReading  = Promise.resolve();
+/** @param {string} [id] the session that changed; omitted, all of them */
+function refreshSessions(id, delay = 150) {
+  if (!sessionsDue) {
+    const due = sessionsDue = { all: false, ids: new Set(), done: null };
+    const before = sessionsReading;
+    due.done = new Promise(resolve => setTimeout(resolve, delay)).then(() => before).then(async () => {
+      sessionsDue = null;
+      const rows = due.all || !listedSessions ? null : await apiListSessions([...due.ids]);
+      if (rows) {
+        // One asked for and not returned is hidden or gone.
+        const replaced = new Set([...due.ids, ...rows.map(s => s.id)]);
+        listedSessions = [...listedSessions.filter(s => !replaced.has(s.id)), ...rows]
+          .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+      } else {
+        listedSessions = await apiListSessions();
+      }
+      renderSessions(listedSessions ?? []);
+      return listedSessions ?? [];
+    });
+    sessionsReading = due.done.catch(() => {});
+  }
+  if (id === undefined) sessionsDue.all = true; else sessionsDue.ids.add(id);
+  return sessionsDue.done;
 }
 
 const DWELL_MS = 5000;
@@ -683,7 +698,7 @@ async function renameSession(id, current) {
   try {
     await callTool('session_action', { action: 'rename', sessionId: id, title: title.trim() });
     if (id === currentSessionId && chatHeaderEl) chatTitleEl.textContent = title.trim();
-    refreshSessions();
+    refreshSessions(id);
   } catch (e) { alert('Rename failed: ' + e.message); }
 }
 
@@ -699,7 +714,7 @@ async function hideSession(id) {
     // Drop the row now rather than after the coalesced list returns: the write has already succeeded,
     // so this is showing the truth early, not guessing. Without it the debounce window would read as lag.
     sessionListEl.querySelector('[data-sid="' + CSS.escape(id) + '"]')?.remove();
-    const sessions = await refreshSessions();
+    const sessions = await refreshSessions(id);
     if (id === currentSessionId) {
       currentSessionId = sessions[0]?.id ?? null;
       if (currentSessionId) { await openSession(currentSessionId); return; }
@@ -2343,7 +2358,7 @@ async function handleDividerAction(divider, action, opened) {
       const result = await callTool('session_edit', { action: 'fork', sessionId: currentSessionId, msgId });
       if (result?.newSessionId) {
         await openSession(result.newSessionId);
-        refreshSessions();
+        refreshSessions(result.newSessionId);
       }
     } else if (action === 'cut') {
       if (!confirm('Delete all messages from this point forward?')) return;
@@ -2358,7 +2373,8 @@ async function handleDividerAction(divider, action, opened) {
       if (result && 'newSessionId' in result) {
         // Navigate to the current (trimmed) session
         await openSession(result.currentSessionId);
-        refreshSessions();
+        refreshSessions(result.currentSessionId);
+        refreshSessions(result.newSessionId);
       }
     } else if (action === 'compact') {
       if (!confirm('Hide thinking blocks and tool calls before this point from the model?\n\nThey are not deleted: each stays in the conversation, collapsed, for you to open.')) return;
@@ -2963,7 +2979,7 @@ archivedBadge.addEventListener('click', async () => {
     // A turn running in it holds the edit until it ends; the list showing it again is what clears the badge.
     if (r.deferred) { archivedBadge.disabled = true; archivedBadge.textContent = 'restoring…'; }
     else showArchived(false);
-    void refreshSessions();
+    void refreshSessions(id);
   } catch (e) { alert('Restore failed: ' + e.message); }
 });
 
@@ -2980,7 +2996,7 @@ async function handleNewSession() {
     showEmpty();
     setBusyState(false); // a brand-new session is idle; clear any Stop carried over from the last view
     if (chatHeaderEl) chatTitleEl.textContent = '';
-    await refreshSessions();
+    await refreshSessions(id);
     inputEl.focus();
   } catch (e) {
     alert('New session failed: ' + e.message);
@@ -4083,7 +4099,7 @@ async function renderTurn(sid, traceId) {
     // A question the turn left behind, released at its end, has no marker coming, and waits for nothing now.
     for (const b of askedBlocks.splice(0)) b.remove();
     if (progress) { progress.el.remove(); progress = null; }
-    refreshSessions();
+    refreshSessions(sid);
     // If the output extends below the viewport fold, morph the send button
     // into a ▼ down-arrow so the user can jump to the bottom with one click.
     maybeShowScrollDown();
@@ -4415,7 +4431,7 @@ async function init() {
       }).catch(e => { console.error(e); return false; })
     : Promise.resolve(false);
 
-  const [sessions, providers, aboutMatbot] = await Promise.all([apiListSessions(), apiListProviders(), callTool('about_matbot')]);
+  const [sessions, providers, aboutMatbot] = await Promise.all([refreshSessions(undefined, 0), apiListProviders(), callTool('about_matbot')]);
   if (aboutMatbot?.version) {
     const versionElt = document.getElementById('matbot-version');
     if (versionElt) {
@@ -4461,11 +4477,15 @@ async function init() {
     if (sessionId === currentSessionId) setBusyState(busy);
   }
   (async function connectStatusStream() {
+    let connected = false;
     for await (const ev of T.statusEvents(new AbortController().signal)) {
       if (!('snapshot' in ev)) { applyStatus(ev.sessionId, ev.busy, ev.prompting); continue; }
       const now = new Set(ev.snapshot.map(e => e.sessionId));
       for (const sid of new Set([...busySessions, ...promptingSessions])) if (!now.has(sid)) applyStatus(sid, false, false);
       for (const e of ev.snapshot) applyStatus(e.sessionId, e.busy, e.prompting);
+      // A later snapshot is a reconnection, and which sessions changed while it was down was never said.
+      if (connected) refreshSessions();
+      connected = true;
     }
   })();
 
@@ -4489,7 +4509,7 @@ async function init() {
     // A session appearing or vanishing — a second browser on this profile creating one, a fork, a
     // session shared in from another profile. Not debounced here: it shares the module-level
     // `refreshSessions`, so a change this browser just made coalesces with the refresh its own click
-    // already scheduled instead of paying for a second full list.
+    // already scheduled instead of paying for a second read.
 
     for await (const n of T.notifications(new AbortController().signal)) {
       panelsNotified(n);
@@ -4501,7 +4521,7 @@ async function init() {
           switch (n.namespace) {
             case 'skills':   refreshSkills(); break;
             case 'sessions':
-              refreshSessions();
+              refreshSessions(n.id);
               break;
             default: break;                                  // a namespace no panel shows
           }
@@ -4535,7 +4555,7 @@ async function init() {
     }
   })();
 
-  renderSessions(sessions);
+  renderSessions(listedSessions ?? []);
 
   // Dismiss open divider menus on any background click.
   document.addEventListener('click', () => {

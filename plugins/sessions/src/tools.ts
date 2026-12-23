@@ -14,7 +14,7 @@ declare module '@matatbread/matbot-plugin-api' {
     // right here — every row is copied into a fresh summary and never written back). Intersecting the whole
     // of StoreQuery published a knob no caller could actually turn.
     session_action:
-      | ToolContract<SessionSummary[], { action: 'list'; includeArchived?: boolean }>
+      | ToolContract<SessionSummary[], { action: 'list'; includeArchived?: boolean; sessionIds?: string[] }>
       | ToolContract<
           { items: SessionSummary[]; cursor?: string; total?: number },
           { action: 'query' } & Omit<StoreQuery, 'immutable'>
@@ -133,7 +133,7 @@ const readTo = (readAt: string) => (session: Session): FieldEdit | undefined =>
 // without an awkward oneOf, so the schema stays loose and the description carries this TypeScript
 // discriminated union — which LLMs read accurately — as the source of truth. The executor enforces it.
 type SessionInput =
-  | { action: 'list';   includeArchived?: boolean }
+  | { action: 'list';   includeArchived?: boolean; sessionIds?: string[] }
   | ({ action: 'query' } & Omit<StoreQuery, 'immutable'>)
   | { action: 'get';    sessionId: string; markRead?: boolean }
   | { action: 'mark_read'; sessionId: string }
@@ -267,6 +267,7 @@ function makeSessionActionTool(store: Store<Session>, env: SessionToolEnv): Tool
         title:           { type: 'string', description: 'New title — required for action "rename".' },
         markRead:        { type: 'boolean', description: 'get only: record that the returned session has been shown to its reader. Default false.' },
         includeArchived: { type: 'boolean', description: 'list only: include archived sessions. Default false.' },
+        sessionIds:      { type: 'array', items: { type: 'string' }, description: 'list only: ids of the sessions to list, reading no others. One that does not exist, or is archived, is left out.' },
         where:           { type: 'object', description: 'query only: a store-query Filter over "user"/"assistant" (session text) and stored fields. See description.' },
         sort:            { type: 'array',  description: 'query only: SortSpec[] over stored fields, e.g. [{ "field": "updatedAt", "dir": "desc" }].' },
         limit:           { type: 'number', description: 'query only: max results — the search early-exits once this many match. 0 counts instead: no items, just "total" (it cannot early-exit, so it reads every session).' },
@@ -279,15 +280,19 @@ function makeSessionActionTool(store: Store<Session>, env: SessionToolEnv): Tool
 
         switch (args.action) {
           case 'list': {
-            const { includeArchived } = args as Extract<SessionInput, { action: 'list' }>;
+            const { includeArchived, sessionIds } = args as Extract<SessionInput, { action: 'list' }>;
+            if (sessionIds !== undefined && !Array.isArray(sessionIds)) { yield { type: 'error', message: '"sessionIds" must be an array of session ids.' }; return; }
             // `immutable`: this path reads four summary fields and never edits a document, so the store
             // may hand back shared instances — which is what lets it skip re-parsing every session body
             // on a sidebar refresh (see FilesystemStore's parse cache).
-            const { items } = await store.query(
-              includeArchived
-                ? { immutable: true }
-                : { immutable: true, where: { op: 'neq', field: 'status', value: 'archived' } },
-            );
+            const items = sessionIds !== undefined
+              ? (await Promise.all([...new Set(sessionIds)].map(id => store.get(id))))
+                  .filter((s): s is Session => s !== null && (includeArchived === true || s.status !== 'archived'))
+              : (await store.query(
+                  includeArchived
+                    ? { immutable: true }
+                    : { immutable: true, where: { op: 'neq', field: 'status', value: 'archived' } },
+                )).items;
             const sorted = items.slice().sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
             const run = env.run?.();
             yield { type: 'result', value: sorted.map(s => toSummary(s, run)) };

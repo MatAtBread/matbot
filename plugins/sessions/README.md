@@ -24,6 +24,7 @@ frontend's session list.
 `session_action` (contract in `src/tools.ts`):
 
 - `list` returns summaries of active sessions, newest first; `includeArchived` adds archived ones.
+  `sessionIds` lists only those, reading no other session; one that is gone or archived is left out.
 - `query` searches with the store query grammar. Two synthesized fields hold the conversation text,
   lowercased: `user` and `assistant`. `status`, `title`, `createdAt` and `updatedAt` are stored fields.
   `limit: 0` counts instead, reading every session. Otherwise the search stops once the page is full, so a

@@ -21,6 +21,7 @@ import { buildMatbotToolsDts } from '@matatbread/matbot-tool-types';
 const CALLS: [string, unknown][] = [
   ['about_matbot',     {}],
   ['session_action',   { action: 'list' }],
+  ['session_action',   { action: 'list', sessionIds: ['s'] }],
   ['session_action',   { action: 'get', sessionId: 's' }],
   ['session_action',   { action: 'get', sessionId: 's', markRead: true }],
   ['session_action',   { action: 'mark_read', sessionId: 's' }],
