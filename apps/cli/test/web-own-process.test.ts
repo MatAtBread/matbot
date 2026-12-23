@@ -44,7 +44,7 @@ async function withServer(refuseOwnProcess: boolean, fn: (base: string) => Promi
 }
 
 const fromChild = async (url: string): Promise<number> => {
-  const { stdout } = await promisify(execFile)(process.execPath, ['-e', `fetch(${JSON.stringify(url)}).then(r => console.log(r.status))`]);
+  const { stdout } = await promisify(execFile)(process.execPath, ['-e', `fetch(${JSON.stringify(url)}).then(r => console.log(String(r.status)))`]);
   return Number(stdout.trim());
 };
 
