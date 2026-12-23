@@ -49,6 +49,13 @@ A value becomes searchable only once its tool call has finished a round. So resu
 batch as this one, and from calls made inside a `tool_function` composition, are invisible and read as
 `vetoed`. Return the value from the composition, or check it on a later turn.
 
+**Compacted work is not searched.** Compacting or summarising a session moves its
+tool calls and results into markers, and this plugin reads only messages. The same goes for what a summary
+replaced, and for the trail of a detached turn that returned only its conclusion. A true claim that rests on any of
+them is reported as `vetoed`, `model-prior` or `unsourced`, though its evidence is still in the session. In a
+session that has been compacted, read those three as "not found in what is left", and check before calling a
+claim made up. This is a limit of this plugin, not of matbot: the markers are there for another to read.
+
 `provenance_config` (contract in `src/config.ts`):
 
 - `get` reports both settings, the coded default for `ignoreTools`, and the available providers.

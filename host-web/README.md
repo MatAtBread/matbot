@@ -47,8 +47,6 @@ the page's own modules, and every plugin the page loads later, import them by na
   plugin's source declares are read as it is stripped, and a `known` plugin's from its entry, and stamped
   on the plugin as `toolContracts`, where `@matatbread/matbot-tool-types-browser` (the browser's
   `ToolTypeIndex`) reads them.
-- `contractsOf(sources)` — the tool contracts a plugin's modules declare, read without a compiler: what a
-  build puts in a `known` entry's `toolContracts`.
 
 ## `@matatbread/matbot-host-web/build`
 

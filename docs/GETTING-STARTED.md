@@ -297,7 +297,8 @@ one), and the error reports the likely runaway loop. A call may use up to **1GB*
 
 Time spent waiting doesn't count: awaited work such as tool calls and HTTP requests never adds to the
 time limit. A function that returns but leaves a timer running (one that polls, say) keeps running
-until the timer stops, under the same limits.
+until the timer stops, under the same limits. It can go on after the turn has ended, and any tools it calls
+still run as you: with the same identity and the same permissions as the call that started it.
 
 To change the limits, or lift them, set them in the plugin's settings:
 

@@ -57,6 +57,21 @@ Hooks:
 - `screen`: offers this conversation's session functions to each round. One whose name a global tool has
   taken since is withheld, and the model is told why.
 
+### Timers a body leaves running
+
+Returning does not stop what a body has started. A timer it set (`setTimeout`, `setInterval`) can go on firing
+after the call has returned and the turn has ended, with no limit on how long. What the timer does then runs with
+the identity the call had:
+
+- as the same principal, so it reads and writes the same user's data;
+- with the function's own grants, each act still put to the gate;
+- charged to the turn that made the call.
+
+With `function-runner-node`, a timer keeps the call's worker alive, under the same time and memory bounds, until
+it ends. Stopping the call while its turn is running stops its timers too. There is no way yet to list the timers
+still running, or to stop one alone; ending matbot stops them all. A body that polls should decide for itself when to
+stop.
+
 It also adds brief guidance on when to use `tool_function` to every system prompt.
 
 ## Gates

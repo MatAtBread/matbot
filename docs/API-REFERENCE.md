@@ -518,11 +518,10 @@ declaration, which is the full reference. Which package a reader imports is set 
 
 ## `@matatbread/matbot-host-web`
 
-5 exports.
+4 exports.
 
 | Name | Kind | Signature — summary |
 |---|---|---|
-| [`contractsOf`](../host-web/src/contracts.ts) | function | `(sources: Iterable<string>): Record<string, { params: string; result: string; }>` — What `sources` — one plugin's modules — declare, the named arm-unions any of them declares followed across all of them. |
 | [`createHost`](../host-web/src/host.ts) | function | `(opts?: HostOptions): (machine: () => MatbotMachine) => HostMembers` — The members of a machine only a browser host can supply, for `assembleMachine`'s `host`. |
 | [`HostOptions`](../host-web/src/host.ts) | interface |  |
 | [`installCarriers`](../host-web/src/host.ts) | function | `(principal?: Principal): void` — The page's carriers: one principal for the whole page, which is one user's, and token accounting that runs one turn's usage at a time. |
