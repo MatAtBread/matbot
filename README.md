@@ -59,6 +59,8 @@ track of state and steps. matbot moves as much of the bookkeeping as it can out 
 ordinary code, and lets the model write that code. [The ideas behind matbot](docs/IDEAS.md) explains this,
 and why the rest of the design follows from it.
 
+https://github.com/user-attachments/assets/20af1694-0748-41fc-a56e-72e6d6684d09
+
 ---
 
 ## How it fits together
