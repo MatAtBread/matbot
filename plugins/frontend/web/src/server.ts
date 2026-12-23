@@ -8,6 +8,7 @@ import {
   failureOf, FAILURE_STATUS, bindGate, defaultingPrompt, HTTP_TOOL_SESSION, SessionBusyKind, createSession,
   runEphemeralTurn,
 } from '@matatbread/matbot-plugin-api';
+import { clientEvent } from './client-event.js';
 import { sseComment, sseEvent } from './sse-writer.js';
 import { makeWebEnvTool } from './web-env.js';
 import { trackOwnConnections } from './own-connections.js';
@@ -948,7 +949,7 @@ export function createWebServer(deps: WebServerDeps) {
             if (!res.writable) break;
             // Pump bookkeeping, not turn content (app.js has no case for it).
             if (ev.type === 'idle') continue;
-            res.write(sseEvent(ev.type, ev));
+            res.write(sseEvent(ev.type, clientEvent(ev)));
           }
         } catch { /* stream torn down */ }
       })();
@@ -985,7 +986,7 @@ export function createWebServer(deps: WebServerDeps) {
         });
         for await (const ev of turn) {
           if (!res.writable) break;
-          res.write(sseEvent(ev.type, ev));
+          res.write(sseEvent(ev.type, clientEvent(ev)));
         }
       } catch (e) {
         if (res.writable) res.write(sseEvent('error', { type: 'error', error: String(e), traceId }));

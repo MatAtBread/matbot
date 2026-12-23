@@ -444,6 +444,8 @@ session_action:
         >
       | ToolContract<Session,                          { action: 'get'; sessionId: string; markRead?: boolean }>
       | ToolContract<{ id: string;                       deferred?: true }, { action: 'mark_read'; sessionId: string }>
+      // `index` is where the message was at this read: one placed ahead of it moves it, so an edit names its `id`.
+      | ToolContract<{ id: string; messages: { index: number; message: Message }[] }, { action: 'messages'; sessionId: string; messageIds?: string[]; traceId?: string }>
       | ToolContract<{ id: string; title: string;        deferred?: true }, { action: 'rename'; sessionId: string; title: string }>
       | ToolContract<{ id: string; status: 'archived';   deferred?: true }, { action: 'hide'; sessionId: string }>
       | ToolContract<{ id: string; status: 'active';     deferred?: true }, { action: 'unhide'; sessionId: string }>

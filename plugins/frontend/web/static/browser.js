@@ -18,6 +18,7 @@ import {
 // The SAME tool definition the Node frontend registers (server.ts/plugin.ts) — identical name,
 // description, and schema in both UIs; only the evalInBrowser transport differs (hub vs HTTP SSE).
 import { makeWebEnvTool } from '../src/web-env.js';
+import { clientEvent } from '../src/client-event.js';
 
 // ── In-process transport ──────────────────────────────────────────────────────
 
@@ -328,7 +329,7 @@ function makeInProcessTransport(services) {
       try {
         for await (const ev of view.events) {
           if (ev.type === 'idle') continue;
-          queue.push(ev); pump();
+          queue.push(clientEvent(ev)); pump();
         }
       } catch { /* torn down */ }
       finally { done = true; pump(); }

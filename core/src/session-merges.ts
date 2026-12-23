@@ -115,12 +115,16 @@ export function concluded(head: Message, span: Message[], note: Message | undefi
  * keeps; assistant and tool messages are popped into a retraction marker where no reduction over
  * `session.messages` would find them again. An entry whose turn head has since gone (a session
  * edit, a compaction) is dropped rather than orphaned onto an unrelated message.
+ *
+ * Returns the turns written to, each with all it now carries.
  */
-export async function flushUsage(store: Store<Session>, id: string, drained: readonly TurnEntry[]): Promise<void> {
-  if (drained.length === 0) return;
+export async function flushUsage(
+  store: Store<Session>, id: string, drained: readonly TurnEntry[],
+): Promise<{ traceId: string; activity: TurnEntry[] }[]> {
+  if (drained.length === 0) return [];
 
   const session = await store.get(id);
-  if (!session) return;
+  if (!session) return [];
 
   // Anchor on the entry's own turn head when it has one, and on its ROOT's otherwise. A
   // retract-and-rerun re-runs an existing user turn under a fresh traceId and introduces no user
@@ -136,16 +140,17 @@ export async function flushUsage(store: Store<Session>, id: string, drained: rea
     if (list) list.push(e); else byTrace.set(anchor, [e]);
   }
 
-  let changed = false;
+  const turns: { traceId: string; activity: TurnEntry[] }[] = [];
   const messages = session.messages.map(m => {
     const add = m.role === 'user' ? byTrace.get(m.traceId) : undefined;
     if (add === undefined) return m;
     byTrace.delete(m.traceId);
-    changed = true;
-    return { ...m, activity: [...(m.activity ?? []), ...add] };
+    const activity = [...(m.activity ?? []), ...add];
+    turns.push({ traceId: m.traceId, activity });
+    return { ...m, activity };
   });
-  if (!changed) return;
-  await store.set(id, { ...session, messages });
+  if (turns.length > 0) await store.set(id, { ...session, messages });
+  return turns;
 }
 
 // Between turns: nothing holds the session but the pump itself, so a settled parallel reply is simply

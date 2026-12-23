@@ -59,11 +59,32 @@ The ones that need behaviour beyond rendering:
 - **`prompt-resolved`** — somebody else answered; retire your dialog *without* answering.
 - **`done` / `aborted` / `error` / `cancelled`** — a turn ends with exactly one of these. If you never see
   one, you must not assume the turn is still running. See **Recovery**.
+  `done` and `aborted` carry `turn: { title?, messages }`, not the session: `messages` are those stored under
+  the turn's own `traceId`, which is all of it you do not already have. An `aborted` whose `reason` is neither
+  `user-abort` nor `steer` may have rewritten what you drew, so re-read the history.
+- **`accounting`** — session-level (`sessionId`, no `traceId`); what turns have spent, sent when it is written,
+  which is *after* their terminals. `turns` is `[{ traceId, activity }]`, each `activity` everything that turn
+  now carries, so replace what you hold. It can arrive before you have handled the turn's `done`: keep it by
+  `traceId`. An entry's own `traceId` can differ from its turn's: a retract-and-rerun answers under a new one.
 - **`detach`** — the running turn is being moved out of the way (`pending`), will not be after all
   (`dropped`), or has been (`detached`): from then on it is a parallel turn under the same `traceId`, its
   terminal still to come, and its `session` that turn's own copy. An optional `reason` says why, for showing
   with the turn. Ignoring it costs only drawing the turn as the running one until it ends.
 - **`idle`** — session-level (no `traceId`); the runner's queue is drained.
+
+### Name a message by its id, never its position
+
+A session is not append-only. A parallel or detached turn's messages are placed *ahead of* the turn that is
+running, or that has answered while its `followup` hooks judge it; a retraction removes an answer already
+drawn. So an index you kept is wrong as soon as something lands in front of it, and nothing tells you. No
+frame carries one. Keep a message's `id` (or, for a turn drawn from the stream, its `traceId`) and:
+
+- edit by id: `session_edit` takes `msgId`;
+- read what you lack with `session_action { action: 'messages', sessionId, traceId }` (or `messageIds`), which
+  returns those messages alone, each with the `index` it has at that moment.
+
+Once a conversation is open, that is the only reading it needs, except after a reconnect with a turn in flight
+(**Recovery**), after an edit, and when a detached turn is placed.
 
 ### Socket budget
 

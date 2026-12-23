@@ -29,6 +29,8 @@ frontend's session list.
   `limit: 0` counts instead, reading every session. Otherwise the search stops once the page is full, so a
   cursor may lead to an empty page and no `total` is given.
 - `get` returns one session's committed history. `markRead: true` records that it has been shown to a reader.
+- `messages` returns only the messages named by `messageIds`, or those of one turn (`traceId`), each with its
+  `index` at that moment. A parallel reply placed ahead of a message moves it, so edit by `id`.
 - `mark_read` records the same without returning the session, for a frontend already displaying it.
 - `rename`, `hide` (archive) and `unhide` edit a session. On a session with a turn running, the edit lands
   when the turn ends and the result says `deferred: true`. These edits keep `updatedAt` at the last message.

@@ -278,6 +278,22 @@ test('a round handed over mid-call finishes in the continuation: its later calls
   assert.equal(roles(r.store.peek(r.sid)).at(-1), 'assistant:pair done');
 });
 
+test('a detached turn\'s spend is pushed when it is placed, as all its message then carries', { timeout: 10000 }, async () => {
+  const r = rig();
+  const { traceId } = await ask(r, 'work');
+  await r.started.wait;
+  r.runner.detach(r.sid, { traceId });
+  await r.until(e => e.type === 'detach' && e.state === 'detached');
+  r.release.open(); r.workAnswer.open();
+  await r.until(e => e.type === 'merged');
+  await r.until(e => e.type === 'idle');
+  const stored = (await r.store.get(r.sid))!.messages.find(m => m.role === 'user' && m.traceId === traceId)!.activity;
+  const pushed = r.events.filter(e => e.type === 'accounting');
+  assert.ok(pushed.every(e => e.turns.every(t => t.traceId === traceId)), 'its own turn, never another\'s');
+  assert.deepEqual(pushed.at(-1)!.turns[0]!.activity, stored, 'the last says everything');
+  assert.ok(r.events.findIndex(e => e.type === 'done' && e.traceId === traceId) < r.events.indexOf(pushed.at(-1)!), 'after its terminal');
+});
+
 test('resultDetail conclusion places the head, its markers, the trail wrapped, and the final reply', { timeout: 10000 }, async () => {
   const r = rig();
   const { traceId } = await ask(r, 'work');

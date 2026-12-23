@@ -105,6 +105,8 @@ to 1.0.0, run it once on 0.6.2; the steps are in [docs/UPGRADING.md](docs/UPGRAD
 
 ### API gaps filled
 
+- **`PipelineEvent` has `accounting`**, a session-level event beside `idle`: the turns whose spend has just been
+  written, each with all the `activity` its user message now carries. It comes after their terminals.
 - **`host-web`, a new package**: the browser's counterpart of `host-node`, with the same names.
   `installCarriers(principal?)`; `createHost({ known?, cdn?, sucrase? })`, whose `loadPlugin` takes a plugin
   the page has, a URL, or an npm package name fetched from jsDelivr as TypeScript and stripped in the page,
@@ -202,6 +204,16 @@ to 1.0.0, run it once on 0.6.2; the steps are in [docs/UPGRADING.md](docs/UPGRAD
   listing needed. They are now held weakly, with no limit: the garbage collector reclaims them.
 - **sessions: opening a session already read to its end no longer reads it twice more** to find that there is no
   read mark to write.
+- **frontend-web: a turn no longer downloads the conversation again.** The page fetched the whole session after
+  every write of it, about five times a turn, and `done` carried it once more. A turn's spend is now pushed when it
+  is written, and `done` and `aborted` on `GET /events/sessions/:id` and `POST /ephemeral` carry
+  `turn: { title?, messages }`, the turn's own messages, in place of `session`. **A client that read `session` from
+  them must change**: see [docs/SSE-CLIENTS.md](docs/SSE-CLIENTS.md).
+- **frontend-web: Cut, Fork, Split, Compact, Summarise and editing a message act on the message they are used on.**
+  The page addressed it by a position it had kept, which moved when a parallel reply was placed ahead of an
+  answered turn, so the action landed on another message. It now names the message by id.
+- **sessions: `session_action messages`** returns only the messages named by `messageIds`, or those of one turn
+  (`traceId`), each with its current `index`.
 - **sessions: `session_action mark_read`** records that a session has been shown without returning it. `frontend-web`
   uses it after each turn and on returning to the tab, where it fetched the whole session to do so.
 - **frontend-web: a reply that lands after its new session has been left shows as unread.** The page creates a

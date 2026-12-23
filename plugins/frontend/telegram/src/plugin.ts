@@ -579,7 +579,7 @@ export const plugin: MatbotPluginSpec = {
               if (owned.has(event.rootTraceId)) owned.add(event.traceId);
               continue;
             }
-            if (!owned.has(event.traceId)) continue;
+            if (!('traceId' in event) || !owned.has(event.traceId)) continue;
             if (event.type === 'text-delta') responseText += event.delta;
             // Sent as it arrives, ahead of the turn's prose: a file event lands while a tool is still
             // running, and the assistant's own text is only flushed once the turn completes.

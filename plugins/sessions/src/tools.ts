@@ -1,4 +1,4 @@
-import type { Tool, ToolContract, ToolResultOf, ToolContext, Session, Store, Filter, StoreQuery, FieldPath, SessionAppender, SessionRunner, ResultDetail } from '@matatbread/matbot-plugin-api';
+import type { Tool, ToolContract, ToolResultOf, ToolContext, Message, Session, Store, Filter, StoreQuery, FieldPath, SessionAppender, SessionRunner, ResultDetail } from '@matatbread/matbot-plugin-api';
 import { lastActivityAt, isStoreQueryError, HTTP_TOOL_SESSION } from '@matatbread/matbot-plugin-api';
 import { sessionIndicator, type SessionIndicator } from './read-state.js';
 import {
@@ -21,6 +21,8 @@ declare module '@matatbread/matbot-plugin-api' {
         >
       | ToolContract<Session,                          { action: 'get'; sessionId: string; markRead?: boolean }>
       | ToolContract<{ id: string;                       deferred?: true }, { action: 'mark_read'; sessionId: string }>
+      // `index` is where the message was at this read: one placed ahead of it moves it, so an edit names its `id`.
+      | ToolContract<{ id: string; messages: { index: number; message: Message }[] }, { action: 'messages'; sessionId: string; messageIds?: string[]; traceId?: string }>
       | ToolContract<{ id: string; title: string;        deferred?: true }, { action: 'rename'; sessionId: string; title: string }>
       | ToolContract<{ id: string; status: 'archived';   deferred?: true }, { action: 'hide'; sessionId: string }>
       | ToolContract<{ id: string; status: 'active';     deferred?: true }, { action: 'unhide'; sessionId: string }>
@@ -135,6 +137,7 @@ type SessionInput =
   | ({ action: 'query' } & Omit<StoreQuery, 'immutable'>)
   | { action: 'get';    sessionId: string; markRead?: boolean }
   | { action: 'mark_read'; sessionId: string }
+  | { action: 'messages'; sessionId: string; messageIds?: string[]; traceId?: string }
   | { action: 'rename'; sessionId: string; title: string }
   | { action: 'hide';   sessionId: string }
   | { action: 'unhide'; sessionId: string }
@@ -196,6 +199,9 @@ function makeSessionActionTool(store: Store<Session>, env: SessionToolEnv): Tool
       '"markRead": true records that what it returns has been shown — for a frontend displaying the ' +
       'session; reading a session for your own purposes is not showing it to anyone. "mark_read" records the ' +
       'same without returning the session, for a frontend already displaying it.\n\n' +
+      '"messages" returns only some of a session\'s messages, in order, each with its "index": those with the ids in ' +
+      '"messageIds", or those of one turn ("traceId"). One that is not there is left out. An "index" moves when a ' +
+      'message is placed ahead of it, so to edit a message, name it by its id.\n\n' +
       '"append" posts "text" into a conversation as a message from the assistant, without starting a turn. ' +
       'With no "sessionId" it goes to the conversation the run reports to — for a background job, the one ' +
       'the job was created with; in an ordinary turn, the one this call is made from. A job\'s own session ' +
@@ -250,9 +256,10 @@ function makeSessionActionTool(store: Store<Session>, env: SessionToolEnv): Tool
       type:       'object',
       required:   ['action'],
       properties: {
-        action:          { type: 'string', enum: ['list', 'query', 'get', 'mark_read', 'rename', 'hide', 'unhide', 'append', 'detach'], description: 'The operation to perform.' },
-        sessionId:       { type: 'string', description: 'ID of the target session. Required for get/mark_read/rename/hide/unhide. For append it is optional, and when given it wins outright; when omitted the default is the conversation the run reports to — never a background job\'s own session, which is a throwaway. For detach, omitted means the turn making the call.' },
-        traceId:         { type: 'string', description: 'detach only, with "sessionId": the turn to detach. Omit for whichever turn is running there.' },
+        action:          { type: 'string', enum: ['list', 'query', 'get', 'messages', 'mark_read', 'rename', 'hide', 'unhide', 'append', 'detach'], description: 'The operation to perform.' },
+        sessionId:       { type: 'string', description: 'ID of the target session. Required for get/messages/mark_read/rename/hide/unhide. For append it is optional, and when given it wins outright; when omitted the default is the conversation the run reports to — never a background job\'s own session, which is a throwaway. For detach, omitted means the turn making the call.' },
+        traceId:         { type: 'string', description: 'detach, with "sessionId": the turn to detach; omit for whichever turn is running there. messages: the turn whose messages to return.' },
+        messageIds:      { type: 'array', items: { type: 'string' }, description: 'messages only: ids of the messages to return.' },
         resultDetail:    { type: 'string', enum: ['full', 'conclusion'], description: 'append with submit "parallel", and detach: how much of the turn\'s work is placed in the conversation — "full" (default) or "conclusion" (the request and its final answer, kept whole with its reasoning, the work between folded away).' },
         reason:          { type: 'string', description: 'detach only: why the turn is being detached, shown to the person with it — e.g. "Detached after 5 tool calls by matbot-auto-detach". It changes nothing about the detach.' },
         text:            { type: 'string', description: 'append only: the message to post.' },
@@ -355,6 +362,20 @@ function makeSessionActionTool(store: Store<Session>, env: SessionToolEnv): Tool
             const mark = readTo(lastActivityAt(session));
             if (markRead === true && mark(session) !== undefined && !isSubAgent()) void editFields(sessionId, mark, session);
             yield { type: 'result', value: session };
+            return;
+          }
+
+          case 'messages': {
+            const { sessionId, messageIds, traceId } = args as Extract<SessionInput, { action: 'messages' }>;
+            if (!sessionId) { yield { type: 'error', message: 'action "messages" requires "sessionId".' }; return; }
+            if ((messageIds === undefined) === (traceId === undefined)) { yield { type: 'error', message: 'action "messages" takes "messageIds" or "traceId", one of them.' }; return; }
+            if (messageIds !== undefined && !Array.isArray(messageIds)) { yield { type: 'error', message: '"messageIds" must be an array of message ids.' }; return; }
+            const session = await store.get(sessionId);
+            if (!session) { yield { type: 'error', message: `Session "${sessionId}" not found.` }; return; }
+            const ids = new Set(messageIds);
+            const messages = session.messages.flatMap((message, index) =>
+              (traceId !== undefined ? message.traceId === traceId : ids.has(message.id)) ? [{ index, message }] : []);
+            yield { type: 'result', value: { id: sessionId, messages } };
             return;
           }
 

@@ -671,9 +671,11 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
           // A failure is logged and the entries are gone. Accounting is best-effort by its own contract
           // (see `flushUsage`), nobody downstream decides anything on it, and putting them back would
           // count them twice should the write have landed before its answer was lost.
-          await flushUsage(deps.store, id, takeUsage(id)).catch((e: unknown) => {
+          const turns = await flushUsage(deps.store, id, takeUsage(id)).catch((e: unknown) => {
             console.error(`[matbot] the usage of session "${id}" was not recorded:`, e instanceof Error ? e : String(e));
+            return [];
           });
+          if (turns.length > 0) notify(s, { type: 'accounting', sessionId: id, turns });
         } finally {
           s.running = false;
           // Spend recorded while the flush was writing found the pump running, so nothing else is coming for it.
