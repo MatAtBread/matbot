@@ -221,6 +221,11 @@ to 1.0.0, run it once on 0.6.2; the steps are in [docs/UPGRADING.md](docs/UPGRAD
 - **frontend-web: opening a long conversation no longer freezes the page while every message is drawn.** The
   messages in view are drawn at once, and the rest a few milliseconds at a time after. Drawing any message, live
   ones included, costs about half what it did.
+- **frontend-web: `bind_address` and `allowed_hosts`**, set under `default_settings:`. The first is the address to
+  listen on; without it the server still listens on every network interface, and now warns at start that anyone who
+  can reach the machine can use it. The second is a comma-separated list of the hosts it answers to, against DNS
+  rebinding; without it any is accepted, again with a warning at start. The blocks to use, alone or
+  behind a reverse proxy, are in [its README](plugins/frontend/web/README.md#restricting-who-can-reach-it).
 - **frontend-web: the + button opened in a new tab starts a new conversation**; it opened the latest one.
 - **frontend-web: a long reply is drawn faster while it streams**, in a browser with its own HTML sanitiser (Chrome,
   Edge and Firefox): the whole reply is sanitised again on each frame, which that does about ten times quicker.

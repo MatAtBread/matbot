@@ -12,6 +12,7 @@ import { clientEvent } from './client-event.js';
 import { sseComment, sseEvent } from './sse-writer.js';
 import { makeWebEnvTool } from './web-env.js';
 import { trackOwnConnections } from './own-connections.js';
+import { isAllowedHost } from './allowed-hosts.js';
 import { promises } from "node:fs";
 const { readFile } = promises;
 
@@ -27,6 +28,9 @@ export interface WebServerDeps {
    *  Absent ⇒ same-origin only. It was `*`, which on an installation walled off by its network rather than
    *  by a login let any page a user on that network visited read and drive the whole API. */
   cors?:          string;
+  /** The hostnames a request's `Host` may name, besides `localhost` and any IP address (`parseAllowedHosts`).
+   *  Absent ⇒ not checked. */
+  allowedHosts?:  ReadonlySet<string>;
   /** Refuse every request arriving on a connection this process opened. The model acts on the network
    *  from inside this process — the `http` tool, a body's `fetch` — and the UI's endpoints answer prompts,
    *  including the gate prompts that exist so a human decides what the model cannot. Off unless asked,
@@ -591,6 +595,11 @@ export function createWebServer(deps: WebServerDeps) {
 
     if (own?.opened(req.socket)) {
       json(res, 403, { error: 'This server does not accept requests from matbot\'s own process. Call the tool directly instead.' });
+      return;
+    }
+
+    if (deps.allowedHosts !== undefined && !isAllowedHost(req, deps.allowedHosts)) {
+      json(res, 421, { error: `This server does not answer to the host "${req.headers.host ?? ''}". Add it to frontend-web's allowed_hosts setting if it should.` });
       return;
     }
 

@@ -6,9 +6,10 @@ A [matbot](https://github.com/MatAtBread/matbot) plugin · **optional** · runs 
 Web UI with session management: served over HTTP + SSE on Node, mounted in-process in the browser.
 <!-- /plugin-header -->
 
-On Node it serves the UI at `http://0.0.0.0:<port>`, where the port is `MATBOT_WEB_PORT` or `19778`. If the
-port is taken it warns and carries on without a server. In the browser it mounts the same `index.html` and
-`app.js` in the page, behind an in-process transport. On Node it does nothing in a sub-agent.
+On Node it serves the UI on port `MATBOT_WEB_PORT` or `19778`, on every network interface unless
+[restricted](#restricting-who-can-reach-it). If the port is taken it warns and carries on without a
+server. In the browser it mounts the same `index.html` and `app.js` in the page, behind an in-process
+transport. On Node it does nothing in a sub-agent.
 
 ## Services
 
@@ -48,6 +49,56 @@ None.
 
 - `cors_origin`: an origin other than the server's own that may call it from a browser. Default: none
   (same-origin only).
+- `bind_address`: the address the server listens on. Default: `0.0.0.0`, every network interface, with a
+  warning at each start. Setting it, even to `0.0.0.0`, stops the warning.
+- `allowed_hosts`: the hosts the server answers to, comma-separated. Default: any, with a warning at each start.
+
+`bind_address` and `allowed_hosts` are read when the plugin loads. No tool changes them. One that cannot be used
+(not a string, or naming no host) stops the plugin loading, rather than leaving the server open.
+
+## Restricting who can reach it
+
+There is no login: whoever can reach the port can use matbot, and answer its permission prompts. To accept
+connections from this machine only, put this in `matbot.yaml` and restart:
+
+```yaml
+default_settings:
+  '@matatbread/matbot-frontend-web':
+    bind_address: 127.0.0.1
+    allowed_hosts: localhost
+```
+
+To use it from elsewhere, put a reverse proxy in front, which decides who may connect and adds HTTPS and
+HTTP/2. With the proxy on the same machine, keep `bind_address` at `127.0.0.1` so that nothing goes round it, and
+list the name people use:
+
+```yaml
+default_settings:
+  '@matatbread/matbot-frontend-web':
+    bind_address: 127.0.0.1
+    allowed_hosts: matbot.example.com
+```
+
+A proxy on another machine, or in a container, needs an address it can reach in `bind_address`, and a firewall
+that lets only the proxy connect.
+
+### `allowed_hosts`
+
+This guards against DNS rebinding: a web page you visit can point its own domain name at `127.0.0.1` or your
+network address, and the browser then treats matbot as part of that page's site. The page cannot change the name
+the browser sends in the `Host` header, so the server refuses (421) a request naming a host that is not listed.
+
+- `localhost` and any IP address are always accepted: they are not names a page can repoint. So
+  `allowed_hosts: localhost` accepts those and nothing else.
+- Without the setting the header is not checked, and the server warns so at each start.
+- List every other name the server receives: the public name if the proxy passes it on (Caddy and Traefik do, and
+  nginx with `proxy_set_header Host $host`), or the upstream's name if it does not. nginx's own default sends what
+  `proxy_pass` names, so `proxy_pass http://127.0.0.1:19778` needs no entry.
+- An entry is a host or an origin, such as `matbot.example.com, https://matbot.lan:8443`. The scheme and port are
+  ignored, and there are no wildcards.
+- `X-Forwarded-Host` is not read.
+
+It is not access control: anyone can send any `Host`. That is the proxy's job.
 
 ## Identity
 

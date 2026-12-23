@@ -194,6 +194,9 @@ endpoint can answer a prompt, which is correct for every browser the user has op
   network from inside that process (the `http` tool, a function's `fetch`, an MCP client), and node reports
   each such connection on every platform;
 - **answers its own origin only**, unless `cors_origin` names another;
+- **answers only to the hosts in `allowed_hosts`**, `localhost` and IP addresses, if that setting is present. This
+  is what stops DNS rebinding, where a page you visit points its own name at matbot's address. Without the setting
+  any host is accepted, and it warns so at start;
 - **refuses a POST not sent as `application/json`**, which is what makes a browser ask before a page on
   another origin may send one;
 - **sanitises model output**: HTML in a reply is kept, minus what runs script or changes the page
@@ -383,7 +386,17 @@ authority, so it is not gated. A different profiles implementation could choose 
 - **Run matbot as a dedicated, unprivileged user.** Membership of the `docker` group is root-equivalent.
   Membership of `sudo` is not, unless `NOPASSWD` is set or a ticket is cached.
 - **Treat the UI's network as the authentication boundary.** Everyone who can reach the port can use the
-  installation, by principle 1.
+  installation, by principle 1. `frontend-web` listens on every network interface unless told otherwise, and
+  warns so at start. Behind a reverse proxy on the same machine, set:
+
+  ```yaml
+  default_settings:
+    '@matatbread/matbot-frontend-web':
+      bind_address: 127.0.0.1
+      allowed_hosts: matbot.example.com   # the name the proxy passes on
+  ```
+
+  The details are in [its README](../plugins/frontend/web/README.md#restricting-who-can-reach-it).
 - **An egress proxy** is the deployment-level control for where matbot may connect. The gates decide per
   request; a proxy can enforce a policy that nothing in the process can lift. See below.
 - **A remembered answer can hide a configured one.** Answering a prompt stores that scope's configured

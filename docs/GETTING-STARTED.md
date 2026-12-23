@@ -151,6 +151,19 @@ Installing with npm…
 The plugin loads straight away, without a restart, and is added to `matbot.yaml` so that it loads again
 next time. Open the address it printed and your current conversation carries on in the browser.
 
+There is no login, and by default anyone who can reach your machine over the network can open it too. To
+accept connections from this machine only, add this to `matbot.yaml` (Step 5) and restart:
+
+```yaml
+default_settings:
+  '@matatbread/matbot-frontend-web':
+    bind_address: 127.0.0.1
+    allowed_hosts: localhost
+```
+
+To reach it from elsewhere, use a reverse proxy
+([how](../plugins/frontend/web/README.md#restricting-who-can-reach-it)).
+
 The [plugin table in the README](../README.md#plugins) lists everything available. Good first choices
 are `workspace` (files the model can read and write), `frontend/web` (a browser UI), `sessions` (list
 and reopen saved conversations) and `skills` (reusable instructions the model looks up when it needs
