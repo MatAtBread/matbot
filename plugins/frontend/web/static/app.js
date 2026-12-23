@@ -292,17 +292,53 @@ if (typeof DOMPurify !== 'undefined') {
   });
 }
 
-function md(text) {
-  if (!text) return '';
-  if (typeof marked === 'undefined' || typeof DOMPurify === 'undefined') return '<p>' + escHtml(text) + '</p>';
-  const result = DOMPurify.sanitize(marked.parse(text));
-  // Open all links in new tab. The code-block copy button is spliced in here rather than via a
-  // `renderer.code` override: marked is loaded unpinned from the CDN and that hook's signature changed at
-  // v13, whereas `<pre>` in the output has not. Being part of the HTML, it also survives the streaming
-  // path re-setting innerHTML on every delta.
-  return result
-    .replace(/<a /g, '<a target=\"_blank\" rel=\"noopener noreferrer\" ')
-    .replace(/<pre>/g, '<pre>' + COPY_BTN_HTML);
+// The browser's own sanitiser, where it has one: about ten times quicker, and a streaming reply is sanitised
+// again on every frame. It takes only what markdown itself makes. A text with raw HTML in it goes to DOMPurify,
+// because this one never keeps an <iframe> and lets an `id` or `name` shadow the page's own. Which of the two
+// a text goes to decides how much of it survives, never whether it is safe: both remove what runs.
+//
+// `removeUnsafe` tells the standard API from the trial of the same name that came before it.
+const MARKDOWN = 'setHTML' in Element.prototype && typeof Sanitizer !== 'undefined' && 'removeUnsafe' in Sanitizer.prototype
+  ? new Sanitizer({
+      elements: [
+        'p', 'br', 'hr', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'em', 'strong', 'del', 'blockquote', 'ul', 'li', 'pre',
+        'table', 'thead', 'tbody', 'tr',
+        { name: 'ol',    attributes: ['start'] },
+        { name: 'code',  attributes: ['class'] },
+        { name: 'th',    attributes: ['align'] },
+        { name: 'td',    attributes: ['align'] },
+        { name: 'input', attributes: ['type', 'checked', 'disabled'] },
+        { name: 'a',     attributes: ['href', 'title'] },
+        { name: 'img',   attributes: ['src', 'alt', 'title'] },
+      ],
+      attributes: [], comments: false, dataAttributes: false,
+    })
+  : null;
+
+// It refuses `javascript:` and no other scheme, so the rest are held to DOMPurify's rule here, read as it reads
+// them: without the white space and control characters a browser ignores in a URL.
+/** @param {Element} el @param {string} attr */
+function dropOddUrl(el, attr) {
+  const url = (el.getAttribute(attr) ?? '').replace(/[\u0000-\u0020\u00A0\u1680\u180E\u2000-\u2029\u205F\u3000]/g, '');
+  if (url && !PURIFY.ALLOWED_URI_REGEXP.test(url) && !(el.localName === 'img' && url.startsWith('data:'))) el.removeAttribute(attr);
+}
+
+/** @param {Element} el @param {string} text */
+function drawMd(el, text) {
+  if (!text) { el.textContent = ''; return; }
+  const tokens = typeof marked === 'undefined' ? null : marked.lexer(text);
+  let raw = false;
+  if (tokens) marked.walkTokens(tokens, t => { raw ||= t.type === 'html'; });
+  if (tokens && MARKDOWN && !raw) {
+    el.setHTML(marked.parser(tokens), { sanitizer: MARKDOWN });
+    for (const a of el.querySelectorAll('a[href]'))  dropOddUrl(a, 'href');
+    for (const i of el.querySelectorAll('img[src]')) dropOddUrl(i, 'src');
+  }
+  else if (tokens && typeof DOMPurify !== 'undefined') el.innerHTML = DOMPurify.sanitize(marked.parser(tokens));
+  else { el.innerHTML = '<p>' + escHtml(text) + '</p>'; return; }
+  for (const a of el.querySelectorAll('a')) { a.setAttribute('target', '_blank'); a.setAttribute('rel', 'noopener noreferrer'); }
+  // Added here rather than by a `renderer.code` override, whose signature is marked's to change.
+  for (const pre of el.querySelectorAll('pre')) if (!pre.hasAttributes()) pre.insertAdjacentHTML('afterbegin', COPY_BTN_HTML);
 }
 
 // The glyph is CSS `::before` content, never a text node, so a message's innerText — which includes its
@@ -320,7 +356,7 @@ let deferDrawing = false;
 function setMd(el, text) {
   if (deferDrawing) { el.textContent = text ?? ''; undrawn.set(el, text); return; }
   undrawn.delete(el);
-  el.innerHTML = md(text);
+  drawMd(el, text);
 }
 
 // Whether anything in view was still to be drawn.
@@ -347,7 +383,7 @@ function drawRest() {
     const top    = messagesEl.getBoundingClientRect().top;
     const anchor = [...messagesEl.children].find(el => el.getBoundingClientRect().bottom > top);
     const want   = anchor ? anchor.getBoundingClientRect().top - owed : 0;
-    const until  = performance.now() + 8;
+    const until  = performance.now() + 4;   // laying out what this draws takes longer than drawing it
     drawInView();
     for (const el of [...mine.keys()].reverse()) {
       if (performance.now() >= until) break;
@@ -2472,7 +2508,7 @@ function markEditable(bubble) {
 }
 
 // Edit a committed user turn in place and send it again. Replaces the rendered markdown with a plain
-// textarea over the stored text — the bubble shows `md()` output, so the source has to come from the
+// textarea over the stored text — the bubble shows it drawn, so the source has to come from the
 // session, not the DOM. Only the human blocks are offered: robo blocks were injected by hooks (a
 // `contextual` trigger) and will be injected afresh by the new turn, so carrying them would double them.
 async function editUserTurn(bubble) {
@@ -2690,7 +2726,7 @@ function renderMarker(part) {
     details.classList.add('retraction-block');
     body.classList.add('md-body');
     body.style.whiteSpace = 'normal';   // thinking-content defaults to pre-wrap; rendered markdown needs normal flow
-    body.innerHTML = md(text || '_(no text content)_');
+    setMd(body, text || '_(no text content)_');
     wrap.appendChild(details);
     return wrap;
   }
@@ -2740,7 +2776,7 @@ function renderMarker(part) {
     body.className = 'marker-prompt-body';
     const q = document.createElement('div');
     q.className = 'marker-prompt-q md-body';
-    q.innerHTML = md(String(data.question ?? ''));
+    setMd(q, String(data.question ?? ''));
     body.appendChild(q);
     const a = document.createElement('div');
     a.className = 'marker-prompt-a';
@@ -3553,7 +3589,7 @@ function makePromptDialog(ev) {
     }
     const q = document.createElement('div');
     q.className = 'prompt-question';
-    q.innerHTML = md(questionText);
+    setMd(q, questionText);
     block.appendChild(q);
     // A select that is the product of independent choices (a permission's subject, lifetime and
     // effect) gets one control per axis. The answer is the chosen values joined by '|' in axis order —
@@ -3930,7 +3966,7 @@ async function renderTurn(sid, traceId) {
           const el       = getOrMakeTextEl();
           const snapshot = textAccum;
           onNextFrame(el, () => {
-            el.innerHTML = md(snapshot);
+            setMd(el, snapshot);
             scrollToOutputStart(el);
           });
           break;

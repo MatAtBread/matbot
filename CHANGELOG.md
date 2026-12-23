@@ -221,6 +221,10 @@ to 1.0.0, run it once on 0.6.2; the steps are in [docs/UPGRADING.md](docs/UPGRAD
 - **frontend-web: opening a long conversation no longer freezes the page while every message is drawn.** The
   messages in view are drawn at once, and the rest a few milliseconds at a time after. Drawing any message, live
   ones included, costs about half what it did.
+- **frontend-web: a long reply is drawn faster while it streams**, in a browser with its own HTML sanitiser (Chrome,
+  Edge and Firefox): the whole reply is sanitised again on each frame, which that does about ten times quicker.
+  Markdown goes to it; a message with raw HTML in it, and every message in other browsers, goes to DOMPurify as
+  before. `pnpm --filter @matatbread/matbot-frontend-web check:sanitise` compares the two in a real browser.
 - **frontend-web: a conversation slow to load is no longer drawn over one opened after it.** The page then showed
   the first one's messages and followed its events, while a message typed there went to the second.
 - **sessions: `session_action mark_read`** records that a session has been shown without returning it. `frontend-web`

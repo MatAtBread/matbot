@@ -27,7 +27,7 @@ function page(count: number) {
   messagesEl.children = els;
   let clock = 0;
   const ctx = createContext({
-    messagesEl, md: (t: string) => { clock += 5; return `<p>${t}</p>`; },      // two to a slice of 8
+    messagesEl, drawMd: (el: El, t: string) => { clock += 3; el.innerHTML = `<p>${t}</p>`; },      // two to a slice of 4
     performance: { now: () => clock },
     requestAnimationFrame: (fn: () => void) => { frames.push(fn); },
     programmaticScrollTo: (fn: () => void) => { fn(); },
@@ -103,4 +103,29 @@ test('a conversation that arrives after another was opened is not drawn over it'
   waiting.get('quick')!({ id: 'quick' }); await quick;
   waiting.get('slow')!({ id: 'slow' });   await slow;
   assert.deepEqual(did, ['draw quick', 'stream quick']);
+});
+
+// What each sanitiser lets through is held in real browsers, by plugins/frontend/web/scripts/check-sanitise.mjs.
+test('the browser\'s sanitiser is given markdown, and DOMPurify whatever holds raw HTML or finds no other', () => {
+  const drawn = (sanitizer: object, raw: boolean): string => {
+    const used: string[] = [];
+    const el = { set innerHTML(_: string) { used.push('innerHTML'); }, setHTML: () => { used.push('setHTML'); }, querySelectorAll: () => [] };
+    class Element {}
+    if ('setHTML' in sanitizer) (Element.prototype as { setHTML?: unknown }).setHTML = el.setHTML;
+    class Sanitizer {}
+    if ('removeUnsafe' in sanitizer) (Sanitizer.prototype as { removeUnsafe?: unknown }).removeUnsafe = () => {};
+    const ctx = createContext({
+      Element, Sanitizer, PURIFY: {}, escHtml: String,
+      marked: { lexer: () => [{ type: raw ? 'html' : 'text' }], parser: () => '', walkTokens: (ts: object[], fn: (t: object) => void) => { ts.forEach(fn); } },
+      DOMPurify: { sanitize: () => { used.push('DOMPurify'); return ''; } },
+    });
+    runInContext(`${slice('const MARKDOWN = ', '// The glyph is CSS')}\nthis.draw = drawMd;`, ctx);
+    (ctx.draw as (el: object, text: string) => void)(el, 'x');
+    return used.join();
+  };
+  const standard = { setHTML: true, removeUnsafe: true };
+  assert.equal(drawn(standard, false), 'setHTML');
+  assert.equal(drawn(standard, true), 'DOMPurify,innerHTML');
+  assert.equal(drawn({}, false), 'DOMPurify,innerHTML');
+  assert.equal(drawn({ setHTML: true }, false), 'DOMPurify,innerHTML', 'an older trial of the API is not used');
 });
