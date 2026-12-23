@@ -20,6 +20,7 @@ declare module '@matatbread/matbot-plugin-api' {
           { action: 'query' } & Omit<StoreQuery, 'immutable'>
         >
       | ToolContract<Session,                          { action: 'get'; sessionId: string; markRead?: boolean }>
+      | ToolContract<{ id: string;                       deferred?: true }, { action: 'mark_read'; sessionId: string }>
       | ToolContract<{ id: string; title: string;        deferred?: true }, { action: 'rename'; sessionId: string; title: string }>
       | ToolContract<{ id: string; status: 'archived';   deferred?: true }, { action: 'hide'; sessionId: string }>
       | ToolContract<{ id: string; status: 'active';     deferred?: true }, { action: 'unhide'; sessionId: string }>
@@ -133,6 +134,7 @@ type SessionInput =
   | { action: 'list';   includeArchived?: boolean }
   | ({ action: 'query' } & Omit<StoreQuery, 'immutable'>)
   | { action: 'get';    sessionId: string; markRead?: boolean }
+  | { action: 'mark_read'; sessionId: string }
   | { action: 'rename'; sessionId: string; title: string }
   | { action: 'hide';   sessionId: string }
   | { action: 'unhide'; sessionId: string }
@@ -155,12 +157,13 @@ function makeSessionActionTool(store: Store<Session>, env: SessionToolEnv): Tool
   // copy back unconditionally at turn end, so a CAS landing mid-turn succeeds and is then silently undone.
   // So the edit is the runner's to make (`SessionRunner.write`), which waits for that turn if there is one.
   // Setting a field composes with any other write, so a lost compare-and-swap reads again and re-applies.
-  // `edit` may depend on what the write finds: `undefined` from it is nothing to write.
+  // `edit` may depend on what the write finds: `undefined` from it is nothing to write. `known` is the session
+  // where the caller has already read it.
   const editFields = async (
-    sessionId: string, edit: FieldEdit | ((session: Session) => FieldEdit | undefined),
+    sessionId: string, edit: FieldEdit | ((session: Session) => FieldEdit | undefined), known?: Session,
   ): Promise<string | { deferred?: true }> => {
     if (isSubAgent()) return JOB_CANNOT_EDIT;
-    if (!(await store.get(sessionId))) return `Session "${sessionId}" not found.`;
+    if (!(known ?? await store.get(sessionId))) return `Session "${sessionId}" not found.`;
     let outcome: string | undefined = CONCURRENT;
     const attempt = async (): Promise<boolean> => {
       const session = await store.get(sessionId);
@@ -191,7 +194,8 @@ function makeSessionActionTool(store: Store<Session>, env: SessionToolEnv): Tool
       'Each "list"/"query" row may carry "state": "prompting" (a turn is waiting on an answer from a person), ' +
       '"running" (a turn is running or queued) or "unread" (it has messages nobody has been shown). "get" with ' +
       '"markRead": true records that what it returns has been shown — for a frontend displaying the ' +
-      'session; reading a session for your own purposes is not showing it to anyone.\n\n' +
+      'session; reading a session for your own purposes is not showing it to anyone. "mark_read" records the ' +
+      'same without returning the session, for a frontend already displaying it.\n\n' +
       '"append" posts "text" into a conversation as a message from the assistant, without starting a turn. ' +
       'With no "sessionId" it goes to the conversation the run reports to — for a background job, the one ' +
       'the job was created with; in an ordinary turn, the one this call is made from. A job\'s own session ' +
@@ -246,8 +250,8 @@ function makeSessionActionTool(store: Store<Session>, env: SessionToolEnv): Tool
       type:       'object',
       required:   ['action'],
       properties: {
-        action:          { type: 'string', enum: ['list', 'query', 'get', 'rename', 'hide', 'unhide', 'append', 'detach'], description: 'The operation to perform.' },
-        sessionId:       { type: 'string', description: 'ID of the target session. Required for get/rename/hide/unhide. For append it is optional, and when given it wins outright; when omitted the default is the conversation the run reports to — never a background job\'s own session, which is a throwaway. For detach, omitted means the turn making the call.' },
+        action:          { type: 'string', enum: ['list', 'query', 'get', 'mark_read', 'rename', 'hide', 'unhide', 'append', 'detach'], description: 'The operation to perform.' },
+        sessionId:       { type: 'string', description: 'ID of the target session. Required for get/mark_read/rename/hide/unhide. For append it is optional, and when given it wins outright; when omitted the default is the conversation the run reports to — never a background job\'s own session, which is a throwaway. For detach, omitted means the turn making the call.' },
         traceId:         { type: 'string', description: 'detach only, with "sessionId": the turn to detach. Omit for whichever turn is running there.' },
         resultDetail:    { type: 'string', enum: ['full', 'conclusion'], description: 'append with submit "parallel", and detach: how much of the turn\'s work is placed in the conversation — "full" (default) or "conclusion" (the request and its final answer, kept whole with its reasoning, the work between folded away).' },
         reason:          { type: 'string', description: 'detach only: why the turn is being detached, shown to the person with it — e.g. "Detached after 5 tool calls by matbot-auto-detach". It changes nothing about the detach.' },
@@ -346,8 +350,25 @@ function makeSessionActionTool(store: Store<Session>, env: SessionToolEnv): Tool
             // Read up to what this call returns, not to whatever is there when the write lands: it waits for
             // a running turn, whose reply nobody has been shown. Not awaited — the reader has its answer, and
             // a mark that cannot land leaves the session unread, which is the truth.
-            if (markRead === true && !isSubAgent()) void editFields(sessionId, readTo(lastActivityAt(session)));
+            // A session already read this far is asked nothing: a write re-lists every session in every open
+            // page, and even finding out there is none to make would read this one from the store twice more.
+            const mark = readTo(lastActivityAt(session));
+            if (markRead === true && mark(session) !== undefined && !isSubAgent()) void editFields(sessionId, mark, session);
             yield { type: 'result', value: session };
+            return;
+          }
+
+          case 'mark_read': {
+            const { sessionId } = args as Extract<SessionInput, { action: 'mark_read' }>;
+            if (!sessionId) { yield { type: 'error', message: 'action "mark_read" requires "sessionId".' }; return; }
+            if (isSubAgent()) { yield { type: 'error', message: JOB_CANNOT_EDIT }; return; }
+            const session = await store.get(sessionId);
+            if (!session) { yield { type: 'error', message: `Session "${sessionId}" not found.` }; return; }
+            // As for `get`: read to what is there now, whatever a turn it waits for goes on to add.
+            const mark    = readTo(lastActivityAt(session));
+            const outcome = mark(session) === undefined ? {} : await editFields(sessionId, mark, session);
+            if (typeof outcome === 'string') { yield { type: 'error', message: outcome }; return; }
+            yield { type: 'result', value: { id: sessionId, ...outcome } };
             return;
           }
 

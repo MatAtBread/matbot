@@ -788,16 +788,19 @@ export function createWebServer(deps: WebServerDeps) {
     // --- POST /sessions ---
     if (method === 'POST' && url === '/sessions') {
       // An empty body is the original form and still means a plain active session.
-      let body: { status?: unknown };
+      let body: { status?: unknown; read?: unknown };
       try {
         const raw = await readBody(req);
-        body = raw.trim() === '' ? {} : JSON.parse(raw) as { status?: unknown };
+        body = raw.trim() === '' ? {} : JSON.parse(raw) as { status?: unknown; read?: unknown };
       } catch { json(res, 400, { error: 'Invalid JSON' }); return; }
-      const { status } = body;
+      const { status, read } = body;
       if (status !== undefined && status !== 'active' && status !== 'archived' && status !== 'pinned') {
         json(res, 400, { error: `"status" must be "active", "archived" or "pinned".` }); return;
       }
-      const session = createSession(status !== undefined ? { status } : {});
+      if (read !== undefined && typeof read !== 'boolean') { json(res, 400, { error: '"read" must be a boolean.' }); return; }
+      const created = createSession(status !== undefined ? { status } : {});
+      // `readAt` is the sessions plugin's: absent, a session is not tracked, and never shows as unread.
+      const session = read === true ? { ...created, readAt: created.createdAt } : created;
       await deps.store.set(session.id, session);
       json(res, 201, { id: session.id });
       return;

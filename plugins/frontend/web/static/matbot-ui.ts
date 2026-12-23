@@ -57,7 +57,7 @@ declare global {
     hostRuntime: 'node' | 'browser';
     /** Run a tool and resolve its result, narrowed by the params passed. Throws on a tool error. */
     callTool<K extends ToolName, P extends ToolArgs<K>>(name: K, input?: P): Promise<ToolResult<K, P>>;
-    createSession(opts?: { status?: 'active' | 'archived' | 'pinned' }): Promise<{ id: string }>;
+    createSession(opts?: { status?: 'active' | 'archived' | 'pinned'; read?: boolean }): Promise<{ id: string }>;
     submit(sessionId: string, body: { content: unknown; provider?: string; concatQueue?: boolean; mode?: string }): Promise<{ queued: boolean; traceId?: string }>;
     sessionEvents(sessionId: string, signal?: AbortSignal): AsyncIterable<any>;
     /** One turn on a session nobody else holds, made for it and gone when it ends: its events, its questions

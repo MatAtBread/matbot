@@ -637,7 +637,10 @@ async function fetchSession(id, markRead) {
   try { return await callTool('session_action', { action: 'get', sessionId: id }); }
   catch { return null; }
 }
-function markShown(id) { if (shownNow(id)) void apiGetSession(id); }
+// The page already shows it, so nothing comes back but the acknowledgement: a long session is megabytes.
+function markShown(id) {
+  if (shownNow(id) && id !== dwellId) callTool('session_action', { action: 'mark_read', sessionId: id }).catch(() => { /* stays unread */ });
+}
 document.addEventListener('visibilitychange', () => { if (currentSessionId) markShown(currentSessionId); });
 async function apiListProviders() { try { return (await callTool('provider', { action: 'list' })).providers.filter(p => p.alias === undefined).map(p => p.name); } catch { return []; } }
 
@@ -710,7 +713,8 @@ async function hideSession(id) {
 }
 
 async function apiNewSession() {
-  return T.createSession();
+  // Its reader is looking at it: a reply that lands after they have moved on is then unread.
+  return T.createSession({ read: true });
 }
 
 // ── Formatting ────────────────────────────────────────────────────────────────

@@ -197,6 +197,15 @@ to 1.0.0, run it once on 0.6.2; the steps are in [docs/UPGRADING.md](docs/UPGRAD
   (an `ephemeral` trigger's output, a `retract` trigger's correction, an interrupt's note) reaches the model
   after a tool call too. They sent only the results of a tool message, which is what the context is folded
   onto, so it was lost from every request after the turn's first tool round.
+- **storage-filesystem: listing sessions no longer re-parses most of a large store.** Parsed documents were kept
+  up to 64 MB, and a listing reads every document in turn, so a store larger than that evicted what the next
+  listing needed. They are now held weakly, with no limit: the garbage collector reclaims them.
+- **sessions: opening a session already read to its end no longer reads it twice more** to find that there is no
+  read mark to write.
+- **sessions: `session_action mark_read`** records that a session has been shown without returning it. `frontend-web`
+  uses it after each turn and on returning to the tab, where it fetched the whole session to do so.
+- **frontend-web: a reply that lands after its new session has been left shows as unread.** The page creates a
+  session as read (`POST /sessions` takes `read: true`); it was untracked until first marked, and so read as read.
 - **storage-filesystem: on Windows, a write no longer fails because the document is being read.** Windows refuses
   to replace a file that is open, so a write that overlapped a read of the same document failed with `EPERM` and
   was lost: a session's messages, or its usage. There, replacing a document now waits for reads of it in progress,

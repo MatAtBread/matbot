@@ -120,6 +120,7 @@ function makeInProcessTransport(services) {
 
   async function createSessionFn(opts) {
     const session = createSession(opts?.status === undefined ? {} : { status: opts.status });
+    if (opts?.read === true) session.readAt = session.createdAt;
     await services.sessions.set(session.id, session);
     return { id: session.id };
   }

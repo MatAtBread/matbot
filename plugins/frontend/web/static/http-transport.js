@@ -7,7 +7,8 @@
 // Contract — `window.matbotTransport`:
 //   hostRuntime                                    -> 'node' | 'browser'  which runtime the UI is on
 //   callTool(name, input)                          -> Promise<any>     buffered tool call (throws on error)
-//   createSession({ status }?)                     -> Promise<{ id }>   status 'archived' creates it hidden
+//   createSession({ status, read }?)               -> Promise<{ id }>   status 'archived' creates it hidden;
+//                                                     read: true, that a reader is being shown it
 //   submit(sid, { content, provider, concatQueue, mode }) -> Promise<{ queued, traceId }>  (throws on failure)
 //   sessionEvents(sid, signal)                     -> AsyncIterable<PipelineEvent>   all turn output for the session
 //   ephemeral({ content, provider }, signal)       -> AsyncIterable<event>  one turn on a session made for it,
@@ -94,7 +95,7 @@
   async function createSession(opts) {
     const r = await apiFetch('/sessions', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(opts?.status === undefined ? {} : { status: opts.status }),
+      body: JSON.stringify({ status: opts?.status, read: opts?.read }),
     });
     return r.json();
   }
