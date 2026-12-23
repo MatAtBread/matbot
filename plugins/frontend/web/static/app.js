@@ -1976,7 +1976,7 @@ function paneFor(traceId) {
     const body = document.createElement('div');
     body.className = 'parallel-body';
 
-    pane.append(chrome, summary, body);
+    pane.append(chrome, summary, body, makePaneGrip(pane));
     parallelOverlayEl.appendChild(pane);
     parallelPanes.set(traceId, pane);
     // The overlay is a flex sibling of #messages, so a new pane shortens the scrollport: re-pin the
@@ -1984,6 +1984,35 @@ function paneFor(traceId) {
     scrollMessagesToBottom();
   }
   return pane;
+}
+
+// The bottom-right corner, dragged to size the pane. Bounded by the conversation it floats over, so the
+// corner cannot be left under the composer or off the page, out of reach.
+function makePaneGrip(pane) {
+  const grip = document.createElement('div');
+  grip.className = 'parallel-grip';
+  grip.title = 'Drag to resize';
+  grip.innerHTML = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M15 6l-9 9M15 11l-4 4"/></svg>';
+  let drag = null;
+  grip.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();                     // no text selection, no focus taken from the composer
+    grip.setPointerCapture(e.pointerId);
+    const r = pane.getBoundingClientRect();
+    drag = { x: e.clientX, y: e.clientY, w: r.width, h: r.height };
+  });
+  grip.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    const maxW = parallelOverlayEl.clientWidth;
+    const maxH = messagesEl.getBoundingClientRect().bottom - pane.getBoundingClientRect().top - 8;
+    const w = Math.max(Math.min(240, maxW), Math.min(maxW, drag.w + e.clientX - drag.x));
+    const h = Math.max(80, Math.min(maxH, drag.h + e.clientY - drag.y));
+    pane.style.setProperty('--pane-w', `${w}px`);
+    pane.style.setProperty('--pane-h', `${h}px`);
+    pane.classList.add('resized');
+  });
+  grip.addEventListener('lostpointercapture', () => { drag = null; });
+  return grip;
 }
 
 // Where a pane's MESSAGES live. Everything landing moves comes from here, so the chrome stays behind.

@@ -1215,6 +1215,33 @@
     /* The pane always has chrome now, so `:empty` no longer says "nothing to show" — the body does. */
     .parallel-pane:not(:has(.parallel-body .message)) { display: none; }
 
+    /* Dragged to a size (`makePaneGrip`). In variables rather than inline width/height, so minimising
+       ignores them and restoring brings them back. `margin-right: auto` holds the left edge still: the
+       overlay packs to the right, which would move the far edge instead of the corner being dragged. */
+    .parallel-pane.resized:not(.minimized) {
+      flex-basis: var(--pane-w);
+      max-width: 100%;
+      height: var(--pane-h);
+      max-height: 85vh;
+      margin-right: auto;
+    }
+    /* Not CSS `resize`: that needs `overflow` on the pane, which clips its chrome, and on the body its
+       handle is only as big as the 5px scrollbars. */
+    .parallel-grip {
+      position: absolute;
+      right: 0;
+      bottom: 0;
+      width: 20px;
+      height: 20px;
+      cursor: nwse-resize;
+      touch-action: none;
+      color: var(--indigo-700);
+      opacity: 0.55;
+    }
+    .parallel-grip:hover, .parallel-grip:active { opacity: 1; }
+    .parallel-grip svg { display: block; width: 100%; height: 100%; }
+    .parallel-pane.minimized .parallel-grip { display: none; }
+
     /* Chrome: floated top-right, out of the content flow, so it never shifts the messages. */
     .parallel-chrome {
       position: absolute;

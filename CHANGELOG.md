@@ -218,6 +218,7 @@ to 1.0.0, run it once on 0.6.2; the steps are in [docs/UPGRADING.md](docs/UPGRAD
   uses it after each turn and on returning to the tab, where it fetched the whole session to do so.
 - **frontend-web: a reply that lands after its new session has been left shows as unread.** The page creates a
   session as read (`POST /sessions` takes `read: true`); it was untracked until first marked, and so read as read.
+- **frontend-web: a parallel or detached turn's pane can be resized**, by dragging its bottom-right corner.
 - **storage-filesystem: on Windows, a write no longer fails because the document is being read.** Windows refuses
   to replace a file that is open, so a write that overlapped a read of the same document failed with `EPERM` and
   was lost: a session's messages, or its usage. There, replacing a document now waits for reads of it in progress,
