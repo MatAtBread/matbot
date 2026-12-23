@@ -5,7 +5,7 @@ export type { AssembleOptions, AssembledMachine, HostGate, HostMembers, PreScann
 export { loadPlugins } from './loader.js';
 export type { LoadRequest } from './loader.js';
 export {
-  getFailedPlugins, getPluginNameForSpecifier, getRegisteredPlugins, getSpecifierForPlugin, teardownPlugins,
+  getFailedPlugins, getPluginNameForSpecifier, getRegisteredPlugins, getSpecifierForPlugin, recordFailedPlugin, teardownPlugins,
   unloadPluginBySpecifier,
 } from './registry.js';
 export { createPluginTool } from './plugin-tool.js';

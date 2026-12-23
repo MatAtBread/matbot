@@ -33,7 +33,7 @@ async function fixtureProvider(dir: string): Promise<string> {
   const pkg = join(dir, 'whoami-provider');
   await mkdir(pkg, { recursive: true });
   await writeFile(join(pkg, 'package.json'), JSON.stringify({
-    name: 'whoami-provider', version: '1.0.0', type: 'module', matbotRuntime: ['node'], exports: './index.js',
+    name: 'whoami-provider', version: '1.0.0', type: 'module', keywords: ['matbot-plugin-node'], exports: './index.js',
   }));
   await writeFile(join(pkg, 'index.js'), `
     const adapter = {

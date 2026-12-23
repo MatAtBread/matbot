@@ -24,7 +24,7 @@ async function project(entry: string): Promise<{ configPath: string; dir: string
   const pluginDir = join(dir, 'plugins', 'discoverable');
   await mkdir(pluginDir, { recursive: true });
   await writeFile(join(pluginDir, 'package.json'), JSON.stringify({
-    name: NAME, version: '1.0.0', type: 'module', matbotRuntime: ['node'],
+    name: NAME, version: '1.0.0', type: 'module', keywords: ['matbot-plugin-node'],
     exports: { '.': './index.ts' },
     // The pre-filter: a package that declares plugin-api is a candidate. Not imported by the fixture, so
     // nothing has to resolve for the discovery walk to import it.

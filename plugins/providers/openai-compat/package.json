@@ -1,9 +1,5 @@
 {
   "name": "@matatbread/matbot-provider-openai-compat",
-  "matbotRuntime": [
-    "node",
-    "browser"
-  ],
   "matbotDisposition": "standard",
   "version": "1.0.0",
   "engines": {
@@ -12,10 +8,11 @@
   "files": [
     "src"
   ],
-  "description": "OpenAI-compatible chat completions adapter (OpenAI and any compatible endpoint) with streaming and tool calls.",
+  "description": "OpenAI-compatible chat completions adapter (OpenAI and any compatible endpoint) with streaming and tool calls. keywords:matbot-plugin-node keywords:matbot-plugin-browser",
   "keywords": [
     "matbot",
-    "matbot-plugin",
+    "matbot-plugin-node",
+    "matbot-plugin-browser",
     "matbot-provider",
     "llm",
     "ai",

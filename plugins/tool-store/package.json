@@ -1,9 +1,5 @@
 {
   "name": "@matatbread/matbot-tool-store",
-  "matbotRuntime": [
-    "node",
-    "browser"
-  ],
   "matbotDisposition": "optional",
   "version": "1.0.0",
   "engines": {
@@ -12,10 +8,11 @@
   "files": [
     "src"
   ],
-  "description": "Define named persistent stores with generated CRUD tools (`store_action`), and a control-ui panel per store.",
+  "description": "Define named persistent stores with generated CRUD tools (`store_action`), and a control-ui panel per store. keywords:matbot-plugin-node keywords:matbot-plugin-browser",
   "keywords": [
     "matbot",
-    "matbot-plugin",
+    "matbot-plugin-node",
+    "matbot-plugin-browser",
     "llm",
     "ai",
     "agent"

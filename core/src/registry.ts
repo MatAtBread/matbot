@@ -1,7 +1,7 @@
 import {
   type Tool, type ToolRegistry, type Hook, type PromptFn, type FrontendInfo, type ProviderAdapter, type ProviderConfig,
   type FailedPlugin, scopedNotifier, askPermissionGate, type MatbotPlugin, type MatbotMachine, type MatbotRuntime,
-  type MatbotServices, type Mounted, type ProviderAdapterFactory, PLUGIN_API_VERSION, RegistryChangeKind, failureOf,
+  type MatbotServices, type Mounted, type Notifier, type ProviderAdapterFactory, PLUGIN_API_VERSION, ItemChangeKind, RegistryChangeKind, failureOf,
   notifyingStore, withFailure, type ServiceOrigin, type Store,
 } from '@matatbread/matbot-plugin-api';
 import { unifyServices } from './machine/host-machine.js';
@@ -228,17 +228,25 @@ export function getFailedPlugins(): readonly FailedPlugin[] {
   return state.failedPlugins;
 }
 
-/** Record (or replace, by specifier) a plugin the loader skipped. Called from loader.ts skip points. */
+/** Record (or replace, by specifier) a configured plugin that did not load. */
 export function recordFailedPlugin(entry: FailedPlugin): void {
   const idx = state.failedPlugins.findIndex(f => f.specifier === entry.specifier);
   if (idx === -1) state.failedPlugins.push(entry);
   else            state.failedPlugins[idx] = entry;
+  announceFailedPlugins(entry.specifier, 'saved');
 }
 
 /** Drop any recorded failure for a specifier — a fixed + reloaded plugin drops off the failed list. */
 export function clearFailedPlugin(specifier: string): void {
   const idx = state.failedPlugins.findIndex(f => f.specifier === specifier);
-  if (idx !== -1) state.failedPlugins.splice(idx, 1);
+  if (idx === -1) return;
+  state.failedPlugins.splice(idx, 1);
+  announceFailedPlugins(specifier, 'deleted');
+}
+
+// A plugin refused before it was registered is no `RegistryChange`, and `plugin list` reports it all the same.
+function announceFailedPlugins(specifier: string, operation: 'saved' | 'deleted'): void {
+  bus?.notify({ kind: ItemChangeKind, source: 'plugins', namespace: 'plugins', id: specifier, operation });
 }
 
 export function getRegisteredFrontendPlugins(): ReadonlyMap<string, FrontendInfo> {
@@ -279,6 +287,14 @@ let originOf: ((key: string) => ServiceOrigin | undefined) | undefined;
 export function installServiceOrigins(fn: ((key: string) => ServiceOrigin | undefined) | undefined): void { originOf = fn; }
 /** `registeredBy` for the assembled machine; `undefined` with none assembled, which a reader treats as unknown. */
 export function serviceOriginResolver(): ((key: string) => ServiceOrigin | undefined) | undefined { return originOf; }
+
+// The bus, installed by the assembled machine for the same reason: the `plugin` tool is built before there is one.
+let bus: Notifier | undefined;
+export function installNotifier(notifier: Notifier | undefined): void { bus = notifier; }
+/** A search of the npm registry at `registry` ended, so what `plugin discover_remote` answers may have changed. */
+export function announceRegistrySearched(registry: string): void {
+  bus?.notify({ kind: ItemChangeKind, source: 'plugins', namespace: 'plugin-registry', id: registry, operation: 'saved' });
+}
 
 // A displaced StorageBackend is closed by the swap, so there is nothing beneath to reinstate.
 const CLOSED_WHEN_DISPLACED = new Set(['StorageBackend']);

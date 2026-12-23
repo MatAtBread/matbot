@@ -28,6 +28,7 @@ export * from './invoke-tool.js';
 export * from './fetch-origin.js';
 export * from './contract-arms.js';
 export * from './storage-location.js';
+export * from './runtimes.js';
 
 // The plugin half of the machine: MatbotPlugin/MatbotServices/MatbotRuntime, the mount-table *consumer*
 // contract, and the API version a plugin declares.

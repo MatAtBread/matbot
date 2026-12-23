@@ -1,9 +1,5 @@
 {
   "name": "@matatbread/matbot-media-query",
-  "matbotRuntime": [
-    "node",
-    "browser"
-  ],
   "matbotDisposition": "optional",
   "version": "1.0.0",
   "engines": {
@@ -12,10 +8,11 @@
   "files": [
     "src"
   ],
-  "description": "`media_action`: query and delete session media (what people attached to their messages) by session, type and date, across every session.",
+  "description": "`media_action`: query and delete session media (what people attached to their messages) by session, type and date, across every session. keywords:matbot-plugin-node keywords:matbot-plugin-browser",
   "keywords": [
     "matbot",
-    "matbot-plugin",
+    "matbot-plugin-node",
+    "matbot-plugin-browser",
     "llm",
     "ai",
     "agent"

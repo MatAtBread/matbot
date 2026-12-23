@@ -1,9 +1,5 @@
 {
   "name": "@matatbread/matbot-tool-json-validation",
-  "matbotRuntime": [
-    "node",
-    "browser"
-  ],
   "matbotDisposition": "standard",
   "version": "1.0.0",
   "engines": {
@@ -12,10 +8,11 @@
   "files": [
     "src"
   ],
-  "description": "`validate` hook: checks tool-call inputs against each tool's JSON Schema at the executor, so every door is checked, and the model self-corrects on a mismatch.",
+  "description": "`validate` hook: checks tool-call inputs against each tool's JSON Schema at the executor, so every door is checked, and the model self-corrects on a mismatch. keywords:matbot-plugin-node keywords:matbot-plugin-browser",
   "keywords": [
     "matbot",
-    "matbot-plugin",
+    "matbot-plugin-node",
+    "matbot-plugin-browser",
     "llm",
     "ai",
     "agent"

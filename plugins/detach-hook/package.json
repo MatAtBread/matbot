@@ -1,9 +1,5 @@
 {
   "name": "@matatbread/matbot-detach-hook",
-  "matbotRuntime": [
-    "node",
-    "browser"
-  ],
   "matbotDisposition": "optional",
   "version": "1.0.0",
   "engines": {
@@ -12,10 +8,11 @@
   "files": [
     "src"
   ],
-  "description": "Detaches a turn at its 5th tool call or after 30 seconds (`detach_config` changes both), so the conversation is free while the turn finishes beside it.",
+  "description": "Detaches a turn at its 5th tool call or after 30 seconds (`detach_config` changes both), so the conversation is free while the turn finishes beside it. keywords:matbot-plugin-node keywords:matbot-plugin-browser",
   "keywords": [
     "matbot",
-    "matbot-plugin",
+    "matbot-plugin-node",
+    "matbot-plugin-browser",
     "llm",
     "ai",
     "agent"

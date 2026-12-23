@@ -31,7 +31,7 @@ test('a machine from core alone: in-memory storage, a plugin by package name, a 
   const provider = join(dir, 'echo-provider');
   await mkdir(provider);
   await writeFile(join(provider, 'package.json'), JSON.stringify({
-    name: 'echo-provider', version: '1.0.0', type: 'module', matbotRuntime: ['node'], exports: './index.js',
+    name: 'echo-provider', version: '1.0.0', type: 'module', keywords: ['matbot-plugin-node'], exports: './index.js',
   }));
   await writeFile(join(provider, 'index.js'), `
     const adapter = {

@@ -71,7 +71,7 @@ async function layOut(dir: string): Promise<void> {
   await mkdir(join(dir, 'node_modules', 'echo-provider'), { recursive: true });
   await symlink(cliModules, join(dir, 'node_modules', '@matatbread'), DIR_LINK);
   await writeFile(join(dir, 'node_modules', 'echo-provider', 'package.json'), JSON.stringify({
-    name: 'echo-provider', version: '1.0.0', type: 'module', matbotRuntime: ['node'], exports: './index.ts',
+    name: 'echo-provider', version: '1.0.0', type: 'module', keywords: ['matbot-plugin-node'], exports: './index.ts',
   }));
   await writeFile(join(dir, 'node_modules', 'echo-provider', 'index.ts'), provider);
 }
@@ -140,7 +140,7 @@ test('an embedder loads a plugin it imported as the same module, and reloading i
   await writeFile(join(dir, 'package.json'), JSON.stringify({ name: 'embedder', private: true, type: 'module' }));
   await writeFile(join(dir, 'app.ts'), reloadApp);
   await writeFile(join(pkg, 'package.json'), JSON.stringify({
-    name: 'reloading', version: '1.0.0', type: 'module', matbotRuntime: ['node'], exports: './index.ts',
+    name: 'reloading', version: '1.0.0', type: 'module', keywords: ['matbot-plugin-node'], exports: './index.ts',
   }));
   await writeFile(join(pkg, 'value.ts'), `export const value: string = 'before';\n`);
   await writeFile(join(pkg, 'index.ts'), `

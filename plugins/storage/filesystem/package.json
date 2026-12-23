@@ -1,8 +1,5 @@
 {
   "name": "@matatbread/matbot-storage-filesystem",
-  "matbotRuntime": [
-    "node"
-  ],
   "matbotDisposition": "standard",
   "version": "1.0.0",
   "engines": {
@@ -11,10 +8,10 @@
   "files": [
     "src"
   ],
-  "description": "Filesystem StorageBackend: content-addressed and CAS-safe; the CLI's default store.",
+  "description": "Filesystem StorageBackend: content-addressed and CAS-safe; the CLI's default store. keywords:matbot-plugin-node",
   "keywords": [
     "matbot",
-    "matbot-plugin",
+    "matbot-plugin-node",
     "matbot-storage",
     "llm",
     "ai",

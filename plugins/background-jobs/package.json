@@ -1,9 +1,5 @@
 {
   "name": "@matatbread/matbot-background-jobs",
-  "matbotRuntime": [
-    "node",
-    "browser"
-  ],
   "matbotDisposition": "optional",
   "version": "1.0.0",
   "engines": {
@@ -12,10 +8,11 @@
   "files": [
     "src"
   ],
-  "description": "Run prompts as background jobs — now, at a time, or on an interval — that report by appending to a conversation, and stay silent when there is nothing to say. Jobs run in this process.",
+  "description": "Run prompts as background jobs — now, at a time, or on an interval — that report by appending to a conversation, and stay silent when there is nothing to say. Jobs run in this process. keywords:matbot-plugin-node keywords:matbot-plugin-browser",
   "keywords": [
     "matbot",
-    "matbot-plugin",
+    "matbot-plugin-node",
+    "matbot-plugin-browser",
     "llm",
     "ai",
     "agent"

@@ -151,7 +151,7 @@ default_settings:
 async function seed(project: string): Promise<void> {
   await mkdir(join(project, 'scripted'));
   await writeFile(join(project, 'scripted', 'package.json'), JSON.stringify({
-    name: 'scripted', version: '1.0.0', type: 'module', matbotRuntime: ['node'], exports: './index.js',
+    name: 'scripted', version: '1.0.0', type: 'module', keywords: ['matbot-plugin-node'], exports: './index.js',
   }));
   await writeFile(join(project, 'scripted', 'index.js'), scripted);
   await writeFile(join(project, 'matbot.yaml'), config);

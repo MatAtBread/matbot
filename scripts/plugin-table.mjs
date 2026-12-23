@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 // What the READMEs say of each plugin, generated from its package.json — its matbotDisposition (A8), its
-// matbotRuntime, the plugins it depends on, and its description: the root README's plugin table, and the
+// runtime keywords, the plugins it depends on, and its description: the root README's plugin table, and the
 // header line under each plugin README's title. `node scripts/plugin-table.mjs` rewrites both;
 // check-placement fails when either is stale.
 
 import { readFileSync, writeFileSync, readdirSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import { runtimesOf, withoutSearchText } from '../plugin-api/src/runtimes.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const README = path.join(root, 'README.md');
@@ -38,7 +39,7 @@ const cell = (s) => s.replace(/\|/g, '\\|');
 function plugins() {
   return pluginDirs()
     .map((dir) => ({ dir, pkg: JSON.parse(readFileSync(path.join(root, dir, 'package.json'), 'utf8')) }))
-    .filter((p) => p.pkg.matbotRuntime);
+    .filter((p) => runtimesOf(p.pkg) !== undefined);
 }
 const needsOf = (pkg, dirOf) => Object.keys(pkg.dependencies ?? {}).filter((d) => dirOf.has(d)).map((d) => `\`${dirOf.get(d)}\``);
 const dirsByName = (all) => new Map(all.map((p) => [p.pkg.name, p.dir.slice('plugins/'.length)]));
@@ -53,8 +54,8 @@ export function pluginTable() {
     out.push(`**${title}** — ${what}`, '', '| Plugin | Runs on | Needs | What it does |', '|---|---|---|---|');
     for (const { dir, pkg } of rows) {
       const needs = needsOf(pkg, dirOf);
-      const runs = [...pkg.matbotRuntime].sort().join(', ');
-      out.push(`| [\`${dir.slice('plugins/'.length)}\`](${dir}) | ${runs} | ${needs.join(', ')} | ${cell(pkg.description)} |`);
+      const runs = [...runtimesOf(pkg)].sort().join(', ');
+      out.push(`| [\`${dir.slice('plugins/'.length)}\`](${dir}) | ${runs} | ${needs.join(', ')} | ${cell(withoutSearchText(pkg.description))} |`);
     }
     out.push('');
   }
@@ -75,8 +76,8 @@ const HEADER_END = '<!-- /plugin-header -->';
 function headerOf(pkg, dirOf) {
   const needs = needsOf(pkg, dirOf);
   return [`A [matbot](https://github.com/MatAtBread/matbot) plugin · **${pkg.matbotDisposition}** · runs on `
-    + [...pkg.matbotRuntime].sort().join(', ') + (needs.length ? ` · needs ${needs.join(', ')}` : ''),
-  '', `${pkg.description}`].join('\n');
+    + [...runtimesOf(pkg)].sort().join(', ') + (needs.length ? ` · needs ${needs.join(', ')}` : ''),
+  '', withoutSearchText(pkg.description)].join('\n');
 }
 
 /** Each plugin README with its header regenerated: `problem` when it has no README or no header markers. */

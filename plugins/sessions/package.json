@@ -1,9 +1,5 @@
 {
   "name": "@matatbread/matbot-sessions",
-  "matbotRuntime": [
-    "node",
-    "browser"
-  ],
   "matbotDisposition": "standard",
   "version": "1.0.0",
   "engines": {
@@ -12,10 +8,11 @@
   "files": [
     "src"
   ],
-  "description": "List, get, rename and hide saved sessions (`session_action`).",
+  "description": "List, get, rename and hide saved sessions (`session_action`). keywords:matbot-plugin-node keywords:matbot-plugin-browser",
   "keywords": [
     "matbot",
-    "matbot-plugin",
+    "matbot-plugin-node",
+    "matbot-plugin-browser",
     "llm",
     "ai",
     "agent"

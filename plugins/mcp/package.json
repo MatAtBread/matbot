@@ -1,8 +1,5 @@
 {
   "name": "@matatbread/matbot-tool-mcp",
-  "matbotRuntime": [
-    "node"
-  ],
   "matbotDisposition": "standard",
   "version": "1.0.0",
   "engines": {
@@ -11,10 +8,10 @@
   "files": [
     "src"
   ],
-  "description": "Connect stdio (local) MCP servers and expose their tools; HTTP/SSE servers are delegated to mcp-http.",
+  "description": "Connect stdio (local) MCP servers and expose their tools; HTTP/SSE servers are delegated to mcp-http. keywords:matbot-plugin-node",
   "keywords": [
     "matbot",
-    "matbot-plugin",
+    "matbot-plugin-node",
     "llm",
     "ai",
     "agent"

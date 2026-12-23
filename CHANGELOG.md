@@ -19,6 +19,11 @@ to 1.0.0, run it once on 0.6.2; the steps are in [docs/UPGRADING.md](docs/UPGRAD
 - **`PLUGIN_API_VERSION` is `'1.0'`** (was `'0.5'`). A plugin declaring a `0.x` `apiVersion` is refused at
   load, naming both versions. A plugin declaring `apiVersion: PLUGIN_API_VERSION` reads the host's own copy
   and is unaffected; only one written as a literal must change.
+- **A plugin declares itself in its `package.json` `keywords`**: `matbot-plugin-node`, `matbot-plugin-browser` or
+  both, for where it runs, by which a registry's search finds it too. `matbotRuntime` is no
+  longer read: a package with only that is refused as no plugin, naming the keywords. `plugin list`,
+  `discover_local` and `MatbotPlugin` still report the runtimes as `matbotRuntime`. `runtimesOf(pkg)` in
+  `plugin-api` reads them; `host-node` no longer exports `normalizeRuntimes`.
 - **No plugin depends on `core`.** What a plugin needs of the machine is on what `setup()` is handed:
   `plugins()` (every plugin loaded now), `createPluginTool(extras)` and `createProviderTool(admin)` (core's
   `plugin` and `provider` tools, for a plugin offering its own over them) and `onContextQuiesce(flush)`.
@@ -128,11 +133,13 @@ to 1.0.0, run it once on 0.6.2; the steps are in [docs/UPGRADING.md](docs/UPGRAD
   file store, as `workspace_action` and `media_action` answer it, with `FILTER_GRAMMAR` and
   `SCOPED_QUERY_PAGING`, the text a description states the grammar with.
 - **`plugin discover_remote` lists the plugins the npm registry has** (#141), as `discover_local` does those the
-  host has: each one's latest version, description, runtimes, plugin-api range and publisher, whether it runs
-  here, and which registry answered. It asks the registry `add` installs from, on any runtime: the CLI's is the
-  one npm is configured for in the project, the web bundle's npmjs. `ExtraPlugins` gains an optional
-  `registry()`, without which the action says there is none to search. A registry that needs a login is not
-  supported.
+  host has: those that run here, with each one's version, description, publisher and runtimes. It leaves out a plugin that is loaded, failed, configured or offered by `discover_local`, and keeps what
+  a search found for five minutes; `wait: false` answers at once with what is known, and the end of the search is
+  an `ItemChange` in the namespace `plugin-registry`. It asks the registry `add` installs from, on any runtime:
+  the CLI's is the one npm is configured for in the project, the web bundle's npmjs. `ExtraPlugins` gains an
+  optional `registry()`, without which the action says there is none to search. A registry that needs a login is
+  not supported. verdaccio cannot search by keyword: for it, a plugin's description
+  ends with the keywords too, which matbot leaves out where it shows one.
 - **`resolvePage(query)`** in `/storage-base`: the page a query or its cursor asks for, validated, for a
   backend answering `query` itself.
 
@@ -144,6 +151,12 @@ to 1.0.0, run it once on 0.6.2; the steps are in [docs/UPGRADING.md](docs/UPGRAD
 - **A plugin load the user asked for, in a browser, reports why it failed.** `loadPlugins(…, 'throw')` skipped a
   browser import that rejected, as it does in a startup batch, so `plugin add` reported only "No plugin loaded
   for specifier". It now throws with the reason, as on Node.
+- **A plugin refused or failing as it starts says why, and is listed as failed.** When its API major was
+  another's, or its `setup()` threw, `plugin add` and `reload` reported only "No plugin loaded for specifier", and
+  the plugin, still configured, was in neither `loaded` nor `failed` of `plugin list`, so in no group of the Plugins
+  panel. `loadPlugins(…, 'throw')` now throws that error, `plugin add`, `reload` and `refresh` record any failure
+  of a plugin that stays configured, and the web bundle records one that fails as it restores what the user
+  added. A change to the failed list is an `ItemChange` in the namespace `plugins`.
 - **The web bundle loads a bundled plugin the user added by name.** One added by its package name was
   persisted under that name, which `host-web` did not know, so it failed at the next start as declaring no
   `matbotRuntime`.
@@ -168,7 +181,9 @@ to 1.0.0, run it once on 0.6.2; the steps are in [docs/UPGRADING.md](docs/UPGRAD
 - **frontend-web** draws what a compaction hid as a collapsed block, filled in when first opened.
 - **workspace, media-query, tool-store** — one statement of the query grammar in their descriptions, which
   gives workspace and media `arrayContains`.
-- **control-ui** — the Plugins panel's Browse registry opens the registry's own page of plugins in a new tab.
+- **control-ui** — the Plugins panel lists the plugins in the npm registry, each with Add, after those the host
+  has. A plugin is in one group only: Loaded, Failed, Available, then In the registry, which is filled in when
+  the search ends.
 - **control-ui** — `view` and `run` refuse a `where` that is not a condition, naming where in it; a row with
   no value for a placeholder its link's `where` uses has no link.
 - **more-panels is gone: function-tools describes the Functions panel, and tool-store a panel per store.**

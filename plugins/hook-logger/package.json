@@ -1,9 +1,5 @@
 {
   "name": "@matatbread/matbot-hook-logger",
-  "matbotRuntime": [
-    "node",
-    "browser"
-  ],
   "matbotDisposition": "example",
   "version": "1.0.0",
   "engines": {
@@ -12,10 +8,11 @@
   "files": [
     "src"
   ],
-  "description": "Diagnostic: registers a hook on every channel and logs each firing, for exercising and debugging the hook pipeline.",
+  "description": "Diagnostic: registers a hook on every channel and logs each firing, for exercising and debugging the hook pipeline. keywords:matbot-plugin-node keywords:matbot-plugin-browser",
   "keywords": [
     "matbot",
-    "matbot-plugin",
+    "matbot-plugin-node",
+    "matbot-plugin-browser",
     "llm",
     "ai",
     "agent"

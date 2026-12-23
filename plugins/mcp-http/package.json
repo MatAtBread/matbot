@@ -1,9 +1,5 @@
 {
   "name": "@matatbread/matbot-mcp-http",
-  "matbotRuntime": [
-    "node",
-    "browser"
-  ],
   "matbotDisposition": "standard",
   "version": "1.0.0",
   "engines": {
@@ -12,10 +8,11 @@
   "files": [
     "src"
   ],
-  "description": "Connect remote MCP servers over HTTP/SSE and register their tools (`mcp_action`), with fetch alone and no child processes.",
+  "description": "Connect remote MCP servers over HTTP/SSE and register their tools (`mcp_action`), with fetch alone and no child processes. keywords:matbot-plugin-node keywords:matbot-plugin-browser",
   "keywords": [
     "matbot",
-    "matbot-plugin",
+    "matbot-plugin-node",
+    "matbot-plugin-browser",
     "llm",
     "ai",
     "agent"

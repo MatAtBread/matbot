@@ -1,8 +1,5 @@
 {
   "name": "@matatbread/matbot-gate-fs-node",
-  "matbotRuntime": [
-    "node"
-  ],
   "matbotDisposition": "standard",
   "version": "1.0.0",
   "engines": {
@@ -11,10 +8,10 @@
   "files": [
     "src"
   ],
-  "description": "Puts each path a `tool_function` body's node:fs names to the permission gate (fs-read, fs-write, fs-access). A guardrail, not a sandbox; needs a FunctionRunner offering ImportedModuleWrapper (function-runner-node).",
+  "description": "Puts each path a `tool_function` body's node:fs names to the permission gate (fs-read, fs-write, fs-access). A guardrail, not a sandbox; needs a FunctionRunner offering ImportedModuleWrapper (function-runner-node). keywords:matbot-plugin-node",
   "keywords": [
     "matbot",
-    "matbot-plugin",
+    "matbot-plugin-node",
     "llm",
     "ai",
     "agent",

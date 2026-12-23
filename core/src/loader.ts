@@ -1,6 +1,6 @@
 import {
   type MatbotPlugin, type MatbotPluginSpec, type MatbotMachine, type PluginSource, type Runtime, type PromptFn,
-  CURRENT_RUNTIME, incompatibleRuntimeError, notAPluginError,
+  CURRENT_RUNTIME, UNDECLARED_PLUGIN, incompatibleRuntimeError, notAPluginError,
 } from '@matatbread/matbot-plugin-api';
 import { registerPlugin, setupPlugin, unloadPlugin, recordFailedPlugin, clearFailedPlugin, announcePluginLoaded } from './registry.js';
 
@@ -80,7 +80,7 @@ export interface LoadRequest {
  *   - `version` — the package.json `version`, when the host has already read it. Same reason as
  *     `name`: `resolver.version(spec)` starts from `spec`, which for a bare name, a URL or a
  *     version range locates no manifest at all.
- *   - `runtimes` — the package.json `matbotRuntime`, when the host has already read it; used
+ *   - `runtimes` — the runtimes its package.json declares (`runtimesOf`), when the host has already read it; used
  *     for the pre-import gate in place of `resolver.runtimes(spec)`.
  *   - `notes` — what the host noticed while resolving that would explain a failure but does not
  *     itself cause one: a dependency it could not satisfy, an import shape it cannot fetch, a fetch
@@ -107,8 +107,8 @@ export interface LoadRequest {
  *   interactively. Omitted by non-interactive hosts, in which case collisions overwrite
  *   silently (the historical default).
  * @param onLoadError What to do when an entry cannot become a plugin — an incompatible
- *   `matbotRuntime`, an import that rejects, or a module that is not plugin-shaped (no `plugin`
- *   export, no `apiVersion`, a non-function lifecycle member). `'skip'` (default, the startup
+ *   runtime, an import that rejects, a module that is not plugin-shaped (no `plugin`
+ *   export, no `apiVersion`, a non-function lifecycle member), another API major, or a `setup()` that throws. `'skip'` (default, the startup
  *   batch) warns and moves on — one mis-targeted or non-plugin entry in the config must not abort
  *   the process, or, under a supervisor that restarts on exit (systemd `Restart=always`), a single
  *   bad `matbot.yaml` line becomes an unbreakable crash loop fixable only by hand-editing the
@@ -139,7 +139,7 @@ export async function loadPlugins(
       `and its first-party imports too IF the node resolve hook is installed (else only the entry).`,
     );
   }
-  // Declarative pre-import gate. `matbotRuntime` is what makes a package a plugin, and a plugin whose
+  // Declarative pre-import gate. Its keywords are what make a package a plugin, and a plugin whose
   // declaration excludes this host is skipped *before* import() — its (possibly platform-specific)
   // top-level code never evaluates here, which is both the quick path and the only safe one for, e.g.,
   // a node-only plugin reached from a browser. A package that declares none is not a plugin, and is
@@ -195,18 +195,16 @@ export async function loadPlugins(
     }
     const runtimes = answer;
     if ((runtimes === undefined || runtimes.length === 0) && (canDeclare || reqs[i]!.runtimes !== undefined)) {
-      const reason = `its package.json declares no "matbotRuntime", so it is not a matbot plugin. A plugin `
-        + `declares the runtimes it supports, e.g. "matbotRuntime": ["node", "browser"].`;
-      if (onLoadError === 'throw') throw notAPluginError(spec, `Cannot load "${spec}": ${reason}`);
-      console.warn(`[matbot] Skipping "${spec}": ${reason}`);
-      recordFailedPlugin({ specifier: spec, error: reason, ...(name !== undefined ? { name } : {}) });
+      if (onLoadError === 'throw') throw notAPluginError(spec, `Cannot load "${spec}": ${UNDECLARED_PLUGIN}`);
+      console.warn(`[matbot] Skipping "${spec}": ${UNDECLARED_PLUGIN}`);
+      recordFailedPlugin({ specifier: spec, error: UNDECLARED_PLUGIN, ...(name !== undefined ? { name } : {}) });
       continue;
     }
     if (runtimes !== undefined && !runtimes.includes(CURRENT_RUNTIME)) {
       if (onLoadError === 'throw') {
         throw incompatibleRuntimeError(spec, runtimes, CURRENT_RUNTIME);
       }
-      const reason = `declares matbotRuntime [${runtimes.join(', ')}], host runtime is "${CURRENT_RUNTIME}".`;
+      const reason = `runs on [${runtimes.join(', ')}], host runtime is "${CURRENT_RUNTIME}".`;
       console.warn(`[matbot] Skipping plugin "${spec}": ${reason}`);
       recordFailedPlugin({ specifier: spec, error: reason, ...(name !== undefined ? { name } : {}) });
       continue;
@@ -259,7 +257,7 @@ export async function loadPlugins(
 
     // Shape verification: a loaded module is a matbot plugin only if it exports a `plugin` object
     // carrying `apiVersion`, and any lifecycle members it declares are functions. This is the
-    // post-import half of the install guard (the pre-import half is the package.json matbotRuntime
+    // post-import half of the install guard (the pre-import half is the package.json keywords
     // check) — it is what stops an arbitrary fetched/installed module from being treated as a plugin.
     if (spec_obj === undefined || typeof spec_obj !== 'object') {
       failLoad(spec,
@@ -325,9 +323,9 @@ export async function loadPlugins(
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);
       console.error(`[matbot] Ignoring plugin "${plugin.name}" from "${spec}" due to an error:`, reason);
-      // Graceful but not silent: record the setup failure (skip mode — the boot batch) so the `plugin`
-      // tool and web UI can show it. Explicit single loads (`onLoadError: 'throw'`) surface the error to
-      // the caller directly, so they are not added to the persistent failed list.
+      // Graceful but not silent: record the failure (skip mode — the boot batch) so the `plugin` tool and
+      // web UI can show it. An explicit single load rethrows it below, and its caller records it if the
+      // plugin stays configured.
       if (onLoadError === 'skip') recordFailedPlugin({ specifier: spec, name: plugin.name, error: withNotes(spec, reason) });
       // Roll back partial registration so a failed load leaves no ghost state. setupPlugin
       // can throw after the plugin is already in the registry with some of its tools / hooks /
@@ -345,6 +343,11 @@ export async function loadPlugins(
             cleanupErr instanceof Error ? cleanupErr.message : cleanupErr,
           );
         }
+      }
+      if (onLoadError === 'throw') {
+        // The error itself, not a wrapper: a caller recognises it by its type (a missing secret, say).
+        if (err instanceof Error) err.message = withNotes(spec, reason);
+        throw err;
       }
     }
   }

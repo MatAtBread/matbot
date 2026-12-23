@@ -169,7 +169,7 @@ test('a plugin that failed to load is probed too, so its nested copy is named be
     const pluginDir = join(dir, 'skew');
     await mkdir(pluginDir, { recursive: true });
     await writeFile(join(pluginDir, 'package.json'), JSON.stringify({
-      name: 'skew-plugin', version: '1.0.0', type: 'module', exports: { '.': './index.js' }, matbotRuntime: ['node'],
+      name: 'skew-plugin', version: '1.0.0', type: 'module', exports: { '.': './index.js' }, keywords: ['matbot-plugin-node'],
     }));
     await writeFile(join(pluginDir, 'index.js'),
       `import { notInTheOldCopy } from '${API}';\nexport const plugin = { apiVersion: '1.0', async setup() {} };\n`);

@@ -1,8 +1,5 @@
 {
   "name": "@matatbread/matbot-storage-profiles",
-  "matbotRuntime": [
-    "node"
-  ],
   "matbotDisposition": "example",
   "version": "1.0.0",
   "engines": {
@@ -11,10 +8,10 @@
   "files": [
     "src"
   ],
-  "description": "Per-principal partitioning over the filesystem backend: a profile per user (`profile_action`, `share`). No login or auth: any user can impersonate any profile.",
+  "description": "Per-principal partitioning over the filesystem backend: a profile per user (`profile_action`, `share`). No login or auth: any user can impersonate any profile. keywords:matbot-plugin-node",
   "keywords": [
     "matbot",
-    "matbot-plugin",
+    "matbot-plugin-node",
     "matbot-storage",
     "llm",
     "ai",

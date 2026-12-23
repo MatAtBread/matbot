@@ -1,8 +1,5 @@
 {
   "name": "@matatbread/matbot-tool-types-browser",
-  "matbotRuntime": [
-    "browser"
-  ],
   "matbotDisposition": "standard",
   "version": "1.0.0",
   "engines": {
@@ -11,10 +8,10 @@
   "files": [
     "src"
   ],
-  "description": "The browser's `ToolTypeIndex`: declarations of the loaded tools from the contracts the host stamped on each plugin. There is no compiler in the page, so it checks nothing.",
+  "description": "The browser's `ToolTypeIndex`: declarations of the loaded tools from the contracts the host stamped on each plugin. There is no compiler in the page, so it checks nothing. keywords:matbot-plugin-browser",
   "keywords": [
     "matbot",
-    "matbot-plugin",
+    "matbot-plugin-browser",
     "llm",
     "ai",
     "agent",

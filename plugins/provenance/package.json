@@ -1,9 +1,5 @@
 {
   "name": "@matatbread/matbot-provenance",
-  "matbotRuntime": [
-    "node",
-    "browser"
-  ],
   "matbotDisposition": "optional",
   "version": "1.0.0",
   "engines": {
@@ -12,10 +8,11 @@
   "files": [
     "src"
   ],
-  "description": "Trace a claim to the tool result or message it came from, or find that nothing in the session accounts for it (`determine_provenance`).",
+  "description": "Trace a claim to the tool result or message it came from, or find that nothing in the session accounts for it (`determine_provenance`). keywords:matbot-plugin-node keywords:matbot-plugin-browser",
   "keywords": [
     "matbot",
-    "matbot-plugin",
+    "matbot-plugin-node",
+    "matbot-plugin-browser",
     "llm",
     "ai",
     "agent"

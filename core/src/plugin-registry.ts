@@ -1,71 +1,60 @@
-import { CURRENT_RUNTIME, type RemotePlugin, type RemotePlugins, type Runtime } from '@matatbread/matbot-plugin-api';
+import { CURRENT_RUNTIME, pluginKeyword, runtimesOf, withoutSearchText, type RemotePlugin, type RemotePlugins } from '@matatbread/matbot-plugin-api';
 
-// Two queries, because neither is enough: `keywords:` is npmjs's own syntax, which verdaccio answers with
-// nothing, and a free-text match on the name misses a plugin called something else.
-const QUERIES   = ['keywords:matbot-plugin', 'matbot'];
-const PAGE_SIZE = 250;   // the most npmjs answers with
+// Both are asked and what they find is put together, since nothing a registry answers says which kind it is.
+// npmjs takes the first as the keyword and ignores `local`. verdaccio looks for each as words in the name and
+// description (so a plugin's description ends with the first: `searchText`), and where npmjs has a package too
+// it answers with npmjs's version of it, though it serves its own: `local` gets that one, and so it comes last.
+const QUERIES    = [`text=keywords:${pluginKeyword(CURRENT_RUNTIME)}`, 'text=matbot&local=1'];
+const PAGE_SIZE  = 250;      // the most npmjs answers with
+const TIMEOUT_MS = 10_000;   // for the whole search
 
 const isRec = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
-/**
- * The plugins an npm registry has. Its search only names candidates: a proxying registry's index carries the
- * upstream's versions, and no index carries `matbotRuntime`. What a candidate is comes from its manifest.
- */
-export async function findRemotePlugins(registry: string, signal?: AbortSignal): Promise<RemotePlugins> {
+/** A registry's URL as it can be fetched from and shown: `fetch` refuses one with credentials in it, quoting
+ *  it, and a search's result names the registry to the model. */
+export function registryBase(registry: string): string {
   const url = new URL(registry);
-  // `fetch` refuses a URL with credentials in it, quoting it, and the result names the registry to the model.
   url.username = url.password = '';
-  const base = url.href.replace(/\/+$/, '');
+  return url.href.replace(/\/+$/, '');
+}
 
-  const get = (path: string): Promise<Response> => fetch(`${base}/${path}`, signal !== undefined ? { signal } : {});
-
-  const names = new Set<string>();
-  for (const found of await Promise.all(QUERIES.map(async text => {
-    const res = await get(`-/v1/search?text=${encodeURIComponent(text)}&size=${PAGE_SIZE}`);
+/**
+ * The plugins an npm registry has for this runtime, by their keywords, as its index describes them. No manifest
+ * is read, which would be a request each: `add` reads the one it installs, and refuses what is not for here.
+ * `base`: as {@link registryBase} gives it.
+ */
+export async function findRemotePlugins(base: string): Promise<RemotePlugins> {
+  const signal = AbortSignal.timeout(TIMEOUT_MS);
+  const answers = await Promise.allSettled(QUERIES.map(async query => {
+    const res = await fetch(`${base}/-/v1/search?${query}&size=${PAGE_SIZE}`, { signal });
     if (!res.ok) throw new Error(`the npm registry ${base} answered its search with HTTP ${res.status}`);
     const body: unknown = await res.json();
     return isRec(body) && Array.isArray(body.objects) ? body.objects as unknown[] : [];
-  }))) {
-    for (const o of found) if (isRec(o) && isRec(o.package) && typeof o.package.name === 'string') names.add(o.package.name);
-  }
-
-  const plugins: RemotePlugin[] = [];
-  const unread:  string[] = [];
-  await Promise.all([...names].map(async name => {
-    try {
-      const res = await get(`${name.replace('/', '%2f')}/latest`);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const plugin = describe(name, await res.json());
-      if (plugin !== undefined) plugins.push(plugin);
-    } catch (e) {
-      if (signal?.aborted === true) throw e;
-      unread.push(name);
-    }
   }));
-  plugins.sort((a, b) => a.name < b.name ? -1 : 1);
+  // One refused is a query this registry does not take; both refused is no answer.
+  const refused = answers.find(a => a.status === 'rejected');
+  if (refused !== undefined && answers.every(a => a.status === 'rejected')) throw refused.reason;
 
-  return {
-    registry: base,
-    // npmjs is browsed at another address; what else serves a registry for people serves it at its own.
-    page: url.hostname === 'registry.npmjs.org' ? 'https://www.npmjs.com/search?q=keywords%3Amatbot-plugin' : `${base}/`,
-    plugins,
-    ...(unread.length > 0 ? { unread: unread.sort() } : {}),
-  };
+  const plugins = new Map<string, RemotePlugin>();
+  for (const o of answers.flatMap(a => a.status === 'fulfilled' ? a.value : [])) {
+    const plugin = isRec(o) ? describe(o.package) : undefined;
+    if (plugin !== undefined) plugins.set(plugin.name, plugin);
+  }
+  return { registry: base, plugins: [...plugins.values()].sort((a, b) => a.name < b.name ? -1 : 1) };
 }
 
-// `matbotRuntime` is what makes a package a plugin; the keyword is only how it is found.
-function describe(name: string, manifest: unknown): RemotePlugin | undefined {
-  if (!isRec(manifest) || !Array.isArray(manifest.matbotRuntime) || manifest.deprecated) return undefined;
-  const runtimes = manifest.matbotRuntime.filter((r): r is Runtime => r === 'node' || r === 'browser');
-  const peers    = isRec(manifest.peerDependencies) ? manifest.peerDependencies['@matatbread/matbot-plugin-api'] : undefined;
-  const by       = isRec(manifest._npmUser) ? manifest._npmUser.name : undefined;
+function describe(p: unknown): RemotePlugin | undefined {
+  if (!isRec(p) || typeof p.name !== 'string') return undefined;
+  const runtimes = runtimesOf(p);
+  if (runtimes === undefined || !runtimes.includes(CURRENT_RUNTIME)) return undefined;
+  // verdaccio gives a package of its own by its tags, with no version.
+  const version  = p.version ?? (isRec(p['dist-tags']) ? p['dist-tags'].latest : undefined);
+  const by       = isRec(p.publisher) ? p.publisher.username : undefined;
   return {
-    name,
-    version:       String(manifest.version),
-    description:   typeof manifest.description === 'string' ? manifest.description : '',
+    name:        p.name,
+    description: typeof p.description === 'string' ? withoutSearchText(p.description) : '',
+    ...(typeof version === 'string' ? { version } : {}),
     matbotRuntime: runtimes,
-    runsHere:      runtimes.includes(CURRENT_RUNTIME),
-    ...(typeof peers === 'string' ? { pluginApi: peers } : {}),
     ...(typeof by === 'string' ? { publisher: by } : {}),
   };
 }

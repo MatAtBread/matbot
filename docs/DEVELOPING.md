@@ -53,7 +53,7 @@ and give it a `package.json`:
 {
   "name": "@you/matbot-greet",
   "type": "module",
-  "matbotRuntime": ["node", "browser"],
+  "keywords": ["matbot", "matbot-plugin-node", "matbot-plugin-browser"],
   "exports": { ".": "./src/index.ts" },
   "peerDependencies": { "@matatbread/matbot-plugin-api": "^1.0.0" },
   "devDependencies":  { "@matatbread/matbot-plugin-api": "^1.0.0" }
@@ -64,8 +64,10 @@ Three of these fields matter more than they look:
 
 - **`name`** is your plugin's identity. matbot uses it to refer to the plugin from now on, for example
   to reload or remove it.
-- **`matbotRuntime`** is what makes this package a plugin. It lists where the plugin can run. This one
-  uses nothing Node-specific, so it can say both.
+- **`keywords`** are what make this package a plugin: `matbot-plugin-node` and `matbot-plugin-browser`, for where it
+  can run. This one uses nothing Node-specific, so it can say both. Once it is published,
+  `plugin discover_remote` and the Plugins panel find it by the same words.
+  [Being found on verdaccio](#being-found-on-verdaccio) takes one more step.
 - **`plugin-api` is a peer dependency**, not a normal one. The CLI provides the one copy every plugin
   shares, and your plugin uses that copy. [Dependencies](#dependencies-peerdependencies-vs-dependencies-vs-devdependencies)
   explains why this matters.
@@ -265,7 +267,7 @@ The loader also accepts a default export with a `plugin` key, but the named expo
 {
   "name": "@you/matbot-my-plugin",   // canonical identity — the loader stamps this onto the plugin
   "type": "module",
-  "matbotRuntime": ["node", "browser"], // runtimes this plugin supports (see below)
+  "keywords": ["matbot-plugin-node", "matbot-plugin-browser"], // a plugin, and where it runs (see below)
   "exports": { ".": "./src/index.ts" },
   // host-provided singleton — a peer (never bundle your own copy), mirrored in devDependencies so it
   // typechecks and runs standalone. See "Dependencies" below.
@@ -336,21 +338,36 @@ The first-party packages in this repo follow this exactly: `plugin-api` is a pee
 `background-jobs-node` keeps `background-jobs` in `dependencies`; `frontend-web`, `cognition` and
 `web-principal-user` keep their type-only `@matatbread/*` imports in `devDependencies`.
 
-### Declaring supported runtimes (`matbotRuntime`)
+### Declaring supported runtimes (`keywords`)
 
-`matbotRuntime` in `package.json` declares which environments a plugin runs in: `["node"]`,
-`["browser"]`, or `["node","browser"]`. It is also **what makes a package a plugin**.
+The `keywords` in `package.json` are **what makes a package a plugin**: `matbot-plugin-node`,
+`matbot-plugin-browser` or both, for the environments it runs in. (Before 1.0.0 a field of its own, `matbotRuntime`,
+said this. It is no longer read. `plugin list` and the discover actions still report the runtimes under that name.)
 
-The loader reads it **before importing anything**. That matters because importing a module runs its
+The loader reads them **before importing anything**. That matters because importing a module runs its
 top-level code. A plugin whose runtimes exclude the current host is skipped without ever being evaluated,
 which is the only safe way to handle, say, a Node-only plugin reached from the browser. A package that
 declares no runtime is refused the same way, as not a plugin (since 0.5.0; before that it was imported on
 trust). `discover_local` passes over such a package without importing it, and `plugin add` refuses it on
 every route.
 
-So a package of shared helpers that sits beside your plugins just leaves the field out. Declare it
-honestly: a plugin that touches `node:*` must not claim `browser`. (This is also why a `*-node` package
-and the cross-runtime package it builds on differ only in this field and their imports.)
+So a package of shared helpers that sits beside your plugins just leaves them out. Declare the runtimes
+honestly: a plugin that touches `node:*` must not claim `matbot-plugin-browser`. (This is also why a `*-node` package
+and the cross-runtime package it builds on differ only in these keywords and their imports.)
+
+#### Being found on verdaccio
+
+npmjs can be searched by keyword. A [verdaccio](https://verdaccio.org) registry can't: it looks only at names and
+descriptions. For matbot to find your plugin through one, end the `description` with `keywords:` and each of your
+runtime keywords:
+
+```jsonc
+"description": "Greets people. keywords:matbot-plugin-node keywords:matbot-plugin-browser",
+```
+
+matbot leaves that text out wherever it shows the description. Keep the whole description within 255 characters:
+npmjs's search cuts off the rest, and verdaccio searches what npmjs gives it. A plugin that only npmjs users need
+to find can do without this, and either way `plugin add <name>` installs it.
 
 ---
 
@@ -428,7 +445,7 @@ carries is the project's decision, made with its own package manager; then `plug
 
 Before installing anything, `add` reads the package's manifest (from the copy already installed, or else
 from the registry with `npm view`, so the project's `.npmrc` applies) and refuses a package whose
-`matbotRuntime` doesn't include `node`, exactly as the http route does. The plugin tool installs plugins,
+keywords don't include `matbot-plugin-node`, exactly as the http route does. The plugin tool installs plugins,
 and a plugin's own npm dependencies come with it. A package the project already has installed is used
 as it is, with no package manager run. One the project declares but hasn't installed is refused, as is
 any install into a project with no `package.json` to record it in.
@@ -441,8 +458,8 @@ in a sibling checkout via `../`) keeps its path.
 
 Two rules complete the picture:
 
-- **A plugin is always a package**, never raw source without a manifest, because matbot's own fields
-  (`matbotRuntime`) live in the manifest.
+- **A plugin is always a package**, never raw source without a manifest, because the keywords that make it a
+  plugin live in the manifest.
 - **A bare import of a host singleton always means the host's copy.** `plugin-api` and `core` always
   resolve to the host's own copy, never to a second one fetched or installed alongside it. matbot's own
   version often exists on no registry at all, so a package manager could never be asked for it.

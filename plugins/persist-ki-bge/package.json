@@ -1,9 +1,5 @@
 {
   "name": "@matatbread/matbot-persist-ki-bge",
-  "matbotRuntime": [
-    "node",
-    "browser"
-  ],
   "matbotDisposition": "optional",
   "version": "1.0.0",
   "engines": {
@@ -12,10 +8,11 @@
   "files": [
     "src"
   ],
-  "description": "`KnowledgeIndex`: persistent, backed by a Store, with entity/heading search and an optional BGE reranker.",
+  "description": "`KnowledgeIndex`: persistent, backed by a Store, with entity/heading search and an optional BGE reranker. keywords:matbot-plugin-node keywords:matbot-plugin-browser",
   "keywords": [
     "matbot",
-    "matbot-plugin",
+    "matbot-plugin-node",
+    "matbot-plugin-browser",
     "llm",
     "ai",
     "agent"

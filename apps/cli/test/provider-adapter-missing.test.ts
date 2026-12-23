@@ -12,7 +12,7 @@ import { createAlsPrincipalCarrier } from '../../../host-node/src/principal-als.
 import { nodePluginResolver } from '../../../host-node/src/plugin-resolver.js';
 
 // #120: a profile whose adapter module is not installed failed its turn with `Unknown provider "p"`, which
-// sends its reader looking for a misspelt profile, and the console blamed a missing `matbotRuntime`.
+// sends its reader looking for a misspelt profile, and the console blamed missing keywords.
 
 test('the node resolver says a package is not installed, rather than that it declares nothing', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'matbot-resolver-'));
@@ -60,7 +60,7 @@ test('a turn on a profile whose adapter will not load names the profile, the mod
   assert.ok(failed);
   assert.match(failed.error, /Provider "my-model" is configured, but its adapter "@matatbread\/no-such-adapter" could not be loaded/);
   assert.match(failed.error, /not installed/);
-  assert.doesNotMatch(failed.error, /Unknown provider|matbotRuntime/);
+  assert.doesNotMatch(failed.error, /Unknown provider|does not declare/);
 
   const unknown = await turn('no-such-profile');
   assert.ok(unknown);

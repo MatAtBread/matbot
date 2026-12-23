@@ -17,7 +17,7 @@ import { mediumGuard } from './storage/medium-guard.js';
 import { MemoryStore } from '@matatbread/matbot-plugin-api/storage-base';
 import { queryByListing } from './storage/query-by-listing.js';
 import {
-  loadProviderAdapter, recordServiceKey, getPluginNameForSpecifier, getRegisteredPlugins, unloadPlugin, registrantOf, installServiceOrigins,
+  loadProviderAdapter, recordServiceKey, getPluginNameForSpecifier, getRegisteredPlugins, unloadPlugin, registrantOf, installServiceOrigins, installNotifier,
 } from './registry.js';
 import { installSettingsDefaults, installSettingsNotifier, makePluginSettings, settingsDefaultNamespaces, storedSettingsData } from './settings.js';
 import type { SettingsDoc } from './settings.js';
@@ -334,6 +334,7 @@ export function assembleMachine(opts: AssembleOptions): AssembledMachine {
     return 'host';
   };
   installServiceOrigins(registeredBy);
+  installNotifier(notifier);
   const servicesInForce = (): Record<string, string> => {
     const out: Record<string, string> = {};
     for (const key of [...SWAP_MEMBERS, ...[...serviceRegistry.keys()].sort()]) {
@@ -501,6 +502,7 @@ export function assembleMachine(opts: AssembleOptions): AssembledMachine {
   const dispose = async (): Promise<void> => {
     for (const plugin of [...getRegisteredPlugins()].reverse()) await unloadPlugin(plugin.name, services);
     installServiceOrigins(undefined);
+    installNotifier(undefined);
     assembled = false;
   };
 

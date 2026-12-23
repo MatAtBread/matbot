@@ -1,8 +1,5 @@
 {
   "name": "@matatbread/matbot-storage-sqlite",
-  "matbotRuntime": [
-    "node"
-  ],
   "matbotDisposition": "optional",
   "version": "1.0.0",
   "engines": {
@@ -11,10 +8,10 @@
   "files": [
     "src"
   ],
-  "description": "SQLite StorageBackend (WAL mode): persistent stores and file storage for all run-time state.",
+  "description": "SQLite StorageBackend (WAL mode): persistent stores and file storage for all run-time state. keywords:matbot-plugin-node",
   "keywords": [
     "matbot",
-    "matbot-plugin",
+    "matbot-plugin-node",
     "matbot-storage",
     "llm",
     "ai",

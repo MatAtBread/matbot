@@ -1,8 +1,5 @@
 {
   "name": "@matatbread/matbot-background-jobs-node",
-  "matbotRuntime": [
-    "node"
-  ],
   "matbotDisposition": "optional",
   "version": "1.0.0",
   "engines": {
@@ -11,10 +8,10 @@
   "files": [
     "src"
   ],
-  "description": "Background jobs with each job in its own process: a hard boundary that can be killed, at the cost of a full boot per run.",
+  "description": "Background jobs with each job in its own process: a hard boundary that can be killed, at the cost of a full boot per run. keywords:matbot-plugin-node",
   "keywords": [
     "matbot",
-    "matbot-plugin",
+    "matbot-plugin-node",
     "llm",
     "ai",
     "agent"

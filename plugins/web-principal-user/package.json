@@ -1,8 +1,5 @@
 {
   "name": "@matatbread/matbot-web-principal-user",
-  "matbotRuntime": [
-    "node"
-  ],
   "matbotDisposition": "example",
   "version": "1.0.0",
   "engines": {
@@ -11,10 +8,10 @@
   "files": [
     "src"
   ],
-  "description": "`WebPrincipalResolver`: the web frontend's fallback principal becomes the host OS user ($USER) — a template for a real resolver.",
+  "description": "`WebPrincipalResolver`: the web frontend's fallback principal becomes the host OS user ($USER) — a template for a real resolver. keywords:matbot-plugin-node",
   "keywords": [
     "matbot",
-    "matbot-plugin",
+    "matbot-plugin-node",
     "llm",
     "ai",
     "agent"

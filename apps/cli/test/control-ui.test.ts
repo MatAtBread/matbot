@@ -117,7 +117,7 @@ test('control-ui: every prompt of the plugins panel runs as a turn of its own, n
   };
   walk(ui.get('plugins'));
   const prompts = verbs.filter(v => typeof v.do === 'string');
-  assert.deepEqual(prompts.map(v => v.name), ['Reload', 'Remove', 'Retry', 'Remove', 'Add', 'Install']);
+  assert.deepEqual(prompts.map(v => v.name), ['Reload', 'Remove', 'Retry', 'Remove', 'Add', 'Add', 'Install']);
   for (const v of prompts) assert.equal(v.ephemeral, true, v.name);
 });
 

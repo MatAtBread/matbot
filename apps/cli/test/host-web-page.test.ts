@@ -54,10 +54,10 @@ try {
 </script></head><body></body></html>`;
 
 const plugin: Record<string, string> = {
-  '/plugin/package.json': JSON.stringify({ name: 'page-echo', version: '1.0.0', matbotRuntime: ['browser'], exports: './index.js' }),
+  '/plugin/package.json': JSON.stringify({ name: 'page-echo', version: '1.0.0', keywords: ['matbot-plugin-browser'], exports: './index.js' }),
   '/plugin/index.js': `import { PLUGIN_API_VERSION } from '@matatbread/matbot-plugin-api';\nimport { echo } from './echo.js';\n` +
                       `export const plugin = { apiVersion: PLUGIN_API_VERSION, tools: [echo] };\n`,
-  '/broken/package.json': JSON.stringify({ name: 'page-broken', version: '1.0.0', matbotRuntime: ['browser'], exports: './index.js' }),
+  '/broken/package.json': JSON.stringify({ name: 'page-broken', version: '1.0.0', keywords: ['matbot-plugin-browser'], exports: './index.js' }),
   '/broken/index.js':     `throw new Error('broken as it loads');\n`,
   '/plugin/echo.js':  `export const echo = { name: 'page_echo', description: 'echo', inputSchema: { type: 'object' },\n` +
                       `  executor: { async *execute(input) { yield { type: 'result', value: { echoed: input.text, from: import.meta.url } }; } } };\n`,

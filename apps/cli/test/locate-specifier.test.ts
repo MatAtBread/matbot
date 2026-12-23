@@ -40,7 +40,7 @@ test('the CLI locates a remote plugin already cached, and asks the network nothi
   const dir = await mkdtemp(join(tmpdir(), 'matbot-locate-remote-'));
   const requests: string[] = [];
   const files: Record<string, string> = {
-    '/p/package.json': JSON.stringify({ name: '@fixture/matbot-remote-store', matbotRuntime: ['node'], exports: { '.': './index.ts' } }),
+    '/p/package.json': JSON.stringify({ name: '@fixture/matbot-remote-store', keywords: ['matbot-plugin-node'], exports: { '.': './index.ts' } }),
     '/p/index.ts': 'export const plugin = {};\n',
   };
   const server = http.createServer((req, res) => {

@@ -1,8 +1,5 @@
 {
   "name": "@matatbread/matbot-browser",
-  "matbotRuntime": [
-    "browser"
-  ],
   "matbotDisposition": "standard",
   "version": "1.0.0",
   "engines": {
@@ -11,10 +8,10 @@
   "files": [
     "src"
   ],
-  "description": "The browser storage backend: an IndexedDB store and an OPFS file store.",
+  "description": "The browser storage backend: an IndexedDB store and an OPFS file store. keywords:matbot-plugin-browser",
   "keywords": [
     "matbot",
-    "matbot-plugin",
+    "matbot-plugin-browser",
     "llm",
     "ai",
     "agent"

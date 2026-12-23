@@ -7,7 +7,7 @@ import type { Panel, SectionVerb, TypedCall } from '@matatbread/matbot-control-u
 
 const plugins: Panel<TypedCall> = {
   name: 'plugins', title: 'Plugins', icon: '🔌',
-  refresh: ['plugins', 'tools'],
+  refresh: ['plugins', 'tools', 'plugin-registry'],
   groups: [
     { label: 'Loaded', list: { tool: 'plugin', params: { action: 'list' } }, rows: 'loaded',
       item: { id: 'name',
@@ -47,10 +47,20 @@ const plugins: Panel<TypedCall> = {
         ],
         verbs: [{ name: 'Add', icon: '+', when: { op: 'arrayContains', field: 'matbotRuntime', value: '$runtime' }, ephemeral: true,
           do: 'Add the plugin $selected and say in one sentence what happened.' }] } },
+    // The tool leaves out what the groups above list, so a plugin is in the first that has it, as `add` finds it.
+    // Searching takes seconds: the panel does not wait, and is redrawn when `plugin-registry` changes.
+    { label: 'In the registry', list: { tool: 'plugin', params: { action: 'discover_remote', wait: false } }, rows: 'plugins',
+      item: { id: 'name',
+        fields: [
+          { path: 'name', as: 'label' },
+          { path: 'version', as: 'badge' },
+          { path: 'publisher', as: 'badge', title: 'published by' },
+          { path: 'description', as: 'text' },
+        ],
+        verbs: [{ name: 'Add', icon: '+', ephemeral: true, do: 'Add the plugin $selected and say in one sentence what happened.' }] } },
   ],
   verbs: [{ name: 'Install', icon: '+', input: { spec: { prompt: 'Package name, path or URL' } },
-            ephemeral: true, do: 'Install the plugin $input.spec and say in one sentence what happened.' },
-          { name: 'Browse registry', icon: '🔍', do: { tool: 'plugin', params: { action: 'discover_remote' } }, url: 'page' }],
+            ephemeral: true, do: 'Install the plugin $input.spec and say in one sentence what happened.' }],
 };
 
 // Grouped by adapter, the one long field, or by endpoint. An alias's row is its target's, under its own name: it shows the

@@ -14,6 +14,7 @@
 // (e.g. mounted read-only into docker-bash) so cached plugin code cannot be tampered with by the
 // model. Do not move this under `.data/`.
 
+import { runtimesOf, type Runtime } from '@matatbread/matbot-plugin-api';
 import { writeFile, readFile, readdir, mkdir, access, stat, realpath, rename, symlink, rm, rmdir, readlink, lstat } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { createRequire, stripTypeScriptTypes } from 'node:module';
@@ -188,7 +189,7 @@ export interface RemoteManifest {
   pkg:      Record<string, unknown>;
   pkgUrl:   string;             // the governing package.json URL (always resolved — its absence is an error)
   entryUrl: string;             // absolute URL of the module entry to import
-  runtimes: readonly string[] | undefined; // package.json `matbotRuntime`, if declared
+  runtimes: readonly Runtime[] | undefined; // as its package.json declares them (`runtimesOf`)
 }
 
 const CODE_EXT = /\.(?:ts|mts|cts|js|mjs|cjs)$/;
@@ -258,7 +259,7 @@ async function readMirrored(url: string, dotPlugins: string): Promise<string | u
 
 /**
  * Resolve a remote specifier to its package.json (if any) and entry URL — WITHOUT downloading the
- * module graph. The caller uses this to verify the plugin (matbotRuntime, a resolvable entry)
+ * module graph. The caller uses this to verify the plugin (its runtimes, a resolvable entry)
  * before consenting to download and execute any code. Memoised per specifier.
  *
  * `live` goes to the network even when the manifest is already mirrored. Materialisation does not:
@@ -274,7 +275,7 @@ export async function fetchRemoteManifest(spec: string, dotPlugins: string, live
   let url = spec.startsWith('github:') ? githubToHttps(spec) : spec;
 
   // A direct entry URL (…/index.ts): import that entry, but the plugin is still a *package*, so a
-  // sibling package.json bearing the mandatory "name" (plus optional description / matbotRuntime gate)
+  // sibling package.json bearing the mandatory "name" (plus optional description, and the keywords it is gated on)
   // must sit next to it. pkgUrl is set to that manifest so materialize mirrors it to disk beside the
   // entry, where the resolver's walk-up finds it.
   if (CODE_EXT.test((url.split('?')[0]) ?? url)) {
@@ -345,11 +346,6 @@ export async function mirroredRemoteEntry(spec: string, dotPlugins: string): Pro
 function safeJson(text: string, url: string): Record<string, unknown> {
   try { return JSON.parse(text) as Record<string, unknown>; }
   catch { throw new Error(`package.json at ${url} is not valid JSON`); }
-}
-
-function runtimesOf(pkg: Record<string, unknown>): readonly string[] | undefined {
-  const raw = pkg['matbotRuntime'];
-  return Array.isArray(raw) ? raw.filter((r): r is string => typeof r === 'string') : undefined;
 }
 
 // matbot's remote-plugin contract: a plugin is a package, so a direct entry URL (…/index.ts) must

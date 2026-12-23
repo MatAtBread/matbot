@@ -22,7 +22,7 @@ export async function bootWith(t: TestContext, plugins: Record<string, string>, 
     const pkg = path.join(dir, name);
     await mkdir(pkg);
     await writeFile(path.join(pkg, 'package.json'), JSON.stringify({
-      name, version: '1.0.0', type: 'module', matbotRuntime: ['node'], exports: './index.js',
+      name, version: '1.0.0', type: 'module', keywords: ['matbot-plugin-node'], exports: './index.js',
     }));
     await writeFile(path.join(pkg, 'index.js'), source.replace('API_VERSION', JSON.stringify(PLUGIN_API_VERSION)));
   }

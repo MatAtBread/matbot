@@ -1,9 +1,5 @@
 {
   "name": "@matatbread/matbot-frontend-telegram",
-  "matbotRuntime": [
-    "node",
-    "browser"
-  ],
   "matbotDisposition": "optional",
   "version": "1.0.0",
   "engines": {
@@ -12,10 +8,11 @@
   "files": [
     "src"
   ],
-  "description": "Telegram bot frontend.",
+  "description": "Telegram bot frontend. keywords:matbot-plugin-node keywords:matbot-plugin-browser",
   "keywords": [
     "matbot",
-    "matbot-plugin",
+    "matbot-plugin-node",
+    "matbot-plugin-browser",
     "matbot-frontend",
     "llm",
     "ai",

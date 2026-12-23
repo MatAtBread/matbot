@@ -1,9 +1,5 @@
 {
   "name": "@matatbread/matbot-cognition",
-  "matbotRuntime": [
-    "node",
-    "browser"
-  ],
   "matbotDisposition": "optional",
   "version": "1.0.0",
   "engines": {
@@ -12,10 +8,11 @@
   "files": [
     "src"
   ],
-  "description": "Seeds the cognition skills: inner-voice critique, remembered facts (Remember this) and background Dream Time consolidation. A home for further cognitive skills and tools.",
+  "description": "Seeds the cognition skills: inner-voice critique, remembered facts (Remember this) and background Dream Time consolidation. A home for further cognitive skills and tools. keywords:matbot-plugin-node keywords:matbot-plugin-browser",
   "keywords": [
     "matbot",
-    "matbot-plugin",
+    "matbot-plugin-node",
+    "matbot-plugin-browser",
     "llm",
     "ai",
     "agent"

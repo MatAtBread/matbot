@@ -12,7 +12,7 @@ import type { Panel, Registration, TypedCall } from '@matatbread/matbot-control-
 ```
 
 That import compiles to nothing, so this package is never loaded, and the plugin runs where control-ui is
-not installed, without its panel. It has no `matbotRuntime`, so the loader and plugin discovery pass over
+not installed, without its panel. It has no `matbot-plugin-*` keyword, so the loader and plugin discovery pass over
 it.
 
 Types alone: a class or function belongs in control-ui. A test holds every file here to compiling to

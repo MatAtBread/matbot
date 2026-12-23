@@ -8,6 +8,7 @@
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import { runtimesOf } from '../../plugin-api/src/runtimes.ts';
 // The module collection and type stripping are host-web's, which builds the plain page script from them.
 import { buildNameMap, collect, entryForPath, idOf, pageLoader, repoRoot, stripTypes } from '@matatbread/matbot-host-web/build';
 
@@ -26,7 +27,7 @@ async function packageOwners(ids) {
     let owner;
     try {
       const pkg = JSON.parse(await readFile(path.join(dir, 'package.json'), 'utf8'));
-      owner = Array.isArray(pkg.matbotRuntime) ? pkg.name : TOOL_TYPE_INDEX;
+      owner = runtimesOf(pkg) !== undefined ? pkg.name : TOOL_TYPE_INDEX;
     } catch {
       const up = path.dirname(dir);
       owner = up === dir ? TOOL_TYPE_INDEX : await ownerAt(up);
@@ -53,7 +54,7 @@ async function main() {
   // Resolve config plugin + provider paths to entry ids; build synthetic specifiers and name map.
   const SYN = (id) => 'mbmod:' + id;
   const specNames = {};
-  // spec → declared matbotRuntime; the browser resolver reads this so the loader can skip a
+  // spec → declared runtimes; the browser resolver reads this so the loader can skip a
   // node-only plugin before importing it (the build-time analogue of walking package.json on node).
   const specRuntimes = {};
   // spec → package.json version; the browser resolver reads this to stamp plugin.version (the
@@ -65,7 +66,7 @@ async function main() {
   for (const rel of config.plugins) {
     const { id, name, runtimes, version } = await entryForPath(rel);
     if (runtimes !== undefined && !runtimes.includes('browser')) {
-      console.warn(`[matbot] assemble: plugin "${rel}" declares matbotRuntime [${runtimes.join(', ')}] — it cannot run in the browser; baking it anyway, but it will be skipped at boot.`);
+      console.warn(`[matbot] assemble: plugin "${rel}" runs on [${runtimes.join(', ')}] — it cannot run in the browser; baking it anyway, but it will be skipped at boot.`);
     }
     rootIds.push(id);
     const spec = SYN(id);
@@ -97,7 +98,7 @@ async function main() {
   for (const rel of config.bundledPlugins ?? []) {
     const { id, name, runtimes, description, version } = await entryForPath(rel);
     if (runtimes !== undefined && !runtimes.includes('browser')) {
-      console.warn(`[matbot] assemble: bundled plugin "${rel}" declares matbotRuntime [${runtimes.join(', ')}] — it cannot run in the browser; baking it anyway, but it will fail to load.`);
+      console.warn(`[matbot] assemble: bundled plugin "${rel}" runs on [${runtimes.join(', ')}] — it cannot run in the browser; baking it anyway, but it will fail to load.`);
     }
     rootIds.push(id);
     const spec = SYN(id);

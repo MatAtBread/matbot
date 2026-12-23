@@ -1,9 +1,5 @@
 {
   "name": "@matatbread/matbot-rumsfeld",
-  "matbotRuntime": [
-    "node",
-    "browser"
-  ],
   "matbotDisposition": "optional",
   "version": "1.0.0",
   "engines": {
@@ -12,10 +8,11 @@
   "files": [
     "src"
   ],
-  "description": "Look up the knowledge index for a term the model does not know: a document (`contextual_search`) or a precise answer (`find_fact`).",
+  "description": "Look up the knowledge index for a term the model does not know: a document (`contextual_search`) or a precise answer (`find_fact`). keywords:matbot-plugin-node keywords:matbot-plugin-browser",
   "keywords": [
     "matbot",
-    "matbot-plugin",
+    "matbot-plugin-node",
+    "matbot-plugin-browser",
     "llm",
     "ai",
     "agent"

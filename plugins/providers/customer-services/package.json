@@ -1,9 +1,5 @@
 {
   "name": "@matatbread/matbot-provider-customer-services",
-  "matbotRuntime": [
-    "node",
-    "browser"
-  ],
   "matbotDisposition": "example",
   "version": "1.0.0",
   "engines": {
@@ -12,10 +8,11 @@
   "files": [
     "src"
   ],
-  "description": "Mock LLM for customer-services scenarios: always helpful, never useful. No API key needed.",
+  "description": "Mock LLM for customer-services scenarios: always helpful, never useful. No API key needed. keywords:matbot-plugin-node keywords:matbot-plugin-browser",
   "keywords": [
     "matbot",
-    "matbot-plugin",
+    "matbot-plugin-node",
+    "matbot-plugin-browser",
     "matbot-provider",
     "llm",
     "ai",

@@ -10,6 +10,7 @@ import { readFileSync, writeFileSync, readdirSync, existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import { runtimesOf } from '../plugin-api/src/runtimes.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TOOLS_PAGE = path.join(root, 'docs', 'TOOLS-REFERENCE.md');
@@ -76,7 +77,7 @@ const cell = (s) => s.replace(/\|/g, '\\|').replace(/\n/g, ' ');
 
 function build() {
   const ts = loadTypeScript();
-  const plugins = pluginDirs().filter((d) => readJson(path.join(root, d, 'package.json')).matbotRuntime);
+  const plugins = pluginDirs().filter((d) => runtimesOf(readJson(path.join(root, d, 'package.json'))) !== undefined);
   const apiEntries = API_PACKAGES.flatMap(entries);
   const roots = [...apiEntries.map((e) => e.file), ...plugins.flatMap((d) => entries(d).map((e) => e.file))];
   const api = new ts.API({ cwd: root });

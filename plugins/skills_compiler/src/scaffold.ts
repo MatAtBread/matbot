@@ -119,7 +119,7 @@ export async function writePluginScaffold(opts: {
   try {
     await mkdir(path.join(opts.buildDir, 'src'), { recursive: true });
     await writeFile(path.join(opts.buildDir, 'package.json'), JSON.stringify({
-      name: opts.pkgName, matbotRuntime: ['node'], version, type: 'module',
+      name: opts.pkgName, keywords: ['matbot-plugin-node'], version, type: 'module',
       ...(description !== undefined ? { description } : {}),
       exports: { '.': './src/index.ts' }, files: ['src'],
       peerDependencies: { [PLUGIN_API]: '*' },

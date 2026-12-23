@@ -1,9 +1,5 @@
 {
   "name": "@matatbread/matbot-tool-http",
-  "matbotRuntime": [
-    "node",
-    "browser"
-  ],
   "matbotDisposition": "standard",
   "version": "1.0.0",
   "engines": {
@@ -12,10 +8,11 @@
   "files": [
     "src"
   ],
-  "description": "Make HTTP requests (method, headers, body) to web APIs and remote resources; requires the network capability.",
+  "description": "Make HTTP requests (method, headers, body) to web APIs and remote resources; requires the network capability. keywords:matbot-plugin-node keywords:matbot-plugin-browser",
   "keywords": [
     "matbot",
-    "matbot-plugin",
+    "matbot-plugin-node",
+    "matbot-plugin-browser",
     "llm",
     "ai",
     "agent"

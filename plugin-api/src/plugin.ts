@@ -88,10 +88,10 @@ export interface PluginSettings {
 /** How a plugin specifier resolves to code. Loader-established, never author-declared. */
 export type PluginSource = 'local' | 'npm' | 'cdn' | 'github';
 
-/** The execution environments a plugin can run in, as declared by `matbotRuntime` in package.json. */
+/** The execution environments a plugin can run in, as its package.json `keywords` declare them (`runtimesOf`). */
 export type Runtime = 'node' | 'browser';
 
-/** The runtime this process is executing in: what a plugin's `matbotRuntime` is compared with. */
+/** The runtime this process is executing in: what a plugin's declared runtimes are compared with. */
 // Through `globalThis`, because this ships as source and is compiled by its embedder, whose `lib` need not
 // include the DOM.
 export const CURRENT_RUNTIME: Runtime = typeof (globalThis as { window?: unknown }).window !== 'undefined' ? 'browser' : 'node';
@@ -114,11 +114,10 @@ export interface PluginResolver {
    */
   version?(specifier: string): Promise<string | undefined>;
   /**
-   * The runtimes a plugin declares support for via its package.json `matbotRuntime`
-   * (e.g. `["node"]`, `["browser"]`, `["node","browser"]`), or `undefined` when the field is
-   * absent. The loader refuses a package *before* importing it when this returns a list that
-   * excludes the current runtime, and when it returns none at all: the field is what makes a
-   * package a plugin. Reading the declaration is host-specific (walk package.json on node; consult
+   * The runtimes a plugin declares support for in its package.json `keywords`, as `runtimesOf` reads
+   * them, or `undefined` when they do not make it a plugin. The loader refuses a package *before*
+   * importing it when this returns a list that excludes the current runtime, and when it returns none
+   * at all: the keywords are what make a package a plugin. Reading the declaration is host-specific (walk package.json on node; consult
    * the baked manifest in the browser), so it lives here, not in the core loader — and a host that
    * supplies no `runtimes` has nothing to check, so its loads are imported as before.
    *
@@ -678,7 +677,7 @@ export interface MatbotPlugin extends MatbotPluginSpec {
    *  on hosts that construct MatbotPlugin by hand. */
   readonly resolvedUrl?: string;
   readonly source?:   PluginSource;
-  // The package.json `matbotRuntime`, captured at load from the same value used for the pre-import
+  // The runtimes its package.json `keywords` declare, captured at load from the same value used for the pre-import
   // gate (the host reads it once; downstream just reads this). Absent ⇒ undeclared. Stored rather
   // than re-derived so `list` can report it offline and for remote plugins, whose config-entry
   // specifier (a github:/https URL) can't be resolved back to a package.json after the fact.

@@ -560,7 +560,7 @@ and now a plugin's icon appears only once it is installed. The plugins panel is 
 **Why the types are a package of their own.** A plugin describing its panel needs the grammar's types and
 the `FrontendControlUI` service's augmentation, but must not need control-ui: it is optional, and a
 type-only import of a package that is not installed breaks the importer's type-check. A package of types
-alone, with no `matbotRuntime`, is a plain dependency that costs nothing at run time; the loader and
+alone, with no `matbot-plugin-*` keyword, is a plain dependency that costs nothing at run time; the loader and
 discovery pass over it. A test holds it to types: each file must compile to nothing.
 
 **Why `Call` is typed only partly.** Typing a call needs the tool's `ToolContracts` augmentation in scope,

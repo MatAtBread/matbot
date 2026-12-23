@@ -10,6 +10,7 @@
 import { readFileSync, readdirSync, statSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import { runtimesOf, searchText, withoutSearchText } from '../plugin-api/src/runtimes.ts';
 import { regenerated, regeneratedHeaders } from './plugin-table.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -42,7 +43,7 @@ function kindOf(dir, pkg) {
   if (dir.startsWith('host-')) return 'host';
   if (dir.startsWith('apps/')) return 'app';
   if (dir.startsWith('examples/')) return 'example';
-  if (pkg.matbotRuntime) return 'plugin';
+  if (runtimesOf(pkg) !== undefined) return 'plugin';
   return 'library';
 }
 
@@ -219,6 +220,20 @@ const rules = [
     id: 'plugin-without-disposition',
     why: 'every plugin in this repo says what it is for: standard, optional or example',
     check: () => packages.filter((p) => p.kind === 'plugin' && p.pkg.matbotDisposition === undefined).map((p) => p.dir),
+  },
+  {
+    id: 'plugin-keywords',
+    why: 'matbot-plugin-node and matbot-plugin-browser are what make a package a plugin, and verdaccio finds it by its description ending with "keywords:" and each',
+    check: () => packages.flatMap((p) => {
+      const { description = '', matbotRuntime } = p.pkg;
+      const text = searchText(runtimesOf(p.pkg) ?? []);
+      return [
+        ...(matbotRuntime !== undefined ? [`${p.dir}: matbotRuntime is no longer read`] : []),
+        ...(withoutSearchText(description) + text !== description ? [`${p.dir}: its description must end "${text}"`] : []),
+        // What npmjs keeps of a description in its search results, which verdaccio passes on.
+        ...(text !== '' && description.length > 255 ? [`${p.dir}: its description is ${description.length} characters, over 255`] : []),
+      ];
+    }),
   },
   {
     id: 'readme-plugin-table-stale',

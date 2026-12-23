@@ -44,7 +44,7 @@ function serve(files: Record<string, string>): Promise<{ origin: string; log: Se
 const FILES: Record<string, string> = {
   '/a/package.json': JSON.stringify({
     name: '@fixture/matbot-remote-a',
-    matbotRuntime: ['node'],
+    keywords: ['matbot-plugin-node'],
     exports: { '.': './index.ts' },
     // one matbot plugin (nothing installs it on this route) and one ordinary registry package
     dependencies: { '@fixture/matbot-remote-b': '1.0.0', 'left-pad': '^1.0.0' },
@@ -52,7 +52,7 @@ const FILES: Record<string, string> = {
   '/a/index.ts': `import './helper.js';\nimport type { MatbotPluginSpec } from '@matatbread/matbot-plugin-api';\nexport const plugin = { apiVersion: '1.0' } as MatbotPluginSpec;\n`,
   // what esm.sh rewrites a dependency import to — no package name to link, so it used to vanish
   '/a/helper.ts': `import '/ms@2.1.3/es2022/ms.mjs';\nexport const helper = 1;\n`,
-  '/b/package.json': JSON.stringify({ name: '@fixture/matbot-remote-b', matbotRuntime: ['node'], exports: { '.': './index.ts' } }),
+  '/b/package.json': JSON.stringify({ name: '@fixture/matbot-remote-b', keywords: ['matbot-plugin-node'], exports: { '.': './index.ts' } }),
   '/b/index.ts': `export const plugin = { apiVersion: '1.0' };\n`,
 };
 
@@ -101,7 +101,7 @@ test('only a refresh reaches upstream, and it re-reads the manifest too', async 
     // …and move the entry, so a stale manifest would be visible as the wrong file being crawled.
     files['/a/moved.ts'] = `export const plugin = { apiVersion: '1.0' };\n`;
     files['/a/package.json'] = JSON.stringify({
-      name: '@fixture/matbot-remote-a', matbotRuntime: ['node'], exports: { '.': './moved.ts' },
+      name: '@fixture/matbot-remote-a', keywords: ['matbot-plugin-node'], exports: { '.': './moved.ts' },
     });
 
     srv.log.length = 0;
@@ -198,7 +198,7 @@ test('a declared file that cannot be fetched does not fail the materialise', asy
   const dotPlugins = join(dir, '.plugins');
   const files: Record<string, string> = {
     '/c/package.json': JSON.stringify({
-      name: '@fixture/matbot-remote-c', matbotRuntime: ['node'],
+      name: '@fixture/matbot-remote-c', keywords: ['matbot-plugin-node'],
       // …nor one whose name could only be mirrored outside the cache: skipped with a warning like any other.
       exports: { '.': './index.ts' }, files: ['never-served.json', 'assets/a%2Fb.png'],
     }),
@@ -248,7 +248,7 @@ function serveWith(handle: (path: string) => Promise<{ status: number; body?: st
     }));
 }
 
-const PKG = (name: string) => JSON.stringify({ name, matbotRuntime: ['node'], exports: { '.': './index.ts' } });
+const PKG = (name: string) => JSON.stringify({ name, keywords: ['matbot-plugin-node'], exports: { '.': './index.ts' } });
 
 test('a cold materialise prefetches what the source names, and only what Node would resolve', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'matbot-prefetch-'));
@@ -430,7 +430,7 @@ test('a plugin in a repo subdirectory is fetched as a package, workspace peers a
   const files: Record<string, string> = {
     '/repo/HEAD/package.json': JSON.stringify({ name: 'the-monorepo', private: true }),
     '/repo/HEAD/plugins/storage/sqlite/package.json': JSON.stringify({
-      name: '@fixture/matbot-storage-sqlite', matbotRuntime: ['node'], exports: { '.': './src/index.ts' },
+      name: '@fixture/matbot-storage-sqlite', keywords: ['matbot-plugin-node'], exports: { '.': './src/index.ts' },
       peerDependencies: { '@matatbread/matbot-plugin-api': 'workspace:^' },
     }),
     '/repo/HEAD/plugins/storage/sqlite/src/index.ts': `export const plugin = { apiVersion: '1.0' };\n`,
@@ -462,7 +462,7 @@ test('a fetched plugin imports the host singleton it peer-depends on, and gets t
   const dotPlugins = join(dir, '.plugins');
   const srv = await serve({
     '/p/package.json': JSON.stringify({
-      name: '@fixture/matbot-imports-host', matbotRuntime: ['node'], exports: { '.': './index.ts' },
+      name: '@fixture/matbot-imports-host', keywords: ['matbot-plugin-node'], exports: { '.': './index.ts' },
       peerDependencies: { '@matatbread/matbot-plugin-api': '*' },
     }),
     '/p/index.ts':
@@ -496,7 +496,7 @@ test('an unresolvable bare import names the plugin file that imported it', async
   const dotPlugins = join(dir, '.plugins');
   const srv = await serve({
     '/q/package.json': JSON.stringify({
-      name: '@fixture/matbot-wants-left-pad', matbotRuntime: ['node'], exports: { '.': './index.ts' },
+      name: '@fixture/matbot-wants-left-pad', keywords: ['matbot-plugin-node'], exports: { '.': './index.ts' },
     }),
     '/q/index.ts': `import pad from 'left-pad-that-nothing-has';\nexport const plugin = { apiVersion: '1.0', pad };\n`,
   });
@@ -551,7 +551,7 @@ test('a fetched plugin\'s dependencies install into its cache root and make it l
   const srv = await serve({
     '/p/package.json': JSON.stringify({
       name: '@fixture/matbot-needs-ms', version: '1.0.0', type: 'module',
-      matbotRuntime: ['node'], exports: { '.': './index.ts' },
+      keywords: ['matbot-plugin-node'], exports: { '.': './index.ts' },
       dependencies: { ms: '2.1.3' },
       peerDependencies: { '@matatbread/matbot-plugin-api': '^0.4.0' },
     }),
@@ -590,7 +590,7 @@ test('a directory at the entry\'s cache path is not taken for the cached entry',
   const dir = await mkdtemp(join(tmpdir(), 'matbot-remote-cache-'));
   const dotPlugins = join(dir, '.plugins');
   const srv = await serve({
-    '/y/package.json': JSON.stringify({ name: '@fixture/matbot-remote-y', matbotRuntime: ['node'], exports: './main.js' }),
+    '/y/package.json': JSON.stringify({ name: '@fixture/matbot-remote-y', keywords: ['matbot-plugin-node'], exports: './main.js' }),
     '/y/main.js': `export const plugin = { apiVersion: '1.0' };\n`,
   });
   try {
@@ -608,7 +608,7 @@ test('a directory at the entry\'s cache path is not taken for the cached entry',
   const dir = await mkdtemp(join(tmpdir(), 'matbot-remote-cache-'));
   const dotPlugins = join(dir, '.plugins');
   const srv = await serve({
-    '/y/package.json': JSON.stringify({ name: '@fixture/matbot-remote-y', matbotRuntime: ['node'], exports: './main.js' }),
+    '/y/package.json': JSON.stringify({ name: '@fixture/matbot-remote-y', keywords: ['matbot-plugin-node'], exports: './main.js' }),
     '/y/main.js': `export const plugin = { apiVersion: '1.0' };\n`,
   });
   try {

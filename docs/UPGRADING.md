@@ -23,6 +23,12 @@ asks a gate must name its subject's parts instead of passing a string (see 0.6.2
   function-tools and the store panels with tool-store.
 - **background-jobs** no longer warns about schedules left from `matbot-tool-background`. Move them by
   following [its README](../plugins/background-jobs/README.md).
+- **A plugin says it is one in its `keywords`**: `matbot-plugin-node`, `matbot-plugin-browser` or both, for
+  where it runs. `matbotRuntime` is no longer read, so a plugin with only that is refused, and listed as failed
+  with this reason. Install the version of it made for 1.0.0; in one of your own, replace the field with the
+  keywords.
+- **Compile a compiled skill again**, or add `"keywords": ["matbot-plugin-node"]` to the `package.json`
+  in its directory under `.compiled-plugins/`, for the same reason.
 - **`matbot install <package>` is retired**, and now stops with advice instead. A script that used it asks
   matbot for the plugin: `plugin add` installs it, records it in `plugins:` and loads it.
 
@@ -30,7 +36,7 @@ An embedder or plugin author upgrading code should read the *Breaking changes* i
 [CHANGELOG.md](../CHANGELOG.md): `plugin-api/host` is gone, `providers-base` and `storage-base` are
 `plugin-api`'s subpaths (no plugin depends on `core`), core's and host-node's roots are smaller, and
 `MatbotRuntime` loses `get`, `files` and `complete`. A plugin must also take `^1.0.0` as its peer range for
-`plugin-api`, and declare `apiVersion: PLUGIN_API_VERSION` rather than a literal: 1.0.0 refuses a plugin
+`plugin-api`, have the keywords above, and declare `apiVersion: PLUGIN_API_VERSION` rather than a literal: 1.0.0 refuses a plugin
 declaring `0.x`.
 
 ## To 0.5.0

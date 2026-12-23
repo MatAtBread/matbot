@@ -1,9 +1,5 @@
 {
   "name": "@matatbread/matbot-provider-anthropic",
-  "matbotRuntime": [
-    "node",
-    "browser"
-  ],
   "matbotDisposition": "standard",
   "version": "1.0.0",
   "engines": {
@@ -12,10 +8,11 @@
   "files": [
     "src"
   ],
-  "description": "Anthropic Messages API adapter with streaming, tool use and extended thinking; also DeepSeek's Anthropic-compatible API.",
+  "description": "Anthropic Messages API adapter with streaming, tool use and extended thinking; also DeepSeek's Anthropic-compatible API. keywords:matbot-plugin-node keywords:matbot-plugin-browser",
   "keywords": [
     "matbot",
-    "matbot-plugin",
+    "matbot-plugin-node",
+    "matbot-plugin-browser",
     "matbot-provider",
     "llm",
     "ai",

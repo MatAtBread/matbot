@@ -138,7 +138,7 @@ export function isInvalidSecretNameError(e: unknown): e is InvalidSecretNameErro
 
 /**
  * Thrown by the loader when an explicit, single, user-initiated load (the `plugin`/`provider`
- * tools via `services.loadPlugin`) targets a plugin whose `matbotRuntime` excludes this host.
+ * tools via `services.loadPlugin`) targets a plugin whose declared runtimes exclude this host.
  * Unlike a setup() failure — which may be transient (a missing secret) and is left in config to
  * fix — this is permanent for the host, so the `add` flow catches it specifically and rolls the
  * specifier back out of matbot.yaml rather than persisting a plugin that can never activate here.
@@ -150,7 +150,7 @@ export interface IncompatibleRuntimeError extends Error {
   readonly hostRuntime: string;
 }
 export function incompatibleRuntimeError(specifier: string, declared: readonly string[], hostRuntime: string): IncompatibleRuntimeError {
-  const e = new Error(`Cannot load plugin "${specifier}": declares matbotRuntime [${declared.join(', ')}], host runtime is "${hostRuntime}".`);
+  const e = new Error(`Cannot load plugin "${specifier}": runs on [${declared.join(', ')}], host runtime is "${hostRuntime}".`);
   e.name = 'IncompatibleRuntimeError';
   return Object.assign(e, { matbot: 'IncompatibleRuntime' as const, specifier, declared, hostRuntime });
 }

@@ -1,8 +1,5 @@
 {
   "name": "@matatbread/matbot-tool-ts-validation",
-  "matbotRuntime": [
-    "node"
-  ],
   "matbotDisposition": "standard",
   "version": "1.0.0",
   "engines": {
@@ -11,10 +8,10 @@
   "files": [
     "src"
   ],
-  "description": "`validate` hook: checks tool-call inputs against each tool's ToolContract params type, stricter than its schema. Loads beside json-validation; a call either refuses is refused.",
+  "description": "`validate` hook: checks tool-call inputs against each tool's ToolContract params type, stricter than its schema. Loads beside json-validation; a call either refuses is refused. keywords:matbot-plugin-node",
   "keywords": [
     "matbot",
-    "matbot-plugin",
+    "matbot-plugin-node",
     "llm",
     "ai",
     "agent",

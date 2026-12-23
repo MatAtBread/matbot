@@ -189,7 +189,7 @@ test('a require of an absolute path from inside a fetched tree reads the file, f
 test('after a cold materialise, importing the plugin blocks on nothing it could predict', { timeout: 30_000 }, async () => {
   const { materializeRemote } = await import('../../../host-node/src/fetch/remote-cache.js');
   const srv = await serve({
-    '/p/package.json': JSON.stringify({ name: '@fixture/matbot-prefetched', matbotRuntime: ['node'], exports: { '.': './src/index.ts' } }),
+    '/p/package.json': JSON.stringify({ name: '@fixture/matbot-prefetched', keywords: ['matbot-plugin-node'], exports: { '.': './src/index.ts' } }),
     '/p/src/index.ts': [
       `import { plugin } from './plugin.js';`,
       `import type { Shape } from './types.js';`,

@@ -124,15 +124,12 @@ export interface DiscoveredPlugin {
 /** One plugin a registry has, found by `plugin discover_remote`. Its `name` is what `add` takes. */
 export interface RemotePlugin {
   name:          string;
-  /** The version `add` would install: the registry's `latest`. */
-  version:       string;
+  /** The latest version, as the registry's search has it: one that proxies another can be behind. */
+  version?:      string;
   /** Its publisher's words, as is everything here. */
   description:   string;
+  /** Always includes this host's: only those are looked for. */
   matbotRuntime: readonly Runtime[];
-  /** Whether `matbotRuntime` includes this host's. */
-  runsHere:      boolean;
-  /** The range of plugin-api it peer-depends on. */
-  pluginApi?:    string;
   /** The registry account that published it, where the registry says. */
   publisher?:    string;
 }
@@ -140,12 +137,11 @@ export interface RemotePlugin {
 /** What `plugin discover_remote` found, and where. */
 export interface RemotePlugins {
   registry: string;
-  /** Where a person can browse the same registry. */
-  page:     string;
-  /** Those not already loaded. */
+  /** Those not already here: neither loaded, failed nor configured, nor among what `discover_local` offers. */
   plugins:  RemotePlugin[];
-  /** Packages the search named whose manifest could not be read, so may or may not be plugins. */
-  unread?:  string[];
+  /** Set when the call did not wait (`wait: false`) and a search is running: `plugins` is what the last one found,
+   *  if there was one. Its end is an `ItemChange` in the namespace `plugin-registry`. */
+  searching?: true;
 }
 
 /** Result of the mutating `plugin` actions. `installationMessage` is the loaded plugin's own greeting. */
@@ -163,7 +159,7 @@ export interface PluginActionResult {
 export type PluginToolContract =
   | ToolContract<PluginListResult,    { action: 'list' }>
   | ToolContract<DiscoveredPlugin[],  { action: 'discover_local' }>
-  | ToolContract<RemotePlugins,       { action: 'discover_remote' }>
+  | ToolContract<RemotePlugins,       { action: 'discover_remote'; wait?: boolean }>
   | ToolContract<PluginActionResult,  { action: 'add';       specifier: string }>
   | ToolContract<PluginActionResult,  { action: 'remove';    specifier: string }>
   | ToolContract<PluginActionResult,  { action: 'reload';    specifier: string }>

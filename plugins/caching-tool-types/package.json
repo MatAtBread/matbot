@@ -1,8 +1,5 @@
 {
   "name": "@matatbread/matbot-caching-tool-types",
-  "matbotRuntime": [
-    "node"
-  ],
   "matbotDisposition": "optional",
   "version": "1.0.0",
   "engines": {
@@ -11,10 +8,10 @@
   "files": [
     "src"
   ],
-  "description": "`ToolTypeIndex`: tool-types with its build kept in plugin settings across restarts, so a process whose plugins and tools are unchanged skips the TypeScript build. Load it instead of tool-types.",
+  "description": "`ToolTypeIndex`: tool-types with its build kept in plugin settings across restarts, so a process whose plugins and tools are unchanged skips the TypeScript build. Load it instead of tool-types. keywords:matbot-plugin-node",
   "keywords": [
     "matbot",
-    "matbot-plugin",
+    "matbot-plugin-node",
     "llm",
     "ai",
     "agent",

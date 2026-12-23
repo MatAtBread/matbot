@@ -11,6 +11,7 @@ import { readFile, writeFile, mkdir, readdir } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
 import path from 'node:path';
+import { runtimesOf, withoutSearchText } from '../plugin-api/src/runtimes.ts';
 
 const localRequire = createRequire(import.meta.url);
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -75,10 +76,8 @@ export async function entryForPath(rel) {
   const pkg = JSON.parse(await readFile(path.join(dir, 'package.json'), 'utf8'));
   const entry = resolveExportsEntry(pkg.exports);
   if (typeof entry !== 'string') throw new Error(`No exports["."] for ${rel}`);
-  const runtimes = Array.isArray(pkg.matbotRuntime)
-    ? pkg.matbotRuntime.filter(r => r === 'node' || r === 'browser')
-    : undefined;
-  return { id: idOf(path.join(dir, entry)), name: pkg.name ?? rel, runtimes, description: pkg.description, version: pkg.version };
+  const runtimes = runtimesOf(pkg);
+  return { id: idOf(path.join(dir, entry)), name: pkg.name ?? rel, runtimes, description: pkg.description && withoutSearchText(pkg.description), version: pkg.version };
 }
 
 const SPEC_RE = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)(['"])([^'"]+)\1/g;

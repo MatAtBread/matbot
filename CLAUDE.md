@@ -104,7 +104,7 @@ plugins/            — one directory per package, flat but for the frontend/pro
       control-ui/  — FrontendControlUI: a registry of JSON panel descriptions (list a tool's results, act on a
                      row) that every frontend renders its own way; control_ui list/show/hide/check/view/run (its README).
                      Describes the core panels; a plugin describes its own (triggers, workspace, media-query, function-tools, tool-store, storage-profiles)
-      control-ui-types/— the grammar, service and tool types alone, not a plugin (no matbotRuntime): what a
+      control-ui-types/— the grammar, service and tool types alone, not a plugin (no `matbot-plugin-*` keyword): what a
                      plugin describing its panel depends on, by `import type`, so nothing of it loads
     providers/
       anthropic/   — Anthropic Messages API adapter
@@ -135,11 +135,14 @@ examples/          — private, never published: programs using matbot as a depe
 - `@matatbread/matbot-foo-types` — interface-only (augments `MatbotServices`)
 - `@matatbread/matbot-foo-node` / `-browser` — platform-specific
 
-**`matbotRuntime` is the plugin marker.** A package under `plugins/` is a plugin if and only if its
-`package.json` declares the runtimes it supports. The loader refuses an undeclared package before importing
+**Keywords are the plugin marker.** A package is a plugin if and only if its `package.json` `keywords`
+include `matbot-plugin-node`, `matbot-plugin-browser` or both, for the runtimes it supports; a registry's search
+finds it by the same words. verdaccio searches descriptions and not keywords, so each plugin's `description` here
+ends with them too (`searchText`; `withoutSearchText` takes it off for display), within the 255 characters npmjs's
+search keeps. `runtimesOf` (plugin-api) is the one reader of the keywords. The loader refuses an undeclared package before importing
 it, and discovery passes over one unimported, so a library that lives beside the plugins
-(a shared helper of your own) omits the field and is never mistaken for one —
-nothing has to run its top-level code to find out. core, plugin-api and the apps do not declare it either.
+(a shared helper of your own) omits them and is never mistaken for one —
+nothing has to run its top-level code to find out. core, plugin-api and the apps do not have it either.
 Every plugin here also declares `matbotDisposition` (`standard`, `optional` or `example`), which the loader
 ignores: the placement check holds dependencies to it, and the README's plugin table is generated from it.
 

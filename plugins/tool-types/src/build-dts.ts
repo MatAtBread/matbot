@@ -1,6 +1,6 @@
 import { loadTypeScript, type TS, type Sync, type Ast } from './ts.js';
 import type { Runtime } from '@matatbread/matbot-plugin-api';
-import { contractArms } from '@matatbread/matbot-plugin-api';
+import { contractArms, runtimesOf } from '@matatbread/matbot-plugin-api';
 import { compileToolValidator, generateValidator, type ToolValidator, type ValidatorSource } from './validator.js';
 import { anchorPackage } from './anchor.js';
 
@@ -172,7 +172,7 @@ export async function collectToolTypeRoots(
   // because the name IS live.
   //
   // Plugins for another runtime are the exception: those are skipped, by the loader's own pre-import rule
-  // (a package whose `matbotRuntime` is present, non-empty and excludes `runtime`). `liveToolNames` cannot
+  // (a package whose keywords declare runtimes, and not `runtime`). `liveToolNames` cannot
   // stand in for that, because a static caller has no live set — a typed client generated at build time —
   // and an augmentation of a shared shape (google-drive's `managedBy` on `LoadedPluginSummary`) is
   // no tool name to filter. `runtime` is the runtime being DESCRIBED, not the one this runs on: the web
@@ -189,9 +189,9 @@ export async function collectToolTypeRoots(
     // A directory with no package.json inherits its parent's answer, so each file is judged by its
     // nearest package. Nothing is pruned: a package nested inside an excluded one answers for itself.
     const admits = (dir: string, inherited: boolean): boolean => {
-      let declared: unknown;
-      try { declared = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')).matbotRuntime; } catch { return inherited; }
-      return !Array.isArray(declared) || declared.length === 0 || declared.includes(runtime);
+      let declared: readonly Runtime[] | undefined;
+      try { declared = runtimesOf(JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'))); } catch { return inherited; }
+      return declared === undefined || declared.includes(runtime);
     };
     const walk = (dir: string, inherited: boolean): void => {
       let entries: string[];

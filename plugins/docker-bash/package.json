@@ -1,8 +1,5 @@
 {
   "name": "@matatbread/matbot-tool-docker-bash",
-  "matbotRuntime": [
-    "node"
-  ],
   "matbotDisposition": "optional",
   "version": "1.0.0",
   "engines": {
@@ -11,10 +8,10 @@
   "files": [
     "src"
   ],
-  "description": "Replaces `bash` with a persistent, sandboxed Docker container (`bash_config`). The project root is read-only at /app; .data is read-write.",
+  "description": "Replaces `bash` with a persistent, sandboxed Docker container (`bash_config`). The project root is read-only at /app; .data is read-write. keywords:matbot-plugin-node",
   "keywords": [
     "matbot",
-    "matbot-plugin",
+    "matbot-plugin-node",
     "llm",
     "ai",
     "agent"

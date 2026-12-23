@@ -57,7 +57,7 @@ plugin: PluginToolContract;
 export type PluginToolContract =
   | ToolContract<PluginListResult,    { action: 'list' }>
   | ToolContract<DiscoveredPlugin[],  { action: 'discover_local' }>
-  | ToolContract<RemotePlugins,       { action: 'discover_remote' }>
+  | ToolContract<RemotePlugins,       { action: 'discover_remote'; wait?: boolean }>
   | ToolContract<PluginActionResult,  { action: 'add';       specifier: string }>
   | ToolContract<PluginActionResult,  { action: 'remove';    specifier: string }>
   | ToolContract<PluginActionResult,  { action: 'reload';    specifier: string }>

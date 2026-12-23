@@ -1,9 +1,5 @@
 {
   "name": "@matatbread/matbot-provider-chatjimmy",
-  "matbotRuntime": [
-    "node",
-    "browser"
-  ],
   "matbotDisposition": "example",
   "version": "1.0.0",
   "engines": {
@@ -12,10 +8,11 @@
   "files": [
     "src"
   ],
-  "description": "ChatJimmy adapter: a hosted llama endpoint — non-streaming, text-only, keyless; a very low-latency comparison point.",
+  "description": "ChatJimmy adapter: a hosted llama endpoint — non-streaming, text-only, keyless; a very low-latency comparison point. keywords:matbot-plugin-node keywords:matbot-plugin-browser",
   "keywords": [
     "matbot",
-    "matbot-plugin",
+    "matbot-plugin-node",
+    "matbot-plugin-browser",
     "matbot-provider",
     "llm",
     "ai",

@@ -1,6 +1,6 @@
 import {
   getPluginNameForSpecifier, loadPlugins, ProviderRegistryImpl, assembleMachine, preScanStorage, createPluginTool,
-  createProviderTool,
+  createProviderTool, recordFailedPlugin,
 } from '@matatbread/matbot-core';
 import {
   isMissingSecretError, aliasProblem, isProviderAlias, type ProviderAlias, type ProviderConfig, type ProviderEntry,
@@ -62,7 +62,7 @@ export interface BootEnv {
   config:    BrowserConfig;
   /** specifier → canonical plugin name, baked by the assembler so the resolver needn't walk a tree. */
   specNames: Record<string, string>;
-  /** specifier → declared matbotRuntime, baked by the assembler; absent entry means "not declared". */
+  /** specifier → declared runtimes, baked by the assembler; absent entry means "not declared". */
   specRuntimes?: Record<string, readonly Runtime[]>;
   /** specifier → package.json version, baked by the assembler; absent entry means "couldn't read". */
   specVersions?: Record<string, string>;
@@ -270,6 +270,7 @@ export async function boot(env: BootEnv): Promise<void> {
       await services.loadPlugin(specifier);
     } catch (e) {
       console.warn(`[matbot] Could not load the added plugin "${specifier}":`, e);
+      recordFailedPlugin({ specifier, error: e instanceof Error ? e.message : String(e) });
     }
   }
   loaded();

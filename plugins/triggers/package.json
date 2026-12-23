@@ -1,9 +1,5 @@
 {
   "name": "@matatbread/matbot-triggers",
-  "matbotRuntime": [
-    "node",
-    "browser"
-  ],
   "matbotDisposition": "optional",
   "version": "1.0.0",
   "engines": {
@@ -12,10 +8,11 @@
   "files": [
     "src"
   ],
-  "description": "Data-driven hooks: stored conditions that, when an LLM classifier judges them matched, invoke a tool or skill (`trigger_action`).",
+  "description": "Data-driven hooks: stored conditions that, when an LLM classifier judges them matched, invoke a tool or skill (`trigger_action`). keywords:matbot-plugin-node keywords:matbot-plugin-browser",
   "keywords": [
     "matbot",
-    "matbot-plugin",
+    "matbot-plugin-node",
+    "matbot-plugin-browser",
     "llm",
     "ai",
     "agent"

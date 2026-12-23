@@ -1,9 +1,8 @@
-import type { DiscoveredPlugin, PluginSource, MatbotPlugin } from '@matatbread/matbot-plugin-api';
+import { runtimesOf, withoutSearchText, type DiscoveredPlugin, type PluginSource, type MatbotPlugin } from '@matatbread/matbot-plugin-api';
 import { readFile, access, readdir }      from 'node:fs/promises';
 import { pathToFileURL, fileURLToPath }  from 'node:url';
 import path                              from 'node:path';
 import { readPluginsList, readProviderModules } from './config-entries.js';
-import { normalizeRuntimes }             from '@matatbread/matbot-host-node';
 import { exportsEntry }                  from '@matatbread/matbot-host-node/fetch';
 import { canonicalLocalSpecifier }       from '@matatbread/matbot-host-node/fetch';
 
@@ -25,19 +24,19 @@ export async function discoverPlugins(configPath: string): Promise<DiscoveredPlu
 // What `discoverLocalPlugins` builds, before the caller stamps `configuredVia` from the config it read.
 type DiscoveryEntry = Omit<DiscoveredPlugin, 'configuredVia'>;
 
-// Inspect one candidate directory. `matbotRuntime` is what makes a package a plugin, so a package without
-// it is passed over before anything is imported — a library's top-level code is not run to find out.
+// Inspect one candidate directory. Its keywords are what make a package a plugin, so a package without
+// them is passed over before anything is imported — a library's top-level code is not run to find out.
 // Then its entry module must actually export a `plugin` object, the same contract the loader enforces.
 // Returns the discovery entry (with the caller-supplied specifier + source), or null.
 async function inspectPluginDir(sub: string, specifier: string, source: { type: PluginSource; uri: string }): Promise<DiscoveryEntry | null> {
-  let pkg: { name?: string; version?: string; description?: string; exports?: unknown; matbotRuntime?: unknown };
+  let pkg: { name?: string; version?: string; description?: string; exports?: unknown };
   try {
     pkg = JSON.parse(await readFile(path.join(sub, 'package.json'), 'utf8')) as typeof pkg;
   } catch {
     return null;
   }
-  const runtimes = normalizeRuntimes(pkg.matbotRuntime, pkg.name ?? sub);
-  if (runtimes === undefined || runtimes.length === 0) return null;
+  const runtimes = runtimesOf(pkg);
+  if (runtimes === undefined) return null;
 
   // The entry is resolved from exports["."] (so we import the .ts file directly, not the directory).
   // No resolvable entry, an import that rejects, or a module with no `plugin` export → not a plugin.
@@ -53,7 +52,7 @@ async function inspectPluginDir(sub: string, specifier: string, source: { type: 
   if (p === undefined) return null;
 
   // Prefer manifest.description (runtime source of truth) over package.json description.
-  const description = p.manifest?.description ?? pkg.description ?? '';
+  const description = p.manifest?.description ?? withoutSearchText(pkg.description ?? '');
   return {
     specifier,
     name:          pkg.name ?? path.basename(sub),

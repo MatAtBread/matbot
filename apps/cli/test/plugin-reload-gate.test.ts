@@ -20,7 +20,7 @@ async function project() {
   await writeFile(join(dir, 'package.json'), JSON.stringify({ name: 'host-project', private: true }));
   const plugin = join(dir, 'mine');
   await mkdir(plugin);
-  await writeFile(join(plugin, 'package.json'), JSON.stringify({ name: 'mine', matbotRuntime: ['node'], exports: './index.ts' }));
+  await writeFile(join(plugin, 'package.json'), JSON.stringify({ name: 'mine', keywords: ['matbot-plugin-node'], exports: './index.ts' }));
   await writeFile(join(plugin, 'index.ts'), 'export const plugin = { v: 1 };\n');
   return { dir, plugin, configPath: join(dir, 'matbot.yaml'), cleanup: () => rm(dir, { recursive: true, force: true }) };
 }
@@ -81,7 +81,7 @@ test('a new file counts as a change; node_modules and dot-directories do not', a
 
 test('a refreshed upstream copy that changed is asked about, and refused restores the cached one', { timeout: 60_000 }, async () => {
   const files: Record<string, string> = {
-    '/p/package.json': JSON.stringify({ name: '@fixture/reload-gate', matbotRuntime: ['node'], exports: './index.ts' }),
+    '/p/package.json': JSON.stringify({ name: '@fixture/reload-gate', keywords: ['matbot-plugin-node'], exports: './index.ts' }),
     '/p/index.ts': 'export const plugin = { v: 1 };\n',
   };
   const server = http.createServer((req, res) => {

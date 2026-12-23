@@ -239,7 +239,7 @@ tool's `list` action shows what each loaded plugin contributes.
 | [`tool-types`](plugins/tool-types) | node |  | `ToolTypeIndex`: derives a self-contained .d.ts of the loaded tools' contracts by compiling their `declare module` augmentations, so tool-composing codegen (function-tools, skills_compiler) is type-checked. |
 | [`tool-types-browser`](plugins/tool-types-browser) | browser |  | The browser's `ToolTypeIndex`: declarations of the loaded tools from the contracts the host stamped on each plugin. There is no compiler in the page, so it checks nothing. |
 | [`ts-validation`](plugins/ts-validation) | node | `tool-types` | `validate` hook: checks tool-call inputs against each tool's ToolContract params type, stricter than its schema. Loads beside json-validation; a call either refuses is refused. |
-| [`workspace`](plugins/workspace) | browser, node |  | Read, show, write, copy, list, query and delete files in the session workspace, and what the user attached to a conversation. A frontend that serves files gives a file's link; the browser build serves them as downloads. |
+| [`workspace`](plugins/workspace) | browser, node |  | Read, show, write, copy, list, query and delete files in the session workspace, and what the user attached to a conversation. Links to a file where a frontend serves files, or as a download. |
 
 **Optional** — For real use, where wanted: a frontend, a storage backend an app does not boot on, a feature with a cost, or a hazard (`bash`).
 

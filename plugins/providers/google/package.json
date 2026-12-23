@@ -1,9 +1,5 @@
 {
   "name": "@matatbread/matbot-provider-google",
-  "matbotRuntime": [
-    "node",
-    "browser"
-  ],
   "matbotDisposition": "standard",
   "version": "1.0.0",
   "engines": {
@@ -12,10 +8,11 @@
   "files": [
     "src"
   ],
-  "description": "Google Gemini adapter: native generateContent, or the OpenAI-compatible adapter when the endpoint path targets that surface. Round-trips Gemini 3 thought signatures.",
+  "description": "Google Gemini adapter: native generateContent, or the OpenAI-compatible adapter when the endpoint path targets that surface. Round-trips Gemini 3 thought signatures. keywords:matbot-plugin-node keywords:matbot-plugin-browser",
   "keywords": [
     "matbot",
-    "matbot-plugin",
+    "matbot-plugin-node",
+    "matbot-plugin-browser",
     "matbot-provider",
     "gemini",
     "google",

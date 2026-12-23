@@ -1,4 +1,4 @@
-import type { Runtime } from '@matatbread/matbot-plugin-api';
+import { runtimesOf, type Runtime } from '@matatbread/matbot-plugin-api';
 
 // Loading a plugin the page does not already have: fetch its TypeScript, strip it with sucrase, and turn
 // each module into a `blob:` URL whose relative imports point at the blobs of their targets. A bare import
@@ -44,10 +44,6 @@ function resolveExportsEntry(value: unknown): string | undefined {
   for (const k of ['browser', 'import', 'default', ...Object.keys(map)]) if (k in map) return resolveExportsEntry(map[k]);
   return undefined;
 }
-
-const runtimesOf = (pkg: Record<string, unknown>): Runtime[] | undefined => Array.isArray(pkg['matbotRuntime'])
-  ? (pkg['matbotRuntime'] as unknown[]).filter((r): r is Runtime => typeof r === 'string')
-  : undefined;
 
 export function createRemoteLoader(opts: RemoteLoaderOptions): { load(url: string): Promise<RemotePlugin> } {
   let transform: Promise<Transform> | undefined;

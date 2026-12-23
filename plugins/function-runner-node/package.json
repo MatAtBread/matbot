@@ -1,8 +1,5 @@
 {
   "name": "@matatbread/matbot-function-runner-node",
-  "matbotRuntime": [
-    "node"
-  ],
   "matbotDisposition": "standard",
   "version": "1.0.0",
   "engines": {
@@ -11,10 +8,10 @@
   "files": [
     "src"
   ],
-  "description": "`FunctionRunner`: runs each `tool_function` call in a worker thread bounded in time and memory, withholds host globals, and routes its `import(...)` through the gate. Without it a body runs unbounded, unshadowed and ungated.",
+  "description": "`FunctionRunner`: runs each `tool_function` call in a worker thread bounded in time and memory, withholds host globals, and routes its `import(...)` through the gate. Without it a body runs unbounded, unshadowed and ungated. keywords:matbot-plugin-node",
   "keywords": [
     "matbot",
-    "matbot-plugin",
+    "matbot-plugin-node",
     "llm",
     "ai",
     "agent",

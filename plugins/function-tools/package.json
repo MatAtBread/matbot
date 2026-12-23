@@ -1,9 +1,5 @@
 {
   "name": "@matatbread/matbot-function-tools",
-  "matbotRuntime": [
-    "node",
-    "browser"
-  ],
   "matbotDisposition": "standard",
   "version": "1.0.0",
   "engines": {
@@ -12,10 +8,11 @@
   "files": [
     "src"
   ],
-  "description": "Author and run TypeScript functions that compose registered tools in one pass (`tool_function`: define persists a named tool; a lambda runs once). Describes a Functions panel for control-ui.",
+  "description": "Author and run TypeScript functions that compose registered tools in one pass (`tool_function`: define persists a named tool; a lambda runs once). Describes a Functions panel for control-ui. keywords:matbot-plugin-node keywords:matbot-plugin-browser",
   "keywords": [
     "matbot",
-    "matbot-plugin",
+    "matbot-plugin-node",
+    "matbot-plugin-browser",
     "llm",
     "ai",
     "agent",

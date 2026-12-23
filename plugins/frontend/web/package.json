@@ -1,9 +1,5 @@
 {
   "name": "@matatbread/matbot-frontend-web",
-  "matbotRuntime": [
-    "node",
-    "browser"
-  ],
   "matbotDisposition": "optional",
   "version": "1.0.0",
   "engines": {
@@ -17,10 +13,11 @@
     "static/http-transport.js",
     "static/index.html"
   ],
-  "description": "Web UI with session management: served over HTTP + SSE on Node, mounted in-process in the browser.",
+  "description": "Web UI with session management: served over HTTP + SSE on Node, mounted in-process in the browser. keywords:matbot-plugin-node keywords:matbot-plugin-browser",
   "keywords": [
     "matbot",
-    "matbot-plugin",
+    "matbot-plugin-node",
+    "matbot-plugin-browser",
     "matbot-frontend",
     "llm",
     "ai",

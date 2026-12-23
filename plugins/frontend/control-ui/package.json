@@ -1,9 +1,5 @@
 {
   "name": "@matatbread/matbot-control-ui",
-  "matbotRuntime": [
-    "node",
-    "browser"
-  ],
   "matbotDisposition": "optional",
   "version": "1.0.0",
   "engines": {
@@ -12,10 +8,11 @@
   "files": [
     "src"
   ],
-  "description": "`FrontendControlUI`: a registry of JSON panel descriptions (list a tool's results, act on a row) that every frontend renders its own way (`control_ui`).",
+  "description": "`FrontendControlUI`: a registry of JSON panel descriptions (list a tool's results, act on a row) that every frontend renders its own way (`control_ui`). keywords:matbot-plugin-node keywords:matbot-plugin-browser",
   "keywords": [
     "matbot",
-    "matbot-plugin",
+    "matbot-plugin-node",
+    "matbot-plugin-browser",
     "llm",
     "ai",
     "agent"

@@ -75,7 +75,7 @@ const configured = async (configPath: string) => (await readFile(configPath, 'ut
 const declared = async (dir: string) => JSON.parse(await readFile(join(dir, 'package.json'), 'utf8')) as Record<string, Record<string, string> | undefined>;
 
 const REMOTE = {
-  '/p/package.json': JSON.stringify({ name: '@fixture/matbot-lifecycle', matbotRuntime: ['node'], exports: './index.ts' }),
+  '/p/package.json': JSON.stringify({ name: '@fixture/matbot-lifecycle', keywords: ['matbot-plugin-node'], exports: './index.ts' }),
   '/p/index.ts': `export const plugin = {};\n`,
 };
 
@@ -144,9 +144,9 @@ test('the name link follows the copy materialised last, and a dangling one is re
 
 test('a cached plugin is not released from under another configured plugin\'s files', async () => {
   const srv = await serve({
-    '/repo/package.json': JSON.stringify({ name: '@fixture/matbot-root', matbotRuntime: ['node'], exports: './index.ts' }),
+    '/repo/package.json': JSON.stringify({ name: '@fixture/matbot-root', keywords: ['matbot-plugin-node'], exports: './index.ts' }),
     '/repo/index.ts': `export const plugin = {};\n`,
-    '/repo/plugins/y/package.json': JSON.stringify({ name: '@fixture/matbot-nested', matbotRuntime: ['node'], exports: './index.ts' }),
+    '/repo/plugins/y/package.json': JSON.stringify({ name: '@fixture/matbot-nested', keywords: ['matbot-plugin-node'], exports: './index.ts' }),
     '/repo/plugins/y/index.ts': `export const plugin = {};\n`,
   });
   const p = await project();
@@ -236,7 +236,7 @@ async function registry(p: { dir: string }, manifest: Record<string, unknown>, o
 
 test('an npm plugin is checked before it is installed, recorded, and remove offers back exactly that', { timeout: 120_000 }, async () => {
   const p = await project();
-  const reg = await registry(p, { name: 'fixture-npm-plugin', matbotRuntime: ['node'] });
+  const reg = await registry(p, { name: 'fixture-npm-plugin', keywords: ['matbot-plugin-node'] });
   try {
     const { asked, call } = run(p.configPath, async () => ({}));
     await call({ action: 'add', specifier: 'fixture-npm-plugin' });
@@ -259,7 +259,7 @@ test('a package that is not a matbot plugin is refused before anything is asked 
   const reg = await registry(p, { name: 'fixture-npm-library' });
   try {
     const { asked, call } = run(p.configPath, async () => ({}));
-    assert.match(await call({ action: 'add', specifier: 'fixture-npm-library' }), /no "matbotRuntime" field/);
+    assert.match(await call({ action: 'add', specifier: 'fixture-npm-library' }), /does not declare a matbot plugin/);
     assert.deepEqual(asked, []);
     assert.equal((await declared(p.dir))['dependencies'], undefined);
     assert.equal(await exists(join(p.dir, 'node_modules')), false);
@@ -272,7 +272,7 @@ test('a package that is not a matbot plugin is refused before anything is asked 
 
 test('an npm plugin that turns out not to load as one is taken back out, unasked', { timeout: 120_000 }, async () => {
   const p = await project();
-  const reg = await registry(p, { name: 'fixture-npm-broken', matbotRuntime: ['node'] });
+  const reg = await registry(p, { name: 'fixture-npm-broken', keywords: ['matbot-plugin-node'] });
   try {
     const { asked, call } = run(p.configPath, async s => { throw notAPluginError(s, 'it exports no plugin'); });
     assert.match(await call({ action: 'add', specifier: 'fixture-npm-broken' }), /is not a matbot plugin/);
@@ -302,7 +302,7 @@ async function withRegistryEnv<T>(p: { dir: string }, fn: () => Promise<T>): Pro
 }
 
 const DEPENDENT = {
-  '/d/package.json': JSON.stringify({ name: '@fixture/matbot-dependent', matbotRuntime: ['node'], exports: './index.ts',
+  '/d/package.json': JSON.stringify({ name: '@fixture/matbot-dependent', keywords: ['matbot-plugin-node'], exports: './index.ts',
                                       dependencies: { 'fixture-dep': '^1.0.0' } }),
   '/d/index.ts': `export const plugin = {};\n`,
 };
@@ -418,7 +418,7 @@ test('a plugin the project already has installed is configured as it is, and rem
   try {
     await mkdir(join(p.dir, 'node_modules', 'fixture-own'), { recursive: true });
     await writeFile(join(p.dir, 'node_modules', 'fixture-own', 'package.json'),
-      JSON.stringify({ name: 'fixture-own', version: '1.0.0', main: 'index.js', matbotRuntime: ['node'] }));
+      JSON.stringify({ name: 'fixture-own', version: '1.0.0', main: 'index.js', keywords: ['matbot-plugin-node'] }));
     await writeFile(join(p.dir, 'node_modules', 'fixture-own', 'index.js'), 'export const plugin = {};\n');
     const before = await readFile(join(p.dir, 'package.json'), 'utf8');
     const { asked, call } = run(p.configPath, async () => ({}));
@@ -457,7 +457,7 @@ test('a project with no package.json is given one when the install is approved, 
   const dir = join(p.dir, 'inner');
   await mkdir(dir);
   await writeFile(join(dir, 'matbot.yaml'), 'plugins:\n');
-  const reg = await registry(p, { name: 'fixture-npm-plugin', matbotRuntime: ['node'] }, { at: dir });
+  const reg = await registry(p, { name: 'fixture-npm-plugin', keywords: ['matbot-plugin-node'] }, { at: dir });
   try {
     const outer = await readFile(join(p.dir, 'package.json'), 'utf8');
     const declined = run(join(dir, 'matbot.yaml'), async () => ({}), () => false);
@@ -481,7 +481,7 @@ test('a package.json made for an install that fails, or that is taken back, goes
   for (const tarball404 of [true, false]) {
     const p = await project();
     await rm(join(p.dir, 'package.json'));
-    const reg = await registry(p, { name: 'fixture-npm-broken', matbotRuntime: ['node'] }, { tarball404 });
+    const reg = await registry(p, { name: 'fixture-npm-broken', keywords: ['matbot-plugin-node'] }, { tarball404 });
     try {
       const { call } = run(p.configPath, async s => { throw notAPluginError(s, 'it exports no plugin'); });
       assert.match(await call({ action: 'add', specifier: 'fixture-npm-broken' }), tarball404 ? /Could not install/ : /is not a matbot plugin/);
@@ -575,7 +575,7 @@ test('what installing a local plugin\'s dependencies created is offered back, an
   }
 });
 
-// `matbotRuntime` is what makes a package a plugin, so discovery passes over a package without it before
+// Its keywords are what make a package a plugin, so discovery passes over a package without them before
 // importing anything: a shared helper package beside the plugins — which depends on plugin-api, as a
 // library of plugin helpers would — is never run to find out what it is.
 test('discover_local lists a declared plugin and never imports an undeclared package', async () => {
@@ -586,7 +586,7 @@ test('discover_local lists a declared plugin and never imports an undeclared pac
       await writeFile(join(p.dir, 'plugins', name, 'package.json'), JSON.stringify({ name: `@fixture/${name}`, exports: './index.ts', peerDependencies: { '@matatbread/matbot-plugin-api': '*' }, ...pkg }));
       await writeFile(join(p.dir, 'plugins', name, 'index.ts'), src);
     };
-    await write('real', { matbotRuntime: ['node'] }, `export const plugin = { apiVersion: '1', manifest: { description: 'real' } };\n`);
+    await write('real', { keywords: ['matbot-plugin-node'] }, `export const plugin = { apiVersion: '1', manifest: { description: 'real' } };\n`);
     await write('helper', {}, `(globalThis as Record<string, unknown>)['__helperImported'] = true;\nexport const plugin = { apiVersion: '1' };\n`);
 
     const { call } = run(p.configPath, async () => undefined);

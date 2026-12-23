@@ -1,8 +1,5 @@
 {
   "name": "@matatbread/matbot-tool-bash",
-  "matbotRuntime": [
-    "node"
-  ],
   "matbotDisposition": "optional",
   "version": "1.0.0",
   "engines": {
@@ -11,10 +8,10 @@
   "files": [
     "src"
   ],
-  "description": "Run bash scripts on the host, in the session workspace.",
+  "description": "Run bash scripts on the host, in the session workspace. keywords:matbot-plugin-node",
   "keywords": [
     "matbot",
-    "matbot-plugin",
+    "matbot-plugin-node",
     "llm",
     "ai",
     "agent"

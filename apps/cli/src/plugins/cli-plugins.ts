@@ -1,4 +1,4 @@
-import type { ExtraPlugins, PluginInstall, PluginRefetch, ToolContext } from '@matatbread/matbot-plugin-api';
+import { runtimesOf, withoutSearchText, UNDECLARED_PLUGIN, type ExtraPlugins, type PluginInstall, type PluginRefetch, type ToolContext } from '@matatbread/matbot-plugin-api';
 import { readFile, writeFile, rm, access } from 'node:fs/promises';
 import { fileURLToPath }    from 'node:url';
 import path                 from 'node:path';
@@ -11,7 +11,7 @@ import { writeInstallRecord, readInstallRecord, dropInstallRecord, declaredDepen
          type InstallRecord } from './install-record.js';
 import { readPluginsList, addPluginEntry, removePluginEntry, otherRemotes } from './config-entries.js';
 import { fingerprintDir, loadedFingerprint, pluginFingerprint, forgetLoaded } from '@matatbread/matbot-host-node/fetch';
-import { findDuplicateSingletons, normalizeRuntimes, readPluginMeta } from '@matatbread/matbot-host-node';
+import { findDuplicateSingletons, readPluginMeta } from '@matatbread/matbot-host-node';
 import { discoverPlugins } from './discover.js';
 
 /**
@@ -82,7 +82,7 @@ const DESCRIPTION =
   '  | "./<dir>" | "../<dir>" | "/<abs-dir>" | "file:///<abs-dir>" | "<dir>/<subdir>"\n' +
   '  | "<name>" | "@<scope>/<name>"            // when a local package declares that name\n' +
   '  // NPM — a package NAME nothing local claims (the registry, via your .npmrc). Its manifest is\n' +
-  '  //   read first and must declare matbotRuntime including "node". NAME ONLY: a "@<version>", a\n' +
+  '  //   read first and must have the keyword "matbot-plugin-node". NAME ONLY: a "@<version>", a\n' +
   '  //   .tgz or a git URL is refused — the user installs it with their package manager, then you\n' +
   '  //   add it by name. "npm:<name>" asks for the same; refused if something local also answers.\n' +
   '  | "<name>" | "@<scope>/<name>" | "npm:<name>" | "npm:@<scope>/<name>"\n' +
@@ -189,7 +189,7 @@ async function prepareInstall(specifier: string, configPath: string): Promise<Pl
       }
       packageManager = await detectPackageManager(projectDir);
     }
-    const refusal = runtimeRefusal(pkg, normalizeRuntimes(manifest['matbotRuntime'], pkg));
+    const refusal = runtimeRefusal(pkg, runtimesOf(manifest));
     if (refusal !== undefined) return { refused: refusal };
     const d = manifest['description'];
     if (typeof d === 'string') description = d;
@@ -441,7 +441,7 @@ async function pkgDescriptionFromSpecifier(specifier: string, projectDir: string
   while (true) {
     try {
       const pkg = JSON.parse(await readFile(path.join(dir, 'package.json'), 'utf8')) as { description?: string };
-      if (pkg.description) return pkg.description;
+      if (pkg.description) return withoutSearchText(pkg.description);
     } catch { /* no package.json here, keep walking */ }
     const parent = path.dirname(dir);
     if (parent === dir) return undefined;
@@ -449,16 +449,15 @@ async function pkgDescriptionFromSpecifier(specifier: string, projectDir: string
   }
 }
 
-// Why a manifest's `matbotRuntime` means this host must not install it: the field is what makes a package a
+// Why a manifest's keywords mean this host must not install it: they are what make a package a
 // matbot plugin before any of its code has run, on every route.
 function runtimeRefusal(specifier: string, runtimes: readonly string[] | undefined): string | undefined {
   if (runtimes === undefined) {
-    return `Refusing to install "${specifier}": its package.json has no "matbotRuntime" field, so it cannot be ` +
-           `verified as a matbot plugin. The plugin tool installs plugins; a plugin's own npm dependencies come ` +
+    return `Refusing to install "${specifier}": ${UNDECLARED_PLUGIN} The plugin tool installs plugins; a plugin's own npm dependencies come ` +
            `with it. Nothing was changed.`;
   }
   if (!runtimes.includes('node')) {
-    return `Refusing to install "${specifier}": it declares matbotRuntime [${runtimes.join(', ')}], which excludes ` +
+    return `Refusing to install "${specifier}": it runs on [${runtimes.join(', ')}], which excludes ` +
            `the "node" host. Nothing was changed.`;
   }
   return undefined;

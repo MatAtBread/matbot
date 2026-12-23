@@ -9,7 +9,7 @@ declaration, which is the full reference. Which package a reader imports is set 
 
 ## `@matatbread/matbot-plugin-api`
 
-362 exports.
+367 exports.
 
 | Name | Kind | Signature — summary |
 |---|---|---|
@@ -124,7 +124,7 @@ declaration, which is the full reference. Which package a reader imports is set 
 | [`importableByName`](../plugin-api/src/types/typescript.ts) | const |  |
 | [`ImportCaller`](../plugin-api/src/types/typescript.ts) | interface | The invocation a module is imported for, as the consumer that runs it states it: who is asking, and the gate it asks through — so code mediating a granted module (a per-path `node:fs` check) puts its question to the s… |
 | [`incompatibleRuntimeError`](../plugin-api/src/errors.ts) | function | `(specifier: string, declared: readonly string[], hostRuntime: string): IncompatibleRuntimeError` |
-| [`IncompatibleRuntimeError`](../plugin-api/src/errors.ts) | interface | Thrown by the loader when an explicit, single, user-initiated load (the `plugin`/`provider` tools via `services.loadPlugin`) targets a plugin whose `matbotRuntime` excludes this host. |
+| [`IncompatibleRuntimeError`](../plugin-api/src/errors.ts) | interface | Thrown by the loader when an explicit, single, user-initiated load (the `plugin`/`provider` tools via `services.loadPlugin`) targets a plugin whose declared runtimes exclude this host. |
 | [`installPrincipalCarrier`](../plugin-api/src/principal-context.ts) | function | `(impl: PrincipalCarrier): void` — Install the host's platform carrier. |
 | [`invalidSecretNameError`](../plugin-api/src/errors.ts) | function | `(key: string, rule: string): InvalidSecretNameError` |
 | [`InvalidSecretNameError`](../plugin-api/src/errors.ts) | interface | Thrown by a vault write when the backend cannot store a secret under the requested name — the name is the caller's, and most callers are an LLM inventing one, so it is regularly unstorable (a `.env`-backed vault takes… |
@@ -215,6 +215,7 @@ declaration, which is the full reference. Which package a reader imports is set 
 | [`PluginActionResult`](../plugin-api/src/types/builtin-tools.ts) | interface | Result of the mutating `plugin` actions. |
 | [`PluginInstall`](../plugin-api/src/types/builtin-tools.ts) | type | What adding a plugin takes, as `ExtraPlugins.install` works it out. |
 | [`PluginInstallPlan`](../plugin-api/src/types/builtin-tools.ts) | interface |  |
+| [`pluginKeyword`](../plugin-api/src/runtimes.ts) | const |  |
 | [`PluginListResult`](../plugin-api/src/types/builtin-tools.ts) | interface |  |
 | [`PluginManifest`](../plugin-api/src/plugin.ts) | interface | ── Plugin manifest ─────────────────────────────────────────────────────────── |
 | [`PluginOps`](../plugin-api/src/invoke-tool.ts) | interface | The host's plugin hot-load ops, as both the runner and {@link invokeTool} hold them. |
@@ -273,7 +274,8 @@ declaration, which is the full reference. Which package a reader imports is set 
 | [`runAs`](../plugin-api/src/principal-context.ts) | function | `<T>(principal: Principal, fn: () => T): T` — Run `fn` with `principal` established as the ambient identity for its async extent. |
 | [`RunConfig`](../plugin-api/src/types/hooks.ts) | interface | ── Pipeline hooks ──────────────────────────────────────────────────────────── |
 | [`runEphemeralTurn`](../plugin-api/src/ephemeral-turn.ts) | function | `(ephemeral: EphemeralRun, opts: { content: UserContent[]; provider: string; principal: Principal; signal: AbortSignal; prompt?: PromptFn; sessionId?: string; traceId?: string; initialMessages?: ...; }): AsyncGenerator<...>` — One turn on an ephemeral run, from a fresh session to its committed transcript: what a background job and a skill demonstration each do, and each did for itself. |
-| [`Runtime`](../plugin-api/src/plugin.ts) | type | The execution environments a plugin can run in, as declared by `matbotRuntime` in package.json. |
+| [`Runtime`](../plugin-api/src/plugin.ts) | type | The execution environments a plugin can run in, as its package.json `keywords` declare them (`runtimesOf`). |
+| [`runtimesOf`](../plugin-api/src/runtimes.ts) | function | `(pkg: unknown): readonly Runtime[] \| undefined` — Where a package's `keywords` say it runs, `matbot-plugin-node` and `matbot-plugin-browser` being what make it a plugin: `undefined`, never empty, for a package with neither. |
 | [`Scalar`](../plugin-api/src/store-query.ts) | type | The matbot store query grammar: a minimal, closed filter AST designed to be translated to a real backend (SQL WHERE, Elasticsearch bool, Mongo find, IndexedDB cursor) — not interpreted by an embedded engine. |
 | [`SCOPED_QUERY_DEFAULT_LIMIT`](../plugin-api/src/scoped-query.ts) | const |  |
 | [`SCOPED_QUERY_MAX_LIMIT`](../plugin-api/src/scoped-query.ts) | const |  |
@@ -283,6 +285,7 @@ declaration, which is the full reference. Which package a reader imports is set 
 | [`scopeIterator`](../plugin-api/src/scoped-iterator.ts) | function | `<T>(source: AsyncIterator<T, any, any>, inScope: ScopeFn): AsyncIterableIterator<T>` |
 | [`ScreenContext`](../plugin-api/src/types/hooks.ts) | interface |  |
 | [`ScreenResult`](../plugin-api/src/types/hooks.ts) | interface |  |
+| [`searchText`](../plugin-api/src/runtimes.ts) | const |  |
 | [`ServiceOrigin`](../plugin-api/src/plugin.ts) | type | Who holds a service: see {@link MatbotRuntime.registeredBy}. |
 | [`Session`](../plugin-api/src/types/messages.ts) | interface |  |
 | [`SessionAppend`](../plugin-api/src/notify.ts) | interface | Messages were appended to a session outside any turn (see `SessionAppender`) — not by the session's own pump, so nothing on that session's turn stream says so. |
@@ -361,6 +364,7 @@ declaration, which is the full reference. Which package a reader imports is set 
 | [`TurnEvent`](../plugin-api/src/types/events.ts) | type | A turn's own events. |
 | [`TurnToolSource`](../plugin-api/src/types/hooks.ts) | type | Tools that exist for one turn of one session and nowhere else: advertised to the model, runnable by it, and runnable by any tool in the turn that forwards its context ({@link ToolContext.turnTools}) — but never regist… |
 | [`TypeScriptStripper`](../plugin-api/src/types/typescript.ts) | interface | Erases TypeScript types from a source string, returning runnable JavaScript. |
+| [`UNDECLARED_PLUGIN`](../plugin-api/src/runtimes.ts) | const |  |
 | [`unreferenceableKey`](../plugin-api/src/vault.ts) | function | `(name: string): string \| undefined` — The shared base policy, for a backend whose `unstorableKey` adds nothing of its own. |
 | [`Usage`](../plugin-api/src/types/provider.ts) | interface | Token (and optional cost) counters for one provider call — pure accounting data, never conversation content. |
 | [`UsageRecord`](../plugin-api/src/types/provider.ts) | interface | One provider call's usage, tagged with the provider billed — the unit a tool accrues (a tool may run completions against any provider, each with its own rates) and the element persisted on a `tool-result`'s `usage` ad… |
@@ -374,6 +378,7 @@ declaration, which is the full reference. Which package a reader imports is set 
 | [`withCallFrames`](../plugin-api/src/call-frames.ts) | function | `(ev: { type: "marker"; creator: string; data: unknown; }, frames: readonly CallFrame[]): { type: "marker"; creator: string; data: unknown; }` — A marker event carrying `frames`: a new object, built from `creator` and `data` only. |
 | [`withFailure`](../plugin-api/src/errors.ts) | function | `<E extends Error>(e: E, failure: FailureClass \| undefined): E & { failure?: FailureClass; }` — Marks `e` with its class and returns it, for `throw withFailure(new Error(…), 'unavailable')`. |
 | [`withFailureNote`](../plugin-api/src/errors.ts) | function | `(text: string, failure: FailureClass \| undefined): string` — A failure's class in words, for a reader that gets only the text — a model that delegated the work. |
+| [`withoutSearchText`](../plugin-api/src/runtimes.ts) | const |  |
 | [`withSenderShown`](../plugin-api/src/session.ts) | function | `(message: Message): Message` — `message` as a model is shown it: a robo-submit says who sent it, since nothing else on the wire does — `origin` and metadata are not sent — and a model told nothing answers a job's question as the person's. |
 
 ## `@matatbread/matbot-plugin-api/providers-base`
@@ -412,7 +417,7 @@ declaration, which is the full reference. Which package a reader imports is set 
 
 ## `@matatbread/matbot-core`
 
-28 exports.
+29 exports.
 
 | Name | Kind | Signature — summary |
 |---|---|---|
@@ -435,6 +440,7 @@ declaration, which is the full reference. Which package a reader imports is set 
 | [`PreScannedStorage`](../core/src/assemble.ts) | interface | A storage backend a configured plugin's manifest supplied at boot, and the config entry it came from. |
 | [`preScanStorage`](../core/src/assemble.ts) | function | `(specs: readonly { spec: string; importSpec: string; }[], dir: string): Promise<PreScannedStorage \| undefined>` — Open the first configured plugin's manifest `storageBackend`, before any store exists. |
 | [`ProviderRegistryImpl`](../core/src/provider-registry.ts) | class | A `Map` of provider profiles that also satisfies the sanctioned {@link ProviderRegistry} write API. |
+| [`recordFailedPlugin`](../core/src/registry.ts) | function | `(entry: FailedPlugin): void` — Record (or replace, by specifier) a configured plugin that did not load. |
 | [`SettingsDoc`](../core/src/settings.ts) | interface |  |
 | [`systemPrincipal`](../core/src/security/grants.ts) | function | `(id?: string): Principal` — Convenience: the system principal — the origin for operations not driven by an external user. |
 | [`teardownPlugins`](../core/src/registry.ts) | function | `(): Promise<void>` — Run each plugin's teardown() in reverse-registration order, one at a time, each within the same budget as {@link unloadPlugin}. |
@@ -447,7 +453,7 @@ declaration, which is the full reference. Which package a reader imports is set 
 
 ## `@matatbread/matbot-host-node`
 
-9 exports.
+8 exports.
 
 | Name | Kind | Signature — summary |
 |---|---|---|
@@ -457,9 +463,8 @@ declaration, which is the full reference. Which package a reader imports is set 
 | [`HostOptions`](../host-node/src/host.ts) | interface |  |
 | [`installCarriers`](../host-node/src/host.ts) | function | `(principal?: Principal \| undefined): void` — AsyncLocalStorage carriers, so concurrent requests and turns each keep their own principal and token accounting, and the process's own identity when one is given. |
 | [`loadPluginsWithDescriptions`](../host-node/src/plugin-description.ts) | function | `(requests: readonly PluginLoadRequest[], services: MatbotMachine, baseDir: string, bustCache?: "reimported" \| boolean, prompt?: PromptFn \| undefined, onLoadError?: "skip" \| "throw"): Promise<...>` — loadPlugins lives in the platform-neutral runner and so cannot read package.json itself. |
-| [`normalizeRuntimes`](../host-node/src/plugin-resolver.ts) | function | `(raw: unknown, pkgName: string): readonly Runtime[] \| undefined` — Coerce a raw package.json `matbotRuntime` value into a runtime list, or undefined if absent/malformed. |
 | [`PluginLoadRequest`](../host-node/src/plugin-description.ts) | interface | A fully host-resolved plugin load request. |
-| [`readPluginMeta`](../host-node/src/plugin-description.ts) | function | `(specifier: string, baseDir: string): Promise<{ name?: string; version?: string; runtimes?: Runtime[]; }>` — Read the canonical name (+ optional version and matbotRuntime) from the package.json governing a resolved import URL — the node analogue of the web assembler's specNames. |
+| [`readPluginMeta`](../host-node/src/plugin-description.ts) | function | `(specifier: string, baseDir: string): Promise<{ name?: string; version?: string; runtimes?: readonly Runtime[]; }>` — Read the canonical name (+ optional version and declared runtimes) from the package.json governing a resolved import URL — the node analogue of the web assembler's specNames. |
 
 ## `@matatbread/matbot-host-node/fetch`
 

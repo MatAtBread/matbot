@@ -1,9 +1,5 @@
 {
   "name": "@matatbread/matbot-tool-ask-user",
-  "matbotRuntime": [
-    "node",
-    "browser"
-  ],
   "matbotDisposition": "standard",
   "version": "1.0.0",
   "engines": {
@@ -12,10 +8,11 @@
   "files": [
     "src"
   ],
-  "description": "Ask the user a question mid-turn (`ask_user`), with form controls: text, password, select and confirm.",
+  "description": "Ask the user a question mid-turn (`ask_user`), with form controls: text, password, select and confirm. keywords:matbot-plugin-node keywords:matbot-plugin-browser",
   "keywords": [
     "matbot",
-    "matbot-plugin",
+    "matbot-plugin-node",
+    "matbot-plugin-browser",
     "llm",
     "ai",
     "agent"
