@@ -197,6 +197,10 @@ to 1.0.0, run it once on 0.6.2; the steps are in [docs/UPGRADING.md](docs/UPGRAD
   (an `ephemeral` trigger's output, a `retract` trigger's correction, an interrupt's note) reaches the model
   after a tool call too. They sent only the results of a tool message, which is what the context is folded
   onto, so it was lost from every request after the turn's first tool round.
+- **storage-filesystem: on Windows, a write no longer fails because the document is being read.** Windows refuses
+  to replace a file that is open, so a write that overlapped a read of the same document failed with `EPERM` and
+  was lost: a session's messages, or its usage. A document's reads and writes now take turns, across every store
+  over the directory in one process, and a write waits up to two seconds for a file something else has open.
 - **control-ui** — the Plugins panel lists the plugins in the npm registry, each with Add, after those the host
   has. A plugin is in one group only: Loaded, Failed, Available, then In the registry, which is filled in when
   the search ends.

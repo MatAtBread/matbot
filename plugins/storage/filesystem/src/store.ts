@@ -2,6 +2,7 @@ import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
 import type { Store, StoreQuery, QueryResult, CASResult } from '@matatbread/matbot-plugin-api';
 import { executeQuery } from '@matatbread/matbot-plugin-api/storage-base';
+import { replaceFile, withFileLock } from './contention.js';
 
 interface Parsed<T> { mtimeMs: number; size: number; doc: T }
 
@@ -30,7 +31,6 @@ function encodeId(id: string): string {
 
 export class FilesystemStore<T extends { id: string; version: string }> implements Store<T> {
   private initPromise: Promise<void> | undefined;
-  private locks = new Map<string, Promise<unknown>>();
 
   /**
    * Parsed documents from previous `immutable` queries, keyed by file name. `Store` has no projection,
@@ -88,12 +88,9 @@ export class FilesystemStore<T extends { id: string; version: string }> implemen
     return join(this.dir, `${encodeId(id)}.json`);
   }
 
-  // Promise-chain mutex — serialises concurrent operations on the same key.
   // Safe within a single process; cross-process safety requires SQL/ES.
-  private withLock<R>(key: string, fn: () => Promise<R>): Promise<R> {
-    const tail = (this.locks.get(key) ?? Promise.resolve()).then(() => fn());
-    this.locks.set(key, tail.then(() => undefined, () => undefined));
-    return tail;
+  private withLock<R>(id: string, fn: () => Promise<R>): Promise<R> {
+    return withFileLock(this.filePath(id), fn);
   }
 
   // The temp name is unique per write, never `<file>.tmp`. Two writers of one document are expected
@@ -103,17 +100,17 @@ export class FilesystemStore<T extends { id: string; version: string }> implemen
   private async writeAtomic(filePath: string, content: string): Promise<void> {
     const tmp = `${filePath}.${process.pid.toString(36)}.${Math.random().toString(36).slice(2, 10)}.tmp`;
     await fs.writeFile(tmp, content, 'utf8');
-    try {
-      await fs.rename(tmp, filePath);
-    } catch (e) {
-      await fs.unlink(tmp).catch(() => undefined);
-      throw e;
-    }
+    await replaceFile(tmp, filePath);
   }
 
   // ── Store<T> implementation ───────────────────────────────────────────────────
 
   async get(id: string): Promise<T | null> {
+    return this.withLock(id, () => this.read(id));
+  }
+
+  // For a caller already holding the lock: `get` would wait on it.
+  private async read(id: string): Promise<T | null> {
     try {
       return JSON.parse(await fs.readFile(this.filePath(id), 'utf8')) as T;
     } catch (e) {
@@ -137,7 +134,7 @@ export class FilesystemStore<T extends { id: string; version: string }> implemen
 
   async cas(id: string, expected: string, next: T): Promise<CASResult<T>> {
     return this.withLock(id, async () => {
-      const current = await this.get(id);
+      const current = await this.read(id);
       if (current === null || current.version !== expected) {
         return { ok: false, current } satisfies CASResult<T>;
       }
@@ -149,7 +146,7 @@ export class FilesystemStore<T extends { id: string; version: string }> implemen
   async delete(id: string, expectedVersion?: string): Promise<boolean> {
     return this.withLock(id, async () => {
       if (expectedVersion !== undefined) {
-        const current = await this.get(id);
+        const current = await this.read(id);
         if (current === null || current.version !== expectedVersion) return false;
       }
       try {
@@ -182,20 +179,23 @@ export class FilesystemStore<T extends { id: string; version: string }> implemen
           const path = join(this.dir, e);
           try {
             if (q.immutable !== true) {
-              pool.push(JSON.parse(await fs.readFile(path, 'utf8')) as T);
+              pool.push(JSON.parse(await withFileLock(path, () => fs.readFile(path, 'utf8'))) as T);
               return;
             }
-            const stat = await fs.stat(path);
-            const hit  = this.parsed.get(e);
-            if (hit !== undefined && hit.mtimeMs === stat.mtimeMs && hit.size === stat.size) {
-              this.parsed.delete(e);          // re-insert: insertion order is the LRU order
-              this.parsed.set(e, hit);
-              pool.push(hit.doc);
-              return;
-            }
-            const doc = JSON.parse(await fs.readFile(path, 'utf8')) as T;
-            pool.push(doc);
-            this.remember(e, { mtimeMs: stat.mtimeMs, size: stat.size, doc });
+            // The stat is under the lock too: on Windows a file being replaced can briefly not exist, and
+            // the catch below would leave the document out of the listing.
+            pool.push(await withFileLock(path, async () => {
+              const stat = await fs.stat(path);
+              const hit  = this.parsed.get(e);
+              if (hit !== undefined && hit.mtimeMs === stat.mtimeMs && hit.size === stat.size) {
+                this.parsed.delete(e);          // re-insert: insertion order is the LRU order
+                this.parsed.set(e, hit);
+                return hit.doc;
+              }
+              const doc = JSON.parse(await fs.readFile(path, 'utf8')) as T;
+              this.remember(e, { mtimeMs: stat.mtimeMs, size: stat.size, doc });
+              return doc;
+            }));
           } catch { /* skip corrupted, or vanished between readdir and read */ }
         }),
     );

@@ -1,8 +1,9 @@
-import { mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, open, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { checkedFileId, withFailure } from '@matatbread/matbot-plugin-api';
+import { replaceFile } from './contention.js';
 import type { FileHandle, FileMetaData, FilePutOptions, ImplementationOf, MimeType } from '@matatbread/matbot-plugin-api';
 
 // Only what the filesystem cannot derive: semantic metadata.
@@ -85,7 +86,7 @@ export class FilesystemFileStore implements ImplementationOf<'FileStore'> {
       await rm(tmpPath, { force: true }).catch(() => {});
       throw err;
     }
-    await rename(tmpPath, targetPath);
+    await replaceFile(tmpPath, targetPath);
   }
 
   private async getRawMeta(id: string): Promise<FileMeta | null> {

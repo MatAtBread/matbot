@@ -30,7 +30,7 @@ const isReduce = (prompt: string): boolean => /\[w-\w+: \d+ of \d+/.test(prompt)
 
 async function machine(t: { after(fn: () => Promise<void>): void }, script: Script, extraTools: Tool[] = []) {
   const dir = await mkdtemp(join(tmpdir(), 'matbot-pmr-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 }));
   const adapter: ProviderAdapter = {
     name: 'fake',
     async health() { return { ok: true } as never; },
