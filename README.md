@@ -42,7 +42,7 @@ can be asked. In the browser, the sandbox means even an overenthusiastic LLM can
 Under node, [SECURITY.md](docs/SECURITY.md) sets out the threat model, and explains how to defend your host against an over-zealous LLM, what is protected, what
 remains open, and how to deploy.
 
-https://github.com/user-attachments/assets/6bfdd604-9108-49d2-983d-fc32ece92194
+https://github.com/user-attachments/assets/20af1694-0748-41fc-a56e-72e6d6684d09
 
 ---
 
