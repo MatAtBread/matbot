@@ -62,3 +62,17 @@ test('a write waits for a handle this process does not control', { timeout: 3000
   finally { clearTimeout(release); await held.close().catch(() => undefined); }
   assert.equal((await store.get('a'))!.n, 1);
 }));
+
+// Opening a conversation is a read. Queued behind the writes of a long one, it was noticeably slower.
+test('a read does not wait for the writes queued before it', { timeout: 30000 }, () => withDir(async dir => {
+  const [store] = stores(dir);
+  const pad = 'x'.repeat(2_000_000);
+  await store.set('a', { id: 'a', version: '0', n: 0, pad });
+  let written = 0;
+  const writes = Array.from({ length: 20 }, (_, i) => store.set('a', { id: 'a', version: String(i + 1), n: i + 1, pad }).then(() => { written++; }));
+  assert.ok(await store.get('a'));
+  const before = written;
+  await Promise.all(writes);
+  assert.ok(before < 10, `the read waited for ${before} of 20 writes`);
+  assert.equal((await store.get('a'))!.n, 20);
+}));

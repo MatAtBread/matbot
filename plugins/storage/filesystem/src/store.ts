@@ -2,7 +2,7 @@ import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
 import type { Store, StoreQuery, QueryResult, CASResult } from '@matatbread/matbot-plugin-api';
 import { executeQuery } from '@matatbread/matbot-plugin-api/storage-base';
-import { replaceFile, withFileLock } from './contention.js';
+import { reading, replaceFile, withWriteLock } from './contention.js';
 
 interface Parsed<T> { mtimeMs: number; size: number; doc: T }
 
@@ -90,7 +90,7 @@ export class FilesystemStore<T extends { id: string; version: string }> implemen
 
   // Safe within a single process; cross-process safety requires SQL/ES.
   private withLock<R>(id: string, fn: () => Promise<R>): Promise<R> {
-    return withFileLock(this.filePath(id), fn);
+    return withWriteLock(this.filePath(id), fn);
   }
 
   // The temp name is unique per write, never `<file>.tmp`. Two writers of one document are expected
@@ -106,13 +106,9 @@ export class FilesystemStore<T extends { id: string; version: string }> implemen
   // ── Store<T> implementation ───────────────────────────────────────────────────
 
   async get(id: string): Promise<T | null> {
-    return this.withLock(id, () => this.read(id));
-  }
-
-  // For a caller already holding the lock: `get` would wait on it.
-  private async read(id: string): Promise<T | null> {
+    const file = this.filePath(id);
     try {
-      return JSON.parse(await fs.readFile(this.filePath(id), 'utf8')) as T;
+      return JSON.parse(await reading(file, () => fs.readFile(file, 'utf8'))) as T;
     } catch (e) {
       if ((e as { code?: string }).code === 'ENOENT') return null;
       throw e;
@@ -134,7 +130,7 @@ export class FilesystemStore<T extends { id: string; version: string }> implemen
 
   async cas(id: string, expected: string, next: T): Promise<CASResult<T>> {
     return this.withLock(id, async () => {
-      const current = await this.read(id);
+      const current = await this.get(id);
       if (current === null || current.version !== expected) {
         return { ok: false, current } satisfies CASResult<T>;
       }
@@ -146,7 +142,7 @@ export class FilesystemStore<T extends { id: string; version: string }> implemen
   async delete(id: string, expectedVersion?: string): Promise<boolean> {
     return this.withLock(id, async () => {
       if (expectedVersion !== undefined) {
-        const current = await this.read(id);
+        const current = await this.get(id);
         if (current === null || current.version !== expectedVersion) return false;
       }
       try {
@@ -179,12 +175,12 @@ export class FilesystemStore<T extends { id: string; version: string }> implemen
           const path = join(this.dir, e);
           try {
             if (q.immutable !== true) {
-              pool.push(JSON.parse(await withFileLock(path, () => fs.readFile(path, 'utf8'))) as T);
+              pool.push(JSON.parse(await reading(path, () => fs.readFile(path, 'utf8'))) as T);
               return;
             }
-            // The stat is under the lock too: on Windows a file being replaced can briefly not exist, and
+            // The stat is inside `reading` too: on Windows a file being replaced can briefly not exist, and
             // the catch below would leave the document out of the listing.
-            pool.push(await withFileLock(path, async () => {
+            pool.push(await reading(path, async () => {
               const stat = await fs.stat(path);
               const hit  = this.parsed.get(e);
               if (hit !== undefined && hit.mtimeMs === stat.mtimeMs && hit.size === stat.size) {
