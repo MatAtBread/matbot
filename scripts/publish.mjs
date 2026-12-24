@@ -29,6 +29,7 @@
 //   node scripts/publish.mjs --check --no-git --allow-unpublished   # CI: fail only on blocking problems
 //   node scripts/publish.mjs --dry-run   # everything except the actual publish calls
 //   node scripts/publish.mjs --no-git    # skip tag pushing; with --check or --dry-run, also the clean-tree gate
+//   node scripts/publish.mjs --skip-typecheck  # for a re-run whose typecheck already passed on this code; every other check still runs
 //   node scripts/publish.mjs --otp 123456  # one 2FA code for the whole batch
 //   node scripts/publish.mjs --release v0.4.15  # also move+push the umbrella tag and retarget the GitHub release
 //   node scripts/publish.mjs --registry http://host:4873  # rehearse against another registry: no tags, no --align, no --release
@@ -52,6 +53,7 @@ const alignOnly = argv.includes('--align');
 const dryRun = argv.includes('--dry-run');
 const skipGit = argv.includes('--no-git');
 const allowUnpublished = argv.includes('--allow-unpublished');
+const skipTypecheck = argv.includes('--skip-typecheck');
 const otp = argv.includes('--otp') ? argv[argv.indexOf('--otp') + 1] : null;
 const release = argv.includes('--release') ? argv[argv.indexOf('--release') + 1] : null;
 if (argv.includes('--release') && !/^v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(release ?? '')) {
@@ -282,18 +284,25 @@ function checkRemoteTags(pkgs, advisories) {
 // above about probing publish rights: a reimplementation of someone else's comparison passes
 // confidently right when it has drifted. `--lockfile-only` stops it writing and `--offline` keeps
 // it off the network and out of the store — measured hermetic against a cold store, ~300ms — so a
-// release can never be slowed or flaked by this.
+// release can never be slowed or flaked by this. `trustLockfile` is what keeps that true:
+// without it pnpm 11+ also holds the lockfile to its supply-chain policies, which needs the current
+// registry's metadata in pnpm's cache and so fails offline whenever that is cold. An ordinary
+// `pnpm install` still applies them. Spelled `--config.` because pnpm 10 rejects the flag.
 function checkLockfile(problems) {
   try {
-    run('pnpm', ['install', '--frozen-lockfile', '--lockfile-only', '--offline'], { stdio: ['ignore', 'pipe', 'pipe'] });
+    run('pnpm', ['install', '--frozen-lockfile', '--lockfile-only', '--offline', '--config.trustLockfile=true'], { stdio: ['ignore', 'pipe', 'pipe'] });
     console.log(`   ${c.green('✓')} pnpm-lock.yaml matches every workspace manifest`);
   } catch (err) {
     const output = `${err.stdout ?? ''}${err.stderr ?? ''}`;
     const detail = output.split('\n')
       .filter(l => l.trim() && !/^\s*(Scope:|Note that in CI|Progress:)/.test(l))
-      .slice(0, 6)
+      .slice(0, 12)
       .map(l => `       ${l.trim()}`)
       .join('\n');
+    if (!output.includes('ERR_PNPM_OUTDATED_LOCKFILE')) {
+      problems.push(`could not check pnpm-lock.yaml against the workspace manifests — pnpm failed for another reason:\n${detail || `       ${err.message}`}`);
+      return;
+    }
     problems.push(
       'pnpm-lock.yaml is out of date with the workspace manifests. This would tag a tree that cannot\n' +
       '     be built by `pnpm install` anywhere but here — in CI --frozen-lockfile is the default:\n' +
@@ -591,6 +600,10 @@ function checkSuite(problems, advisories) {
     ['REFERENCE', 'pnpm check:reference', ['pnpm', ['check:reference']]],
   ];
   for (const [label, command, [cmd, args]] of checks) {
+    if (label === 'TYPECHECK' && skipTypecheck) {
+      advisories.push('pnpm typecheck not run (--skip-typecheck)');
+      continue;
+    }
     try {
       const passed = run(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'] });
       console.log(`   ${c.green('✓')} ${command}`);

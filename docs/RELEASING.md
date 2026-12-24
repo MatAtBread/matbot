@@ -90,7 +90,9 @@ not make every package STALE. A package without it is blocked (**GUARD**); `pnpm
 
 `--check` audits without publishing and needs no npm login. `--dry-run` runs everything except the
 publish calls. `--no-git` skips tag pushing, and the clean-tree gate only under `--check` or `--dry-run`:
-a real publish always needs a clean tree, since every other check reads the working tree. Once Verify passes, the per-package
+a real publish always needs a clean tree, since every other check reads the working tree.
+`--skip-typecheck` leaves out `pnpm typecheck`, the slowest check, for a re-run of a preflight whose typecheck
+already passed on the same code; the summary says it was not run. Once Verify passes, the per-package
 tags are pushed to origin, and `--release vX.Y.Z` also moves the umbrella tag to HEAD, pushes it and
 retargets the GitHub release. Every PR runs `node scripts/publish.mjs --check --no-git --allow-unpublished`
 (`.github/workflows/publish-check.yml`), so an edited package that was not bumped fails on that PR
