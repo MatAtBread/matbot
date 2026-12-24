@@ -2,15 +2,18 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { stripTypeScriptTypes } from 'node:module';
 import { join } from 'node:path';
-import { createSessionRunner, createSession, installPrincipalCarrier, installUsageCarrier, invokeTool, HookRegistry } from '@matatbread/matbot-core';
-import type {
-  Session, Store, Tool, ProviderAdapter, ProviderConfig, CompletionEvent, PipelineEvent, Principal,
-  MatbotMachine, ToolEvent, ToolContext, ToolTypeIndex, Message,
-} from '@matatbread/matbot-core';
+import { installUsageCarrier } from '@matatbread/matbot-core';
+import { createSessionRunner } from '../../../core/src/session-runner.js';
+import { HookRegistry } from '../../../core/src/hooks.js';
+import {
+  createSession, installPrincipalCarrier, invokeTool, type Session, type Store, type Tool, type ProviderAdapter,
+  type ProviderConfig, type CompletionEvent, type PipelineEvent, type Principal, type MatbotMachine, type ToolEvent,
+  type ToolContext, type ToolTypeIndex, type Message,
+} from '@matatbread/matbot-plugin-api';
 import { createFunctionToolsPlugin } from '@matatbread/matbot-function-tools';
 import { createToolTypesPlugin } from '@matatbread/matbot-tool-types';
-import { createAlsPrincipalCarrier } from '@matatbread/matbot-host-node';
-import { createAlsUsageCarrier } from '@matatbread/matbot-host-node';
+import { createAlsPrincipalCarrier } from '../../../host-node/src/principal-als.js';
+import { createAlsUsageCarrier } from '../../../host-node/src/usage-als.js';
 
 installPrincipalCarrier(createAlsPrincipalCarrier());
 installUsageCarrier(createAlsUsageCarrier());
@@ -35,6 +38,7 @@ function machineWith(extra: Record<string, unknown> = {}): MatbotMachine & { hoo
   const reg = new Map<string, Tool>();
   const data = new Map<string, Map<string, never>>();
   return Object.assign({
+    plugins: () => [],
     tools: {
       list: () => [...reg.values()],
       resolve: (n: string) => reg.get(n) ?? null,

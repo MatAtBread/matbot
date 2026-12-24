@@ -6,15 +6,14 @@ import { runDriveSetup } from './drive-setup-overlay.js';
 import { DriveVault } from './drive-vault.js';
 import { DrivePluginSet, createSyncedPluginTool } from './drive-plugins.js';
 import { DriveProviderSet, driveProviderAdmin } from './drive-providers.js';
-import { createBrowserProviderTool } from '@matatbread/matbot-browser';
-import { CachingStorageBackend } from '@matatbread/matbot-core/storage-base';
+import { CachingStorageBackend } from '@matatbread/matbot-plugin-api/storage-base';
 
 // Config needed to *reach* Drive (client ID + root folder) lives in localStorage, not in matbot's
 // swappable settings store — settings would be backed by Drive once this plugin activates, so
 // bootstrapping from there would be circular. These two values are machine-local, non-secret config.
 const CLIENT_ID_KEY = 'matbot.gdrive.clientId';
 const ROOT_KEY      = 'matbot.gdrive.rootFolder';
-// The localStorage key the browser plugin's LocalStorageVault persists under; read directly to
+// The localStorage key the web bundle's LocalStorageVault persists under; read directly to
 // migrate any secrets entered before Drive was activated (the Vault interface has no enumerate).
 const LOCAL_VAULT_KEY = 'matbot.vault';
 
@@ -166,7 +165,7 @@ export const plugin: MatbotPluginSpec = {
     // Failures are warned, never fatal — a stale specifier must not abort boot.
     const pluginSet = new DrivePluginSet(backend.createStore('plugin-manifest'));
     const originalPluginTool = services.tools.resolve('plugin');
-    services.tools.register(createSyncedPluginTool(pluginSet, originalPluginTool));
+    services.tools.register(createSyncedPluginTool(services, pluginSet, originalPluginTool));
     for (const specifier of await pluginSet.list()) {
       try {
         await services.loadPlugin(specifier);
@@ -180,7 +179,7 @@ export const plugin: MatbotPluginSpec = {
     // on demand (instantiateProvider self-heals on first use); the vault is already Drive-swapped above,
     // so `${…}` credential placeholders resolve against Drive.
     const providerSet = new DriveProviderSet(backend.createStore('provider-manifest'));
-    services.tools.register(createBrowserProviderTool(driveProviderAdmin(providerSet, services)));
+    services.tools.register(services.createProviderTool(driveProviderAdmin(providerSet, services)));
     // Profiles before aliases, since an alias needs its target in place, and the manifest keeps its
     // entries in write order, not dependency order. An alias the live set refuses is skipped, not fatal.
     const synced = await providerSet.list();

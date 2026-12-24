@@ -1,7 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { loadPlugins, unloadPlugin, createMountTable, unifyServices, RegistryChangeKind } from '@matatbread/matbot-core';
-import type { MatbotMachine, MountTable, Notification } from '@matatbread/matbot-core';
+import { loadPlugins } from '@matatbread/matbot-core';
+import { unloadPlugin } from '../../../core/src/registry.js';
+import { createMountTable, unifyServices, type MountTable } from '../../../core/src/machine/host-machine.js';
+import { RegistryChangeKind, type MatbotMachine, type Notification } from '@matatbread/matbot-plugin-api';
 import { calls } from './fixtures/mount-observer.ts';
 
 // A mount interest's only cleanup path is an aborted signal, and `signal` is optional — so a plugin
@@ -31,8 +33,7 @@ function machineWithMountTable(): {
     register:     async () => {},
     unregister:   () => {},
     registerFrontend: () => {},
-    get: () => undefined,
-  } as unknown as MatbotMachine);
+  } as unknown as MatbotMachine, () => undefined);
   return { services, table, published, setBackend(v) { backend = v; } };
 }
 

@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { unloadPlugin, type PromptFn } from '@matatbread/matbot-core';
+import { unloadPlugin } from '../../../core/src/registry.js';
+import type { PromptFn } from '@matatbread/matbot-plugin-api';
 import { bootWith } from './fixtures/provider-boot.ts';
 
 // Unloading a plugin that shadowed a built-in reinstates the built-in, so loading it again collides again.

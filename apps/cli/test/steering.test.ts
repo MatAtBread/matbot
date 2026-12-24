@@ -1,12 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createSessionRunner, createSession, installPrincipalCarrier, installUsageCarrier } from '@matatbread/matbot-core';
-import type {
-  Session, Store, Tool, ToolRegistry, ProviderAdapter, ProviderConfig, CompletionEvent,
-  Message, PipelineEvent, Principal, MessageContent, FileStore, FileHandle, MimeType,
-} from '@matatbread/matbot-core';
-import { createAlsPrincipalCarrier } from '@matatbread/matbot-host-node';
-import { createAlsUsageCarrier } from '@matatbread/matbot-host-node';
+import { installUsageCarrier } from '@matatbread/matbot-core';
+import { createSessionRunner } from '../../../core/src/session-runner.js';
+import { queryByListing } from '../../../core/src/storage/query-by-listing.js';
+import {
+  createSession, installPrincipalCarrier, type Session, type Store, type Tool, type ToolRegistry, type ProviderAdapter,
+  type ProviderConfig, type CompletionEvent, type Message, type PipelineEvent, type Principal, type MessageContent,
+  type FileStore, type FileHandle, type MimeType,
+} from '@matatbread/matbot-plugin-api';
+import { createAlsPrincipalCarrier } from '../../../host-node/src/principal-als.js';
+import { createAlsUsageCarrier } from '../../../host-node/src/usage-als.js';
 
 // The runner scopes each turn in contextSwitch/withUsageScope, which need host carriers installed at
 // boot — same as apps/cli does. Use the production ALS carriers so the two turns stay isolated.
@@ -266,6 +269,7 @@ function gatedFileStore(gate: Promise<void>): FileStore {
     async getByName(n) { const h = held.get(n); return h ? handle(h) : null; },
     async delete(id) { held.delete(id); },
     async *list() { await gate; for (const h of held.values()) yield handle(h); },
+    query(q) { return queryByListing(this, q); },
     async putTemp() { throw new Error('putTemp unused'); },
   };
 }

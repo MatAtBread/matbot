@@ -1,5 +1,6 @@
-import { tryCurrentPrincipal, type Tool, type ToolExecutor, type ToolContract, type ToolResultOf, type ToolContext } from '@matatbread/matbot-plugin-api';
-import { runAs } from '@matatbread/matbot-core';
+import {
+  tryCurrentPrincipal, type Tool, type ToolExecutor, type ToolContract, type ToolResultOf, type ToolContext, runAs,
+} from '@matatbread/matbot-plugin-api';
 import type { ProfileDirectory } from './directory.js';
 
 // Minimal structural view of the SkillManager service (from @matatbread/matbot-skills), read LOOSELY so

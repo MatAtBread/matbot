@@ -1,15 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { installUsageCarrier } from '@matatbread/matbot-core';
+import { createSessionRunner } from '../../../core/src/session-runner.js';
 import {
-  createSessionRunner, createSession, installPrincipalCarrier, installUsageCarrier, runAs,
-} from '@matatbread/matbot-core';
-import type {
-  MatbotMachine, Message, Session, SessionRunner, Store, Tool, ToolContext, ToolRegistry, ProviderAdapter,
-  ProviderConfig, CompletionEvent, Principal, MessageContent,
-} from '@matatbread/matbot-core';
+  createSession, installPrincipalCarrier, runAs, type MatbotMachine, type Message, type Session, type SessionRunner,
+  type Store, type Tool, type ToolContext, type ToolRegistry, type ProviderAdapter, type ProviderConfig,
+  type CompletionEvent, type Principal, type MessageContent,
+} from '@matatbread/matbot-plugin-api';
 import { makeSessionTools } from '@matatbread/matbot-sessions';
-import { createAlsPrincipalCarrier } from '@matatbread/matbot-host-node';
-import { createAlsUsageCarrier } from '@matatbread/matbot-host-node';
+import { createAlsPrincipalCarrier } from '../../../host-node/src/principal-als.js';
+import { createAlsUsageCarrier } from '../../../host-node/src/usage-als.js';
 import { plugin as editSessionPlugin } from '../../../plugins/edit-session/src/index.ts';
 import { heldRunner } from './fixtures/held-runner.ts';
 

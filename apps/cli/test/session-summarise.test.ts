@@ -1,8 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { runAs, installPrincipalCarrier } from '@matatbread/matbot-core';
-import type { MatbotMachine, Message, Session, Store, Tool, ToolContext } from '@matatbread/matbot-plugin-api';
-import { createAlsPrincipalCarrier } from '@matatbread/matbot-host-node';
+import {
+  runAs, installPrincipalCarrier, type MatbotMachine, type Message, type Session, type Store, type Tool,
+  type ToolContext,
+} from '@matatbread/matbot-plugin-api';
+import { createAlsPrincipalCarrier } from '../../../host-node/src/principal-als.js';
 import { plugin as editSessionPlugin } from '../../../plugins/edit-session/src/index.ts';
 import { heldRunner } from './fixtures/held-runner.ts';
 

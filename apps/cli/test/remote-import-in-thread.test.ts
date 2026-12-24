@@ -10,7 +10,7 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { hostDirName } from '../src/plugins/cache-layout.js';
+import { hostDirName, rememberCacheRoot } from '../../../host-node/src/fetch/cache-layout.js';
 
 const execFileP = promisify(execFile);
 
@@ -59,6 +59,7 @@ test('a fetched plugin\'s imports are fetched on demand through the in-thread ho
     '/p/leaf.ts': `export const leaf: string = 'leaf';\n`,
   });
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'matbot-in-thread-fetch-')));
+  rememberCacheRoot(join(dir, '.plugins'));   // as materialising into it would
   const hostDir = join(dir, '.plugins', hostDirName(new URL(srv.origin).host));
   try {
     // What a materialise leaves behind: the entry, and the scheme its host was fetched over.
@@ -90,6 +91,7 @@ test('a URL import keeps its URL, and its own imports — root-relative, bare, t
     '/typed.ts': `export const typed: string = 'stripped';\n`,
   });
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'matbot-in-thread-fetch-')));
+  rememberCacheRoot(join(dir, '.plugins'));   // as materialising into it would
   const dotPlugins = join(dir, '.plugins');
   const hostDir = join(dotPlugins, 'plugins.example.com');
   try {
@@ -116,6 +118,7 @@ test('a URL import keeps its URL, and its own imports — root-relative, bare, t
 test('a fetched plugin\'s import that nothing serves fails with the file that asked for it', { timeout: 30_000 }, async () => {
   const srv = await serve({});
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'matbot-in-thread-fetch-')));
+  rememberCacheRoot(join(dir, '.plugins'));   // as materialising into it would
   const hostDir = join(dir, '.plugins', hostDirName(new URL(srv.origin).host));
   try {
     mkdirSync(join(hostDir, 'p'), { recursive: true });
@@ -146,11 +149,15 @@ test('an origin that never answers fails the import instead of freezing the proc
     mkdirSync(join(hostDir, 'p'), { recursive: true });
     writeFileSync(join(hostDir, '.origin'), 'http:');
     writeFileSync(join(hostDir, 'p', 'index.ts'), `export * from './stalled.js';\n`);
-    const importer = `import(${JSON.stringify(pathToFileURL(join(hostDir, 'p', 'index.ts')).href)})` +
+    const layout = pathToFileURL(join(import.meta.dirname, '..', '..', '..', 'host-node', 'src', 'fetch', 'cache-layout.js')).href;
+    const loader = pathToFileURL(join(import.meta.dirname, '..', '..', '..', 'host-node', 'src', 'fetch', 'remote-loader.js')).href;
+    const importer = `(await import(${JSON.stringify(layout)})).rememberCacheRoot(${JSON.stringify(join(dir, '.plugins'))});` +
+      `(await import(${JSON.stringify(loader)})).setFetchTimeout(300);` +
+      `await import(${JSON.stringify(pathToFileURL(join(hostDir, 'p', 'index.ts')).href)})` +
       `.then(() => console.log('loaded'), e => console.log(e.code, e.message));`;
     const run = await execFileP(process.execPath,
       ['--import', pathToFileURL(join(import.meta.dirname, '..', 'register.js')).href, '--input-type=module', '-e', importer],
-      { env: { ...process.env, MATBOT_FETCH_TIMEOUT_MS: '300' }, timeout: 20_000 });
+      { timeout: 20_000 });
     assert.match(run.stdout, /^ERR_MODULE_NOT_FOUND Cannot fetch "\.\/stalled\.js" .*no answer within 300 ms/);
   } finally {
     for (const res of held) res.destroy();
@@ -180,9 +187,9 @@ test('a require of an absolute path from inside a fetched tree reads the file, f
 // makes no request at all — nothing blocks the thread — and a module no hint could predict (a computed
 // `import()`) is still fetched on demand by the hook, as before.
 test('after a cold materialise, importing the plugin blocks on nothing it could predict', { timeout: 30_000 }, async () => {
-  const { materializeRemote } = await import('../src/plugins/remote-cache.js');
+  const { materializeRemote } = await import('../../../host-node/src/fetch/remote-cache.js');
   const srv = await serve({
-    '/p/package.json': JSON.stringify({ name: '@fixture/matbot-prefetched', matbotRuntime: ['node'], exports: { '.': './src/index.ts' } }),
+    '/p/package.json': JSON.stringify({ name: '@fixture/matbot-prefetched', keywords: ['matbot-plugin-node'], exports: { '.': './src/index.ts' } }),
     '/p/src/index.ts': [
       `import { plugin } from './plugin.js';`,
       `import type { Shape } from './types.js';`,

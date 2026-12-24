@@ -2,11 +2,29 @@ import type { MatbotPluginSpec, MatbotMachine, Tool, ToolContext, ToolResultOf, 
 import { PLUGIN_API_VERSION }                from '@matatbread/matbot-plugin-api';
 import type {}                            from './contracts.js';
 import { createWebServer, defaultWebPrincipal, headerPrincipal, urlPrincipal } from './server.js';
+import { parseAllowedHosts }                from './allowed-hosts.js';
 import process                               from 'node:process';
 
 let webServer: Awaited<ReturnType<typeof createWebServer>> | undefined;
 let toolRegistry: ToolRegistry | undefined;
 const port = Number(process.env['MATBOT_WEB_PORT'] ?? 19778); // 19778 is "MB" in hex, a cute easter egg :)
+
+// These two restrict who can reach the server, so a value that cannot be used stops the plugin loading: ignoring
+// it would leave the server open to an installation that believes it is not.
+async function restriction(services: MatbotMachine, key: string): Promise<string | undefined> {
+  const value = await services.settings().get<unknown>(key);
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== 'string' || value.trim() === '') throw new Error(`frontend-web: the setting ${key} must be a non-empty string, not ${JSON.stringify(value)}.`);
+  return value.trim();
+}
+
+function allowedHostsFrom(list: string): ReadonlySet<string> {
+  try { return parseAllowedHosts(list); }
+  catch (e) { throw new Error(`frontend-web: the setting allowed_hosts cannot be used: ${(e as Error).message}.`); }
+}
+
+const urlHost = (address: string): string =>
+  ['0.0.0.0', '::', '127.0.0.1', '::1'].includes(address) ? 'localhost' : address.includes(':') ? `[${address}]` : address;
 
 // Mint a shareable URL for a stored file — but only one this server actually serves: a file marked
 // `allowed` (default-deny). The path mirrors the GET /files/[~<principal>/]<namespace>/<name> route in
@@ -83,6 +101,9 @@ export const plugin: MatbotPluginSpec = {
     // Absent means same-origin only, which is all the UI and the files this server serves need.
     const cors = await services.settings().get<unknown>('cors_origin');
 
+    const bindAddress  = await restriction(services, 'bind_address');
+    const allowedHosts = await restriction(services, 'allowed_hosts');
+
     webServer = createWebServer({
       store: sessions,
       run,
@@ -91,6 +112,7 @@ export const plugin: MatbotPluginSpec = {
       unloadPlugin:  services.unloadPlugin.bind(services),
       tools:         services.tools,
       ...(typeof cors === 'string' && cors !== '' ? { cors } : {}),
+      ...(allowedHosts !== undefined ? { allowedHosts: allowedHostsFrom(allowedHosts) } : {}),
       refuseOwnProcess: true,
       // An explicit `x-matbot-principal` header wins over any registered resolver (so a browser acting as
       // a chosen profile is honoured even when web-principal-user/auth pins a default identity); absent it,
@@ -98,7 +120,7 @@ export const plugin: MatbotPluginSpec = {
       // per request so a registration in any load order applies.
       resolvePrincipal: (req) => headerPrincipal(req) ?? urlPrincipal(req) ?? (services.WebPrincipalResolver ?? defaultWebPrincipal)(req),
       ...(services.workdir    !== undefined ? { workdir:    services.workdir    } : {}),
-      ...(services.files      !== undefined ? { files:      services.files      } : {}),
+      ...(services.FileStore !== undefined ? { files:      services.FileStore } : {}),
       // Partition-aware file watch, resolved per call (a thunk, like `skills`): a partitioning backend may
       // register it after frontend-web sets up, and the firehose only reads it on the first /events connect.
       watchVisibility: () => services.WatchVisibility,
@@ -119,8 +141,18 @@ export const plugin: MatbotPluginSpec = {
           reject(ex);
         }
       });
-      webServer!.server.listen(port, '0.0.0.0', () => {
-        process.stderr.write(`[frontend-web] http://localhost:${port}\n`);
+      webServer!.server.listen(port, bindAddress ?? '0.0.0.0', () => {
+        process.stderr.write(`[frontend-web] http://${urlHost(bindAddress ?? '0.0.0.0')}:${port}\n`);
+        if (bindAddress === undefined) {
+          console.warn('[frontend-web] Listening on every network interface, with no login: anyone who can reach this machine over ' +
+            'the network can use matbot and answer its permission prompts. To restrict it, set bind_address for ' +
+            "'@matatbread/matbot-frontend-web' under default_settings: in matbot.yaml (see the plugin's README).");
+        }
+        if (allowedHosts === undefined) {
+          console.warn('[frontend-web] Not checking the Host header: a web page open in a browser that can reach this server could point ' +
+            'its own domain name here (DNS rebinding) and use matbot. To prevent it, set allowed_hosts for ' +
+            "'@matatbread/matbot-frontend-web' under default_settings: in matbot.yaml (see the plugin's README).");
+        }
         // A dashboard the model writes is served from here and calls tools from the browser; nothing else
         // tells the model that the route exists. Its own process is refused (`refuseOwnProcess`), so this is
         // not an invitation to reach the UI's endpoints with `http` — it already holds every tool directly.

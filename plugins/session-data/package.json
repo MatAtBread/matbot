@@ -1,20 +1,18 @@
 {
   "name": "@matatbread/matbot-session-data",
-  "matbotRuntime": [
-    "node",
-    "browser"
-  ],
-  "version": "0.6.0",
+  "matbotDisposition": "standard",
+  "version": "1.0.0",
   "engines": {
     "node": ">=24.0.0"
   },
   "files": [
     "src"
   ],
-  "description": "Keep intermediate results in a conversation and read them back by id: private to the session, and shared when it is shared.",
+  "description": "Keep a tool's output in a conversation and read it back by id, so a later tool takes it without the model reading it (`session_data`). Private to the session, shared when it is. keywords:matbot-plugin-node keywords:matbot-plugin-browser",
   "keywords": [
     "matbot",
-    "matbot-plugin",
+    "matbot-plugin-node",
+    "matbot-plugin-browser",
     "llm",
     "ai",
     "agent"

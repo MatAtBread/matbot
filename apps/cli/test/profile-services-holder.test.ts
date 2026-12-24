@@ -4,9 +4,13 @@ import { fileURLToPath } from 'node:url';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { assembleMachine, describePlugins, installPrincipalCarrier, installUsageCarrier, ProviderRegistryImpl, quiesced } from '@matatbread/matbot-core';
-import type { MatbotServices } from '@matatbread/matbot-plugin-api';
-import { createAlsPrincipalCarrier, createAlsUsageCarrier, EnvFileVault, nodePluginMembers } from '@matatbread/matbot-host-node';
+import { VaultImpl, assembleMachine, installUsageCarrier, ProviderRegistryImpl } from '@matatbread/matbot-core';
+import { describePlugins } from '../../../core/src/plugin-report.js';
+import { quiesced } from '../../../core/src/machine/context-switch.js';
+import { installPrincipalCarrier, type MatbotServices } from '@matatbread/matbot-plugin-api';
+import { createHost } from '@matatbread/matbot-host-node';
+import { createAlsPrincipalCarrier } from '../../../host-node/src/principal-als.js';
+import { createAlsUsageCarrier } from '../../../host-node/src/usage-als.js';
 import { FilesystemStorageBackend } from '@matatbread/matbot-storage-filesystem';
 import { ProfilesStorageBackend } from '@matatbread/matbot-storage-profiles';
 
@@ -28,16 +32,15 @@ async function settle(): Promise<void> {
 async function machine(t: { after(fn: () => Promise<void>): void }) {
   const dir = await mkdtemp(join(tmpdir(), 'matbot-profile-holder-'));
   const dataDir = join(dir, '.data');
-  await writeFile(join(dir, '.env'), '');
   installPrincipalCarrier(createAlsPrincipalCarrier());
   installUsageCarrier(createAlsUsageCarrier());
   const assembled = assembleMachine({
     bootBackend: new FilesystemStorageBackend(dataDir),
     preScanned:  { spec: PROFILES, backend: await ProfilesStorageBackend.open(dataDir) },
-    vault:       await EnvFileVault.open(join(dir, '.env')),
+    vault:       new VaultImpl({}),
     providers:   new ProviderRegistryImpl([]),
     version:     'test',
-    host: m => ({ ...nodePluginMembers(m, appDir), isSubAgent: () => false, dataDir }),
+    host: createHost({ projectDir: appDir, dataDir }),
   });
   t.after(async () => { await assembled.dispose(); await rm(dir, { recursive: true, force: true }); });
   await assembled.services.loadPlugin(PROFILES);

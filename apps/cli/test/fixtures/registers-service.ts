@@ -7,7 +7,7 @@ import type { MatbotPluginSpec } from '@matatbread/matbot-plugin-api';
 export const state = { closed: false };
 
 export const plugin: MatbotPluginSpec = {
-  apiVersion: '0.1',
+  apiVersion: '1.0',
   async setup(services) {
     state.closed = false;
     await services.register('ToolTypeIndex', { closed: () => state.closed } as never);

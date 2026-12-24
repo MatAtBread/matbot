@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { onContextQuiesce, machineBusy, quiesced, scheduleAtEdge } from '@matatbread/matbot-core';
+import { onContextQuiesce, machineBusy, quiesced, scheduleAtEdge } from '../../../core/src/machine/context-switch.js';
 
 // The quiescent edge used to be a COUNTER: `machineBusy` incremented, ran, decremented, and a flush
 // happened only if it found the count at zero. Nothing forced it to zero. So under continuously

@@ -1,4 +1,6 @@
-import type { Principal, Session, MessageContent, UserContent, Usage, SessionRunner, PromptFn } from '@matatbread/matbot-core';
+import type {
+  Principal, Session, MessageContent, UserContent, Usage, SessionRunner, PromptFn,
+} from '@matatbread/matbot-plugin-api';
 import { usageByProvider } from '@matatbread/matbot-core';
 import process             from 'node:process';
 import { cyanErr, cyanOut, dim, write, yellow } from './terminal.js';
@@ -63,7 +65,7 @@ export async function runTurn(
     turnTraceId = view.traceId;
     for await (const ev of view.events) {
       if (ev.type === 'idle') continue; // session-level lifecycle signal, not this turn's
-      if (ev.traceId !== view.traceId) continue;
+      if (!('traceId' in ev) || ev.traceId !== view.traceId) continue;
       switch (ev.type) {
         case 'text-delta':
           clearThinking();

@@ -4,10 +4,11 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import http from 'node:http';
-import type { ToolContext, ToolEvent } from '@matatbread/matbot-core';
-import { createPluginTool } from '../src/plugins/tools/plugin.js';
-import { pluginFingerprint, recordLoaded } from '../src/plugins/fingerprint.js';
-import { hostDirName } from '../src/plugins/cache-layout.js';
+import { createPluginTool } from '@matatbread/matbot-core';
+import type { ToolContext, ToolEvent } from '@matatbread/matbot-plugin-api';
+import { cliPlugins } from '../src/plugins/cli-plugins.js';
+import { pluginFingerprint, recordLoaded } from '@matatbread/matbot-host-node/fetch';
+import { hostDirName } from '../../../host-node/src/fetch/cache-layout.js';
 
 // A reload imports whatever is on disk now, or freshly fetched upstream — and the model can change both. So
 // reloading a resident plugin is unasked only while its code is what was loaded; changed code is the
@@ -19,7 +20,7 @@ async function project() {
   await writeFile(join(dir, 'package.json'), JSON.stringify({ name: 'host-project', private: true }));
   const plugin = join(dir, 'mine');
   await mkdir(plugin);
-  await writeFile(join(plugin, 'package.json'), JSON.stringify({ name: 'mine', matbotRuntime: ['node'], exports: './index.ts' }));
+  await writeFile(join(plugin, 'package.json'), JSON.stringify({ name: 'mine', keywords: ['matbot-plugin-node'], exports: './index.ts' }));
   await writeFile(join(plugin, 'index.ts'), 'export const plugin = { v: 1 };\n');
   return { dir, plugin, configPath: join(dir, 'matbot.yaml'), cleanup: () => rm(dir, { recursive: true, force: true }) };
 }
@@ -37,7 +38,7 @@ function host(configPath: string, allow: boolean) {
   } as unknown as ToolContext;
   const call = async (input: Record<string, unknown>): Promise<string> => {
     const events: ToolEvent[] = [];
-    for await (const e of createPluginTool(configPath).executor.execute(input, ctx)) events.push(e as ToolEvent);
+    for await (const e of createPluginTool(cliPlugins(configPath)).executor.execute(input, ctx)) events.push(e as ToolEvent);
     return events.map(e => e.type === 'result' ? (e.value as { message?: string }).message ?? '' : e.type === 'error' ? e.message : '').join('');
   };
   return { asked, did, call };
@@ -80,7 +81,7 @@ test('a new file counts as a change; node_modules and dot-directories do not', a
 
 test('a refreshed upstream copy that changed is asked about, and refused restores the cached one', { timeout: 60_000 }, async () => {
   const files: Record<string, string> = {
-    '/p/package.json': JSON.stringify({ name: '@fixture/reload-gate', matbotRuntime: ['node'], exports: './index.ts' }),
+    '/p/package.json': JSON.stringify({ name: '@fixture/reload-gate', keywords: ['matbot-plugin-node'], exports: './index.ts' }),
     '/p/index.ts': 'export const plugin = { v: 1 };\n',
   };
   const server = http.createServer((req, res) => {
@@ -99,7 +100,7 @@ test('a refreshed upstream copy that changed is asked about, and refused restore
 
     files['/p/index.ts'] = 'export const plugin = { v: 2 };\n';
     const refused = host(p.configPath, false);
-    assert.match(await refused.call({ action: 'reload', specifier: spec }), /restored and is active again/);
+    assert.match(await refused.call({ action: 'refresh', specifier: spec }), /restored and is active again/);
     assert.deepEqual(refused.asked, [`reload ${spec}`]);
     assert.match(await import('node:fs/promises').then(fs => fs.readFile(join(p.dir, '.plugins', hostDirName(new URL(spec).host), 'p', 'index.ts'), 'utf8')), /v: 1/);
   } finally { await p.cleanup(); await new Promise<void>(r => server.close(() => r())); }

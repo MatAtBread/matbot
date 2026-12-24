@@ -1,9 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createSession, installPrincipalCarrier, runAs } from '@matatbread/matbot-core';
-import type { MatbotMachine, Tool, ToolContext } from '@matatbread/matbot-core';
-import { MemoryStore } from '@matatbread/matbot-core/storage-base';
-import { createAlsPrincipalCarrier } from '@matatbread/matbot-host-node';
+import {
+  createSession, installPrincipalCarrier, runAs, type MatbotMachine, type Tool, type ToolContext,
+} from '@matatbread/matbot-plugin-api';
+import { MemoryStore } from '@matatbread/matbot-plugin-api/storage-base';
+import { createAlsPrincipalCarrier } from '../../../host-node/src/principal-als.js';
 import { createBackgroundJobsPlugin, filterJobTriggers } from '../../../plugins/background-jobs/src/index.ts';
 import type { Trigger, TriggerFilter } from '../../../plugins/triggers/src/index.ts';
 

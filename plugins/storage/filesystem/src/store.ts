@@ -1,13 +1,10 @@
 import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
 import type { Store, StoreQuery, QueryResult, CASResult } from '@matatbread/matbot-plugin-api';
-import { executeQuery } from '@matatbread/matbot-core/storage-base';
+import { executeQuery } from '@matatbread/matbot-plugin-api/storage-base';
+import { reading, replaceFile, withWriteLock } from './contention.js';
 
-interface Parsed<T> { mtimeMs: number; size: number; doc: T }
-
-// Cap on the source bytes held parsed. A store larger than this keeps the hottest documents and lets
-// the rest fall back to a fresh read, rather than growing without bound.
-const PARSE_CACHE_BYTES = 64 * 1024 * 1024;
+interface Parsed<T extends object> { mtimeMs: number; size: number; doc: WeakRef<T> }
 
 /**
  * The on-disk name for a document id. A `Store` id is an arbitrary string — skills are keyed
@@ -30,7 +27,6 @@ function encodeId(id: string): string {
 
 export class FilesystemStore<T extends { id: string; version: string }> implements Store<T> {
   private initPromise: Promise<void> | undefined;
-  private locks = new Map<string, Promise<unknown>>();
 
   /**
    * Parsed documents from previous `immutable` queries, keyed by file name. `Store` has no projection,
@@ -46,34 +42,20 @@ export class FilesystemStore<T extends { id: string; version: string }> implemen
    * where a rewrite of identical length within the same filesystem timestamp tick would look unchanged.
    *
    * Only `immutable` queries read or fill it, so a shared instance is never handed to a caller that
-   * might edit it. Insertion order is the LRU order: a hit re-inserts.
+   * might edit it.
+   *
+   * Held weakly, so the garbage collector decides what stays and there is no size to choose. A byte cap
+   * fails exactly where the cache matters: a listing reads every document in turn, so a store larger than
+   * the cap evicts what the next listing is about to ask for.
    */
   private parsed = new Map<string, Parsed<T>>();
-  private parsedBytes = 0;
 
   private readonly dir: string;
   constructor(dir: string) { this.dir = dir; }
 
-  private remember(name: string, entry: Parsed<T>): void {
-    const prev = this.parsed.get(name);
-    if (prev !== undefined) this.parsedBytes -= prev.size;
-    this.parsed.set(name, entry);
-    this.parsedBytes += entry.size;
-    for (const [key, value] of this.parsed) {
-      if (this.parsedBytes <= PARSE_CACHE_BYTES) break;
-      if (key === name) continue;
-      this.parsed.delete(key);
-      this.parsedBytes -= value.size;
-    }
-  }
-
   private forget(id: string): void {
-    // Encoded: `remember` keys on the readdir entry, so the raw id would miss and strand the entry.
-    const name = `${encodeId(id)}.json`;
-    const prev = this.parsed.get(name);
-    if (prev === undefined) return;
-    this.parsed.delete(name);
-    this.parsedBytes -= prev.size;
+    // Encoded: the cache is keyed on the readdir entry, so the raw id would miss and strand the entry.
+    this.parsed.delete(`${encodeId(id)}.json`);
   }
 
   // ── Initialisation ───────────────────────────────────────────────────────────
@@ -88,12 +70,9 @@ export class FilesystemStore<T extends { id: string; version: string }> implemen
     return join(this.dir, `${encodeId(id)}.json`);
   }
 
-  // Promise-chain mutex — serialises concurrent operations on the same key.
   // Safe within a single process; cross-process safety requires SQL/ES.
-  private withLock<R>(key: string, fn: () => Promise<R>): Promise<R> {
-    const tail = (this.locks.get(key) ?? Promise.resolve()).then(() => fn());
-    this.locks.set(key, tail.then(() => undefined, () => undefined));
-    return tail;
+  private withLock<R>(id: string, fn: () => Promise<R>): Promise<R> {
+    return withWriteLock(this.filePath(id), fn);
   }
 
   // The temp name is unique per write, never `<file>.tmp`. Two writers of one document are expected
@@ -103,19 +82,15 @@ export class FilesystemStore<T extends { id: string; version: string }> implemen
   private async writeAtomic(filePath: string, content: string): Promise<void> {
     const tmp = `${filePath}.${process.pid.toString(36)}.${Math.random().toString(36).slice(2, 10)}.tmp`;
     await fs.writeFile(tmp, content, 'utf8');
-    try {
-      await fs.rename(tmp, filePath);
-    } catch (e) {
-      await fs.unlink(tmp).catch(() => undefined);
-      throw e;
-    }
+    await replaceFile(tmp, filePath);
   }
 
   // ── Store<T> implementation ───────────────────────────────────────────────────
 
   async get(id: string): Promise<T | null> {
+    const file = this.filePath(id);
     try {
-      return JSON.parse(await fs.readFile(this.filePath(id), 'utf8')) as T;
+      return JSON.parse(await reading(file, () => fs.readFile(file, 'utf8'))) as T;
     } catch (e) {
       if ((e as { code?: string }).code === 'ENOENT') return null;
       throw e;
@@ -182,21 +157,23 @@ export class FilesystemStore<T extends { id: string; version: string }> implemen
           const path = join(this.dir, e);
           try {
             if (q.immutable !== true) {
-              pool.push(JSON.parse(await fs.readFile(path, 'utf8')) as T);
+              pool.push(JSON.parse(await reading(path, () => fs.readFile(path, 'utf8'))) as T);
               return;
             }
-            const stat = await fs.stat(path);
-            const hit  = this.parsed.get(e);
-            if (hit !== undefined && hit.mtimeMs === stat.mtimeMs && hit.size === stat.size) {
-              this.parsed.delete(e);          // re-insert: insertion order is the LRU order
-              this.parsed.set(e, hit);
-              pool.push(hit.doc);
-              return;
-            }
-            const doc = JSON.parse(await fs.readFile(path, 'utf8')) as T;
-            pool.push(doc);
-            this.remember(e, { mtimeMs: stat.mtimeMs, size: stat.size, doc });
-          } catch { /* skip corrupted, or vanished between readdir and read */ }
+            // The stat is inside `reading` too: on Windows a file being replaced can briefly not exist, and
+            // the catch below would leave the document out of the listing.
+            pool.push(await reading(path, async () => {
+              const stat = await fs.stat(path);
+              const hit  = this.parsed.get(e);
+              if (hit !== undefined && hit.mtimeMs === stat.mtimeMs && hit.size === stat.size) {
+                const doc = hit.doc.deref();
+                if (doc !== undefined) return doc;
+              }
+              const doc = JSON.parse(await fs.readFile(path, 'utf8')) as T;
+              this.parsed.set(e, { mtimeMs: stat.mtimeMs, size: stat.size, doc: new WeakRef(doc) });
+              return doc;
+            }));
+          } catch { this.parsed.delete(e); /* skip corrupted, or vanished between readdir and read */ }
         }),
     );
 

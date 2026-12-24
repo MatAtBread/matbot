@@ -1,20 +1,18 @@
 {
   "name": "@matatbread/matbot-tool-whoami",
-  "matbotRuntime": [
-    "node",
-    "browser"
-  ],
-  "version": "0.6.0",
+  "matbotDisposition": "example",
+  "version": "1.0.0",
   "engines": {
     "node": ">=24.0.0"
   },
   "files": [
     "src"
   ],
-  "description": "Report the security principal (identity) that originated the current operation.",
+  "description": "Report the security principal that originated the current operation (`whoami`). keywords:matbot-plugin-node keywords:matbot-plugin-browser",
   "keywords": [
     "matbot",
-    "matbot-plugin",
+    "matbot-plugin-node",
+    "matbot-plugin-browser",
     "llm",
     "ai",
     "agent"

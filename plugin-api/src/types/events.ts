@@ -1,6 +1,6 @@
 import type { FileHandle } from './files.js';
 import type { MessageContent, Session } from './messages.js';
-import type { Usage } from './provider.js';
+import type { TurnEntry, Usage } from './provider.js';
 import type { FailureClass } from '../errors.js';
 
 // ── Pipeline events ─────────────────────────────────────────────────────────────
@@ -93,19 +93,25 @@ export type TurnEvent =
 
 /**
  * Events about the *session*, not any one turn — hence keyed on `sessionId` with no `traceId`. Split from
- * {@link TurnEvent} so that absence is type-checkable rather than a comment: `idle` was the single arm of
+ * {@link TurnEvent} so that absence is type-checkable rather than a comment: `idle` was once the single arm of
  * a 20-arm union without a `traceId`, which every consumer had to know by having read the note saying so.
  */
 export type SessionEvent =
   // The runner has fully drained its queue. Emitted once per busy period, *after* `running` flips false,
   // so a consumer can map it to an authoritative busy→idle transition without racing the internal flip.
-  | { type: 'idle';           sessionId: string };
+  | { type: 'idle';           sessionId: string }
+  // Accounting has been written onto the turns that caused it, which is after their terminals: the queue has
+  // drained, or late spend (a detached classifier's) has landed. `traceId` is the turn whose user message
+  // carries it, and `activity` all that message now carries, not what was added, so a consumer replaces what
+  // it holds and neither order nor repetition matters. An entry may name another turn: a retract-and-rerun's
+  // is kept by the turn it re-ran.
+  | { type: 'accounting';     sessionId: string; turns: { traceId: string; activity: TurnEntry[] }[] };
 
 /**
  * The streaming output of a session: its turns' events, plus the session-level ones.
  *
  * Consumers that only ever see one turn (a tool reporting progress, a per-turn frontend) should narrow to
  * {@link TurnEvent} and get `traceId` unconditionally; a subscriber to a whole session takes this union
- * and must handle `idle`. Switching on `type` works the same either way.
+ * and must handle {@link SessionEvent}'s. Switching on `type` works the same either way.
  */
 export type PipelineEvent = TurnEvent | SessionEvent;

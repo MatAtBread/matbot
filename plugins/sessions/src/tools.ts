@@ -1,7 +1,9 @@
-import type { Tool, ToolContract, ToolResultOf, ToolContext, Session, Store, Filter, StoreQuery, FieldPath, SessionAppender, SessionRunner, ResultDetail } from '@matatbread/matbot-plugin-api';
-import { lastActivityAt, StoreQueryError, HTTP_TOOL_SESSION } from '@matatbread/matbot-plugin-api';
+import type { Tool, ToolContract, ToolResultOf, ToolContext, Message, Session, Store, Filter, StoreQuery, FieldPath, SessionAppender, SessionRunner, ResultDetail } from '@matatbread/matbot-plugin-api';
+import { lastActivityAt, isStoreQueryError, HTTP_TOOL_SESSION } from '@matatbread/matbot-plugin-api';
 import { sessionIndicator, type SessionIndicator } from './read-state.js';
-import { compileFilter, applySort, validateQuery, decodeCursor, encodeCursor, type PageState } from '@matatbread/matbot-core/storage-base';
+import {
+  compileFilter, applySort, encodeCursor, resolvePage, type PageState,
+} from '@matatbread/matbot-plugin-api/storage-base';
 
 declare module '@matatbread/matbot-plugin-api' {
   interface ToolContracts {
@@ -12,12 +14,15 @@ declare module '@matatbread/matbot-plugin-api' {
     // right here — every row is copied into a fresh summary and never written back). Intersecting the whole
     // of StoreQuery published a knob no caller could actually turn.
     session_action:
-      | ToolContract<SessionSummary[], { action: 'list'; includeArchived?: boolean }>
+      | ToolContract<SessionSummary[], { action: 'list'; includeArchived?: boolean; sessionIds?: string[] }>
       | ToolContract<
           { items: SessionSummary[]; cursor?: string; total?: number },
           { action: 'query' } & Omit<StoreQuery, 'immutable'>
         >
       | ToolContract<Session,                          { action: 'get'; sessionId: string; markRead?: boolean }>
+      | ToolContract<{ id: string;                       deferred?: true }, { action: 'mark_read'; sessionId: string }>
+      // `index` is where the message was at this read: one placed ahead of it moves it, so an edit names its `id`.
+      | ToolContract<{ id: string; messages: { index: number; message: Message }[] }, { action: 'messages'; sessionId: string; messageIds?: string[]; traceId?: string }>
       | ToolContract<{ id: string; title: string;        deferred?: true }, { action: 'rename'; sessionId: string; title: string }>
       | ToolContract<{ id: string; status: 'archived';   deferred?: true }, { action: 'hide'; sessionId: string }>
       | ToolContract<{ id: string; status: 'active';     deferred?: true }, { action: 'unhide'; sessionId: string }>
@@ -128,9 +133,11 @@ const readTo = (readAt: string) => (session: Session): FieldEdit | undefined =>
 // without an awkward oneOf, so the schema stays loose and the description carries this TypeScript
 // discriminated union — which LLMs read accurately — as the source of truth. The executor enforces it.
 type SessionInput =
-  | { action: 'list';   includeArchived?: boolean }
+  | { action: 'list';   includeArchived?: boolean; sessionIds?: string[] }
   | ({ action: 'query' } & Omit<StoreQuery, 'immutable'>)
   | { action: 'get';    sessionId: string; markRead?: boolean }
+  | { action: 'mark_read'; sessionId: string }
+  | { action: 'messages'; sessionId: string; messageIds?: string[]; traceId?: string }
   | { action: 'rename'; sessionId: string; title: string }
   | { action: 'hide';   sessionId: string }
   | { action: 'unhide'; sessionId: string }
@@ -153,12 +160,13 @@ function makeSessionActionTool(store: Store<Session>, env: SessionToolEnv): Tool
   // copy back unconditionally at turn end, so a CAS landing mid-turn succeeds and is then silently undone.
   // So the edit is the runner's to make (`SessionRunner.write`), which waits for that turn if there is one.
   // Setting a field composes with any other write, so a lost compare-and-swap reads again and re-applies.
-  // `edit` may depend on what the write finds: `undefined` from it is nothing to write.
+  // `edit` may depend on what the write finds: `undefined` from it is nothing to write. `known` is the session
+  // where the caller has already read it.
   const editFields = async (
-    sessionId: string, edit: FieldEdit | ((session: Session) => FieldEdit | undefined),
+    sessionId: string, edit: FieldEdit | ((session: Session) => FieldEdit | undefined), known?: Session,
   ): Promise<string | { deferred?: true }> => {
     if (isSubAgent()) return JOB_CANNOT_EDIT;
-    if (!(await store.get(sessionId))) return `Session "${sessionId}" not found.`;
+    if (!(known ?? await store.get(sessionId))) return `Session "${sessionId}" not found.`;
     let outcome: string | undefined = CONCURRENT;
     const attempt = async (): Promise<boolean> => {
       const session = await store.get(sessionId);
@@ -189,7 +197,11 @@ function makeSessionActionTool(store: Store<Session>, env: SessionToolEnv): Tool
       'Each "list"/"query" row may carry "state": "prompting" (a turn is waiting on an answer from a person), ' +
       '"running" (a turn is running or queued) or "unread" (it has messages nobody has been shown). "get" with ' +
       '"markRead": true records that what it returns has been shown — for a frontend displaying the ' +
-      'session; reading a session for your own purposes is not showing it to anyone.\n\n' +
+      'session; reading a session for your own purposes is not showing it to anyone. "mark_read" records the ' +
+      'same without returning the session, for a frontend already displaying it.\n\n' +
+      '"messages" returns only some of a session\'s messages, in order, each with its "index": those with the ids in ' +
+      '"messageIds", or those of one turn ("traceId"). One that is not there is left out. An "index" moves when a ' +
+      'message is placed ahead of it, so to edit a message, name it by its id.\n\n' +
       '"append" posts "text" into a conversation as a message from the assistant, without starting a turn. ' +
       'With no "sessionId" it goes to the conversation the run reports to — for a background job, the one ' +
       'the job was created with; in an ordinary turn, the one this call is made from. A job\'s own session ' +
@@ -244,9 +256,10 @@ function makeSessionActionTool(store: Store<Session>, env: SessionToolEnv): Tool
       type:       'object',
       required:   ['action'],
       properties: {
-        action:          { type: 'string', enum: ['list', 'query', 'get', 'rename', 'hide', 'unhide', 'append', 'detach'], description: 'The operation to perform.' },
-        sessionId:       { type: 'string', description: 'ID of the target session. Required for get/rename/hide/unhide. For append it is optional, and when given it wins outright; when omitted the default is the conversation the run reports to — never a background job\'s own session, which is a throwaway. For detach, omitted means the turn making the call.' },
-        traceId:         { type: 'string', description: 'detach only, with "sessionId": the turn to detach. Omit for whichever turn is running there.' },
+        action:          { type: 'string', enum: ['list', 'query', 'get', 'messages', 'mark_read', 'rename', 'hide', 'unhide', 'append', 'detach'], description: 'The operation to perform.' },
+        sessionId:       { type: 'string', description: 'ID of the target session. Required for get/messages/mark_read/rename/hide/unhide. For append it is optional, and when given it wins outright; when omitted the default is the conversation the run reports to — never a background job\'s own session, which is a throwaway. For detach, omitted means the turn making the call.' },
+        traceId:         { type: 'string', description: 'detach, with "sessionId": the turn to detach; omit for whichever turn is running there. messages: the turn whose messages to return.' },
+        messageIds:      { type: 'array', items: { type: 'string' }, description: 'messages only: ids of the messages to return.' },
         resultDetail:    { type: 'string', enum: ['full', 'conclusion'], description: 'append with submit "parallel", and detach: how much of the turn\'s work is placed in the conversation — "full" (default) or "conclusion" (the request and its final answer, kept whole with its reasoning, the work between folded away).' },
         reason:          { type: 'string', description: 'detach only: why the turn is being detached, shown to the person with it — e.g. "Detached after 5 tool calls by matbot-auto-detach". It changes nothing about the detach.' },
         text:            { type: 'string', description: 'append only: the message to post.' },
@@ -254,6 +267,7 @@ function makeSessionActionTool(store: Store<Session>, env: SessionToolEnv): Tool
         title:           { type: 'string', description: 'New title — required for action "rename".' },
         markRead:        { type: 'boolean', description: 'get only: record that the returned session has been shown to its reader. Default false.' },
         includeArchived: { type: 'boolean', description: 'list only: include archived sessions. Default false.' },
+        sessionIds:      { type: 'array', items: { type: 'string' }, description: 'list only: ids of the sessions to list, reading no others. One that does not exist, or is archived, is left out.' },
         where:           { type: 'object', description: 'query only: a store-query Filter over "user"/"assistant" (session text) and stored fields. See description.' },
         sort:            { type: 'array',  description: 'query only: SortSpec[] over stored fields, e.g. [{ "field": "updatedAt", "dir": "desc" }].' },
         limit:           { type: 'number', description: 'query only: max results — the search early-exits once this many match. 0 counts instead: no items, just "total" (it cannot early-exit, so it reads every session).' },
@@ -266,15 +280,19 @@ function makeSessionActionTool(store: Store<Session>, env: SessionToolEnv): Tool
 
         switch (args.action) {
           case 'list': {
-            const { includeArchived } = args as Extract<SessionInput, { action: 'list' }>;
+            const { includeArchived, sessionIds } = args as Extract<SessionInput, { action: 'list' }>;
+            if (sessionIds !== undefined && !Array.isArray(sessionIds)) { yield { type: 'error', message: '"sessionIds" must be an array of session ids.' }; return; }
             // `immutable`: this path reads four summary fields and never edits a document, so the store
             // may hand back shared instances — which is what lets it skip re-parsing every session body
             // on a sidebar refresh (see FilesystemStore's parse cache).
-            const { items } = await store.query(
-              includeArchived
-                ? { immutable: true }
-                : { immutable: true, where: { op: 'neq', field: 'status', value: 'archived' } },
-            );
+            const items = sessionIds !== undefined
+              ? (await Promise.all([...new Set(sessionIds)].map(id => store.get(id))))
+                  .filter((s): s is Session => s !== null && (includeArchived === true || s.status !== 'archived'))
+              : (await store.query(
+                  includeArchived
+                    ? { immutable: true }
+                    : { immutable: true, where: { op: 'neq', field: 'status', value: 'archived' } },
+                )).items;
             const sorted = items.slice().sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
             const run = env.run?.();
             yield { type: 'result', value: sorted.map(s => toSummary(s, run)) };
@@ -282,13 +300,13 @@ function makeSessionActionTool(store: Store<Session>, env: SessionToolEnv): Tool
           }
 
           case 'query': {
-            const { where, sort, limit, cursor } = args as Extract<SessionInput, { action: 'query' }>;
+            const { where, cursor } = args as Extract<SessionInput, { action: 'query' }>;
 
             // A cursor fully determines its page (its `where` was already normalized when encoded);
             // otherwise take the caller's clauses, lowercasing synth-field operands for case-insensitivity.
             let page: PageState;
             try {
-              // Validate what the CALLER passed, before the destructure above discards the rest of it.
+              // Resolve from what the CALLER passed, which resolvePage validates whole.
               // This grammar is flat — every key beside `action` is a query key — so an unknown one
               // (`filter`, the SQL-ism LLMs reach for) was simply dropped: the query degraded to
               // match-everything and the caller got every session back with no error. That silent miss is
@@ -296,31 +314,10 @@ function makeSessionActionTool(store: Store<Session>, env: SessionToolEnv): Tool
               // exactly what hid them from it. The store tools avoid this by handing the caller's `query`
               // object straight to the store; the flat grammar has to do it here.
               const { action: _action, ...envelope } = args as Record<string, unknown>;
-              validateQuery(envelope as unknown as StoreQuery);
-
-              if (cursor !== undefined) {
-                page = decodeCursor(cursor);
-                validateQuery({
-                  ...(page.where !== undefined ? { where: page.where } : {}),
-                  ...(page.sort  !== undefined ? { sort:  page.sort  } : {}),
-                  ...(page.limit !== undefined ? { limit: page.limit } : {}),
-                });
-              } else {
-                const q: StoreQuery = {
-                  ...(where !== undefined ? { where: lowerSynthOperands(where) } : {}),
-                  ...(sort  !== undefined ? { sort  } : {}),
-                  ...(limit !== undefined ? { limit } : {}),
-                };
-                validateQuery(q);
-                page = {
-                  offset: 0,
-                  ...(q.where !== undefined ? { where: q.where } : {}),
-                  ...(q.sort  !== undefined ? { sort:  q.sort  } : {}),
-                  ...(q.limit !== undefined ? { limit: q.limit } : {}),
-                };
-              }
+              page = resolvePage(envelope as unknown as StoreQuery);
+              if (cursor === undefined && where !== undefined) page = { ...page, where: lowerSynthOperands(where) };
             } catch (e) {
-              if (e instanceof StoreQueryError) { yield { type: 'error', message: `${e.message} (at ${e.pointer})` }; return; }
+              if (isStoreQueryError(e)) { yield { type: 'error', message: `${e.message} (at ${e.pointer})` }; return; }
               throw e;
             }
 
@@ -365,8 +362,39 @@ function makeSessionActionTool(store: Store<Session>, env: SessionToolEnv): Tool
             // Read up to what this call returns, not to whatever is there when the write lands: it waits for
             // a running turn, whose reply nobody has been shown. Not awaited — the reader has its answer, and
             // a mark that cannot land leaves the session unread, which is the truth.
-            if (markRead === true && !isSubAgent()) void editFields(sessionId, readTo(lastActivityAt(session)));
+            // A session already read this far is asked nothing: a write re-lists every session in every open
+            // page, and even finding out there is none to make would read this one from the store twice more.
+            const mark = readTo(lastActivityAt(session));
+            if (markRead === true && mark(session) !== undefined && !isSubAgent()) void editFields(sessionId, mark, session);
             yield { type: 'result', value: session };
+            return;
+          }
+
+          case 'messages': {
+            const { sessionId, messageIds, traceId } = args as Extract<SessionInput, { action: 'messages' }>;
+            if (!sessionId) { yield { type: 'error', message: 'action "messages" requires "sessionId".' }; return; }
+            if ((messageIds === undefined) === (traceId === undefined)) { yield { type: 'error', message: 'action "messages" takes "messageIds" or "traceId", one of them.' }; return; }
+            if (messageIds !== undefined && !Array.isArray(messageIds)) { yield { type: 'error', message: '"messageIds" must be an array of message ids.' }; return; }
+            const session = await store.get(sessionId);
+            if (!session) { yield { type: 'error', message: `Session "${sessionId}" not found.` }; return; }
+            const ids = new Set(messageIds);
+            const messages = session.messages.flatMap((message, index) =>
+              (traceId !== undefined ? message.traceId === traceId : ids.has(message.id)) ? [{ index, message }] : []);
+            yield { type: 'result', value: { id: sessionId, messages } };
+            return;
+          }
+
+          case 'mark_read': {
+            const { sessionId } = args as Extract<SessionInput, { action: 'mark_read' }>;
+            if (!sessionId) { yield { type: 'error', message: 'action "mark_read" requires "sessionId".' }; return; }
+            if (isSubAgent()) { yield { type: 'error', message: JOB_CANNOT_EDIT }; return; }
+            const session = await store.get(sessionId);
+            if (!session) { yield { type: 'error', message: `Session "${sessionId}" not found.` }; return; }
+            // As for `get`: read to what is there now, whatever a turn it waits for goes on to add.
+            const mark    = readTo(lastActivityAt(session));
+            const outcome = mark(session) === undefined ? {} : await editFields(sessionId, mark, session);
+            if (typeof outcome === 'string') { yield { type: 'error', message: outcome }; return; }
+            yield { type: 'result', value: { id: sessionId, ...outcome } };
             return;
           }
 

@@ -1,5 +1,11 @@
 # @matatbread/matbot-web-principal-user
 
+## 1.0.0
+
+### Patch Changes
+
+- @matatbread/matbot-plugin-api@1.0.0
+
 ## 0.4.7
 
 ### Patch Changes

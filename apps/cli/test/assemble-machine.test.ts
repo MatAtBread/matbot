@@ -3,14 +3,15 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { assembleMachine, ProviderRegistryImpl, installUsageCarrier } from '@matatbread/matbot-core';
+import { quiesced, onContextQuiesce } from '../../../core/src/machine/context-switch.js';
+import { defaultGate } from '../../../core/src/default-gate/index.js';
 import {
-  assembleMachine, ProviderRegistryImpl, installPrincipalCarrier, createConstantPrincipalCarrier, quiesced, createSession,
-  installUsageCarrier, onContextQuiesce, RegistryChangeKind,
-} from '@matatbread/matbot-core';
-import type { Vault, KnowledgeIndex, CompletionEvent, ProviderAdapter, MatbotPlugin } from '@matatbread/matbot-core';
-import { createAlsUsageCarrier } from '@matatbread/matbot-host-node';
-import { defaultGate } from '@matatbread/matbot-core';
-import { MemoryFileStore } from '@matatbread/matbot-core/storage-base';
+  createSession, installPrincipalCarrier, createConstantPrincipalCarrier, RegistryChangeKind, type Vault,
+  type KnowledgeIndex, type CompletionEvent, type ProviderAdapter, type MatbotPlugin,
+} from '@matatbread/matbot-plugin-api';
+import { createAlsUsageCarrier } from '../../../host-node/src/usage-als.js';
+import { MemoryFileStore } from '@matatbread/matbot-plugin-api/storage-base';
 import { FilesystemStorageBackend } from '@matatbread/matbot-storage-filesystem';
 
 // Both hosts now stand their machine up through `assembleMachine`, so what used to be two hand-kept
@@ -66,8 +67,7 @@ test('a StorageBackend swap lands at the edge, and unregistering reverts to the 
 
 test('core supplies the query a file store leaves out, from its listing; a store\'s own query is its answer', async t => {
   const { services, other } = await machine(t);
-  const files = services.files;
-  assert.ok(files);
+  const files = services.FileStore;
   await files.put('a.txt', 'text/plain', bytes('a'), { namespace: 'workspace' });
   await files.put(undefined, 'image/png', bytes('png'), { namespace: 'session-media', sessionId: 's1', originalName: 'cat.png' });
   await files.put(undefined, 'image/jpeg', bytes('jpg'), { namespace: 'session-media', sessionId: 's2' });
@@ -89,10 +89,9 @@ test('core supplies the query a file store leaves out, from its listing; a store
 });
 
 // `FileStore` is derived: it names the file area of the backend in force, and changes only with it.
-test('FileStore is the backend\'s file area: the same object as files, following a swap, and held by the backend\'s holder', async t => {
+test('FileStore is the backend\'s file area, following a swap, and held by the backend\'s holder', async t => {
   const { services, other } = await machine(t);
   const files = services.FileStore;
-  assert.equal(files, services.files, 'one object under both names');
   await files.put('a.txt', 'text/plain', bytes('boot'), { namespace: 'workspace' });
   assert.equal((await files.query({})).total, 1, 'with what core supplies');
 
@@ -108,10 +107,11 @@ test('FileStore is the backend\'s file area: the same object as files, following
 
 test('FileStore is not registered on its own', async t => {
   const { services } = await machine(t);
+  const before = services.FileStore;
   // @ts-expect-error — a derived key is not a RegistrableKey
   const refused = services.register('FileStore', new MemoryFileStore());
   await assert.rejects(refused, /follows StorageBackend/);
-  assert.equal(services.FileStore, services.files, 'and nothing changed');
+  assert.equal(services.FileStore, before, 'and nothing changed');
 });
 
 test('a swap-member is capture-safe and reverts to its boot impl', async t => {
@@ -213,7 +213,7 @@ test('a provider\'s secrets resolve through the host\'s resolver when it supplie
   const seen: string[] = [];
   const { services } = await machine(t, { resolveSecret: async ref => { seen.push(ref); return 'asked'; } });
   services.providers.register({ name: 'p', module: 'no-such-adapter', model: 'm', credentials: { apiKey: '${KEY}' } });
-  await assert.rejects(services.complete({ provider: 'p', messages: [] }), /is configured, but its adapter "no-such-adapter" could not be loaded/);
+  await assert.rejects(services.singleTurn({ provider: 'p', prompt: 'hi' }), /is configured, but its adapter "no-such-adapter" could not be loaded/);
   assert.deepEqual(seen, ['${KEY}']);
 });
 

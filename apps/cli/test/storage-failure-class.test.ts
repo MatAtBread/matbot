@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { spawn } from 'node:child_process';
-import { failureOf } from '@matatbread/matbot-core';
+import { failureOf } from '@matatbread/matbot-plugin-api';
 import { SQLiteStorageBackend } from '../../../plugins/storage/sqlite/src/backend.ts';
 
 // A store says whether its failure is worth trying again, because only it can tell: another connection

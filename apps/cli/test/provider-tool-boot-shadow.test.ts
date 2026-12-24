@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { unloadPlugin, type Tool } from '@matatbread/matbot-core';
+import { unloadPlugin } from '../../../core/src/registry.js';
+import type { Tool } from '@matatbread/matbot-plugin-api';
 import { bootWith, FAKE_ADAPTER } from './fixtures/provider-boot.ts';
 
 type Seen = { shadowCaptured?: Tool | null };

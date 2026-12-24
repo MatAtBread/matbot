@@ -1,6 +1,7 @@
-import type { MatbotPlugin, MatbotPluginSpec, MatbotMachine, PluginSource, Runtime } from './plugin.js';
-import type { PromptFn } from './types.js';
-import { CURRENT_RUNTIME, incompatibleRuntimeError, notAPluginError } from '@matatbread/matbot-plugin-api';
+import {
+  type MatbotPlugin, type MatbotPluginSpec, type MatbotMachine, type PluginSource, type Runtime, type PromptFn,
+  CURRENT_RUNTIME, UNDECLARED_PLUGIN, incompatibleRuntimeError, notAPluginError,
+} from '@matatbread/matbot-plugin-api';
 import { registerPlugin, setupPlugin, unloadPlugin, recordFailedPlugin, clearFailedPlugin, announcePluginLoaded } from './registry.js';
 
 
@@ -8,7 +9,7 @@ import { registerPlugin, setupPlugin, unloadPlugin, recordFailedPlugin, clearFai
  * Query-param marker appended to a plugin entry URL when `bustCache` is set.
  *
  * Core only *marks* the entry; it does not propagate. Interpretation is the job
- * of an optional node-side module-customization hook (see apps/cli/ts-hooks.js),
+ * of an optional node-side module-customization hook (see host-node's freshness-hooks.js),
  * which reads this marker off `context.parentURL` and re-stamps the plugin's
  * first-party imports so the whole subtree re-evaluates — "fresh all the way
  * down". Where no such hook is installed (browser builds; node without the hook)
@@ -23,6 +24,8 @@ const FRESH_PARAM = 'mbfresh';
 // Monotonic tie-breaker: two reloads inside the same millisecond would otherwise
 // produce the same stamp and re-hit the cache.
 let freshSeq = 0;
+// Entries this process has imported, unstamped: what `bustCache: 'reimported'` re-evaluates.
+const importedEntries = new Set<string>();
 
 /**
  * One entry to load, for a host that has already done its own resolution — the object form of a plain
@@ -39,6 +42,7 @@ export interface LoadRequest {
   version?:    string;
   runtimes?:   readonly Runtime[];
   notes?:      readonly string[];
+  toolContracts?: MatbotPlugin['toolContracts'];
 }
 
 /**
@@ -76,7 +80,7 @@ export interface LoadRequest {
  *   - `version` — the package.json `version`, when the host has already read it. Same reason as
  *     `name`: `resolver.version(spec)` starts from `spec`, which for a bare name, a URL or a
  *     version range locates no manifest at all.
- *   - `runtimes` — the package.json `matbotRuntime`, when the host has already read it; used
+ *   - `runtimes` — the runtimes its package.json declares (`runtimesOf`), when the host has already read it; used
  *     for the pre-import gate in place of `resolver.runtimes(spec)`.
  *   - `notes` — what the host noticed while resolving that would explain a failure but does not
  *     itself cause one: a dependency it could not satisfy, an import shape it cannot fetch, a fetch
@@ -85,12 +89,14 @@ export interface LoadRequest {
  *     arrives as ERR_MODULE_NOT_FOUND naming a file) — and dropped entirely if the plugin loads,
  *     since a host cannot tell an unused declaration from a fatal one.
  *
- * @param bustCache When true, the URL imported for each specifier gets a unique
+ * @param bustCache `'reimported'` stamps only an entry this process has imported before — a load after
+ *   an unload, which is a reload — and imports any other as it is, so a first load shares its module with
+ *   whatever imported it already and a cached remote plugin is not re-evaluated for nothing. When true, the URL imported for each specifier gets a unique
  *   `${FRESH_PARAM}` query stamp appended before importing — either a host-pre-resolved
  *   `file:` `importSpec` stamped in place, or, absent one, the bare `spec` resolved via
  *   `import.meta.resolve` and then stamped. This forces the JS engine to bypass its module
  *   cache and re-evaluate the entry from disk. With the companion node resolve hook installed
- *   (apps/cli/ts-hooks.js) the stamp propagates to the plugin's first-party imports too, so the
+ *   (host-node's freshness-hooks.js) the stamp propagates to the plugin's first-party imports too, so the
  *   entire subtree re-evaluates — necessary when reloading a plugin whose code, or whose own
  *   modules' code, changed since startup. When resolution is needed but `import.meta.resolve`
  *   is unavailable (or throws), it falls back to the original specifier — re-importing the
@@ -101,8 +107,8 @@ export interface LoadRequest {
  *   interactively. Omitted by non-interactive hosts, in which case collisions overwrite
  *   silently (the historical default).
  * @param onLoadError What to do when an entry cannot become a plugin — an incompatible
- *   `matbotRuntime`, an import that rejects, or a module that is not plugin-shaped (no `plugin`
- *   export, no `apiVersion`, a non-function lifecycle member). `'skip'` (default, the startup
+ *   runtime, an import that rejects, a module that is not plugin-shaped (no `plugin`
+ *   export, no `apiVersion`, a non-function lifecycle member), another API major, or a `setup()` that throws. `'skip'` (default, the startup
  *   batch) warns and moves on — one mis-targeted or non-plugin entry in the config must not abort
  *   the process, or, under a supervisor that restarts on exit (systemd `Restart=always`), a single
  *   bad `matbot.yaml` line becomes an unbreakable crash loop fixable only by hand-editing the
@@ -113,7 +119,7 @@ export interface LoadRequest {
 export async function loadPlugins(
   specifiers: readonly (string | LoadRequest)[],
   services:   MatbotMachine,
-  bustCache = false,
+  bustCache: boolean | 'reimported' = false,
   prompt?:    PromptFn,
   onLoadError: 'skip' | 'throw' = 'skip',
 ): Promise<MatbotPlugin[]> {
@@ -127,13 +133,13 @@ export async function loadPlugins(
     const notes = notesBySpec.get(spec);
     return notes === undefined ? reason : `${reason}\nNoted while resolving it:\n${notes.map(n => `  - ${n}`).join('\n')}`;
   };
-  if (bustCache) {
+  if (bustCache === true) {
     console.debug(
       `[matbot] cache-bust requested for ${specifiers.length} plugin(s); the entry is re-evaluated, ` +
       `and its first-party imports too IF the node resolve hook is installed (else only the entry).`,
     );
   }
-  // Declarative pre-import gate. `matbotRuntime` is what makes a package a plugin, and a plugin whose
+  // Declarative pre-import gate. Its keywords are what make a package a plugin, and a plugin whose
   // declaration excludes this host is skipped *before* import() — its (possibly platform-specific)
   // top-level code never evaluates here, which is both the quick path and the only safe one for, e.g.,
   // a node-only plugin reached from a browser. A package that declares none is not a plugin, and is
@@ -177,9 +183,10 @@ export async function loadPlugins(
   };
 
 
-  const toLoad: { spec: string; importSpec: string; resolvedUrl: string; name?: string; version?: string; runtimes?: readonly Runtime[] }[] = [];
+  const toLoad: { spec: string; importSpec: string; resolvedUrl: string; name?: string; version?: string; runtimes?: readonly Runtime[];
+                  toolContracts?: MatbotPlugin['toolContracts'] }[] = [];
   for (let i = 0; i < reqs.length; i++) {
-    const { spec, importSpec, name, version } = reqs[i]!;
+    const { spec, importSpec, name, version, toolContracts } = reqs[i]!;
     const answer = declared[i];
     if (answer !== undefined && 'missing' in answer) {
       const reason = answer.missing instanceof Error ? answer.missing.message : String(answer.missing);
@@ -188,25 +195,24 @@ export async function loadPlugins(
     }
     const runtimes = answer;
     if ((runtimes === undefined || runtimes.length === 0) && (canDeclare || reqs[i]!.runtimes !== undefined)) {
-      const reason = `its package.json declares no "matbotRuntime", so it is not a matbot plugin. A plugin `
-        + `declares the runtimes it supports, e.g. "matbotRuntime": ["node", "browser"].`;
-      if (onLoadError === 'throw') throw notAPluginError(spec, `Cannot load "${spec}": ${reason}`);
-      console.warn(`[matbot] Skipping "${spec}": ${reason}`);
-      recordFailedPlugin({ specifier: spec, error: reason, ...(name !== undefined ? { name } : {}) });
+      if (onLoadError === 'throw') throw notAPluginError(spec, `Cannot load "${spec}": ${UNDECLARED_PLUGIN}`);
+      console.warn(`[matbot] Skipping "${spec}": ${UNDECLARED_PLUGIN}`);
+      recordFailedPlugin({ specifier: spec, error: UNDECLARED_PLUGIN, ...(name !== undefined ? { name } : {}) });
       continue;
     }
     if (runtimes !== undefined && !runtimes.includes(CURRENT_RUNTIME)) {
       if (onLoadError === 'throw') {
         throw incompatibleRuntimeError(spec, runtimes, CURRENT_RUNTIME);
       }
-      const reason = `declares matbotRuntime [${runtimes.join(', ')}], host runtime is "${CURRENT_RUNTIME}".`;
+      const reason = `runs on [${runtimes.join(', ')}], host runtime is "${CURRENT_RUNTIME}".`;
       console.warn(`[matbot] Skipping plugin "${spec}": ${reason}`);
       recordFailedPlugin({ specifier: spec, error: reason, ...(name !== undefined ? { name } : {}) });
       continue;
     }
     toLoad.push({
       spec,
-      importSpec: freshImportSpec(spec, importSpec, bustCache),
+      importSpec: freshImportSpec(spec, importSpec,
+        bustCache === 'reimported' ? importedEntries.has(importSpec ?? spec) : bustCache),
       // The resolved location WITHOUT the reload cache-bust stamp — a stable `file:`/bare URL a
       // consumer can map back to source (e.g. skills_compiler building a types program over the
       // live plugin set). Falls back to the bare spec when the host pre-resolved nothing.
@@ -214,6 +220,7 @@ export async function loadPlugins(
       ...(name     !== undefined ? { name }     : {}),
       ...(version  !== undefined ? { version }  : {}),
       ...(runtimes !== undefined ? { runtimes } : {}),
+      ...(toolContracts !== undefined ? { toolContracts } : {}),
     });
   }
 
@@ -221,6 +228,9 @@ export async function loadPlugins(
   const results = await Promise.allSettled(
     toLoad.map(({ importSpec }) => import(/* @vite-ignore */ importSpec) as Promise<Record<string, unknown>>),
   );
+
+  // A failed one too: a module that threw while evaluating stays failed until imported fresh.
+  for (const { resolvedUrl } of toLoad) importedEntries.add(resolvedUrl);
 
   const loaded: MatbotPlugin[] = [];
 
@@ -230,8 +240,9 @@ export async function loadPlugins(
 
     if (result.status === 'rejected') {
       const reason = result.reason instanceof Error ? result.reason.message : String(result.reason);
-      if (CURRENT_RUNTIME === 'browser') {
-        // Browser: warn and skip — browser environments have no node_modules fallback.
+      if (CURRENT_RUNTIME === 'browser' && onLoadError === 'skip') {
+        // Browser: warn and skip — browser environments have no node_modules fallback. A load the user
+        // asked for throws with its reason, as on node, rather than surfacing as no plugin at all.
         console.warn(`[matbot] Could not load plugin "${spec}" (browser: use a URL path or configure an import map): ${reason}`);
         recordFailedPlugin({ specifier: spec, error: reason });
         continue;
@@ -246,7 +257,7 @@ export async function loadPlugins(
 
     // Shape verification: a loaded module is a matbot plugin only if it exports a `plugin` object
     // carrying `apiVersion`, and any lifecycle members it declares are functions. This is the
-    // post-import half of the install guard (the pre-import half is the package.json matbotRuntime
+    // post-import half of the install guard (the pre-import half is the package.json keywords
     // check) — it is what stops an arbitrary fetched/installed module from being treated as a plugin.
     if (spec_obj === undefined || typeof spec_obj !== 'object') {
       failLoad(spec,
@@ -277,6 +288,7 @@ export async function loadPlugins(
     const name     = toLoad[i]!.name ?? (services.resolver !== undefined ? await services.resolver.identify(spec) : defaultIdentify(spec));
     const source   = sourceOf(spec);
     const runtimes = toLoad[i]!.runtimes;
+    const toolContracts = toLoad[i]!.toolContracts;
     // Like `name`: the host's own reading wins, because it read the package.json it actually
     // imported. `resolver.version(spec)` cannot — `spec` may be a bare name, a URL or a version
     // range, none of which locate a manifest, so a plugin configured by name reported no version.
@@ -290,6 +302,7 @@ export async function loadPlugins(
       ...(source   !== undefined ? { source }                 : {}),
       ...(runtimes !== undefined ? { matbotRuntime: runtimes } : {}),
       ...(version  !== undefined ? { version }                 : {}),
+      ...(toolContracts !== undefined ? { toolContracts } : {}),
     };
 
     // registered gates the rollback: only an attempt that *itself* registered the
@@ -310,9 +323,9 @@ export async function loadPlugins(
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);
       console.error(`[matbot] Ignoring plugin "${plugin.name}" from "${spec}" due to an error:`, reason);
-      // Graceful but not silent: record the setup failure (skip mode — the boot batch) so the `plugin`
-      // tool and web UI can show it. Explicit single loads (`onLoadError: 'throw'`) surface the error to
-      // the caller directly, so they are not added to the persistent failed list.
+      // Graceful but not silent: record the failure (skip mode — the boot batch) so the `plugin` tool and
+      // web UI can show it. An explicit single load rethrows it below, and its caller records it if the
+      // plugin stays configured.
       if (onLoadError === 'skip') recordFailedPlugin({ specifier: spec, name: plugin.name, error: withNotes(spec, reason) });
       // Roll back partial registration so a failed load leaves no ghost state. setupPlugin
       // can throw after the plugin is already in the registry with some of its tools / hooks /
@@ -330,6 +343,11 @@ export async function loadPlugins(
             cleanupErr instanceof Error ? cleanupErr.message : cleanupErr,
           );
         }
+      }
+      if (onLoadError === 'throw') {
+        // The error itself, not a wrapper: a caller recognises it by its type (a missing secret, say).
+        if (err instanceof Error) err.message = withNotes(spec, reason);
+        throw err;
       }
     }
   }
@@ -367,7 +385,7 @@ function defaultIdentify(spec: string): string {
  * Pick the URL to actually import, honouring a host-pre-resolved `importSpec` while still
  * applying the cache-bust stamp when requested.
  *
- * The host (apps/cli's resolvePluginSpecifiers) is the *only* place that can resolve a config
+ * The host (its `acquire`: host-node's `createAcquirer` for the CLI) is the *only* place that can resolve a config
  * specifier (`./plugins/…`, a bare name, a remote URL) to an absolute file: URL — it reads the
  * package.json `exports`, materialises remotes into `.plugins/`, and resolves through node_modules.
  * So when an `importSpec` is supplied we must keep it (re-resolving the bare `spec` here against

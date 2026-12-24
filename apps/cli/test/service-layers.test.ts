@@ -3,13 +3,14 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { assembleMachine, ProviderRegistryImpl, installUsageCarrier, loadPlugins } from '@matatbread/matbot-core';
+import { unloadPlugin } from '../../../core/src/registry.js';
+import { quiesced } from '../../../core/src/machine/context-switch.js';
+import { defaultGate } from '../../../core/src/default-gate/index.js';
 import {
-  assembleMachine, ProviderRegistryImpl, installPrincipalCarrier, createConstantPrincipalCarrier, installUsageCarrier,
-  loadPlugins, unloadPlugin, quiesced,
-} from '@matatbread/matbot-core';
-import type { Vault, MatbotMachine, StorageBackend } from '@matatbread/matbot-core';
-import { createAlsUsageCarrier } from '@matatbread/matbot-host-node';
-import { defaultGate } from '@matatbread/matbot-core';
+  installPrincipalCarrier, createConstantPrincipalCarrier, type Vault, type MatbotMachine, type StorageBackend,
+} from '@matatbread/matbot-plugin-api';
+import { createAlsUsageCarrier } from '../../../host-node/src/usage-als.js';
 import { FilesystemStorageBackend } from '@matatbread/matbot-storage-filesystem';
 import type { Layer } from './fixtures/stacks-service.ts';
 
@@ -101,7 +102,7 @@ test('unloading a displaced storage plugin leaves the live backend alone', async
   const run = ++seq;
   const spec = (as: string, backend: StorageBackend) => {
     (globalThis as Record<string, unknown>)[`__backend_${as}_${run}`] = backend;
-    return `data:text/javascript,export const plugin = { apiVersion: '0.1', async setup(s) { await s.register('StorageBackend', globalThis['__backend_${as}_${run}']); } };`;
+    return `data:text/javascript,export const plugin = { apiVersion: '1.0', async setup(s) { await s.register('StorageBackend', globalThis['__backend_${as}_${run}']); } };`;
   };
   const loaded = await loadPlugins([
     { spec: spec('first', first), name: `store-first-${run}` },

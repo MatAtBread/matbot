@@ -9,7 +9,7 @@ const key = new URL(import.meta.url).searchParams.get('key') ?? 'ExampleService'
 export interface Layer { as: string; previous: Layer | undefined }
 
 export const plugin: MatbotPluginSpec = {
-  apiVersion: '0.1',
+  apiVersion: '1.0',
   async setup(services) {
     const previous = (services as unknown as Record<string, Layer | undefined>)[key];
     await services.register(key as never, { as, previous } as never);

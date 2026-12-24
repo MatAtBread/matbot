@@ -1,9 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 // Values through core, which re-exports them: apps/cli deliberately has no direct plugin-api dependency.
-import { readOnlyError, runAs, installPrincipalCarrier } from '@matatbread/matbot-core';
-import type { Session, Store, ToolContext } from '@matatbread/matbot-plugin-api';
-import { createAlsPrincipalCarrier } from '@matatbread/matbot-host-node';
+import {
+  readOnlyError, runAs, installPrincipalCarrier, type Session, type Store, type ToolContext,
+} from '@matatbread/matbot-plugin-api';
+import { createAlsPrincipalCarrier } from '../../../host-node/src/principal-als.js';
 import { makeCompactSessionsTool } from '../../../plugins/edit-session/src/compact-sessions.ts';
 
 // `compact_sessions` sweeps the WHOLE session store, and a store partitioned by profile holds sessions

@@ -1,7 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { loadPlugins, unloadPlugin, teardownPlugins, getRegisteredServiceKeys, unifyServices } from '@matatbread/matbot-core';
-import type { MatbotMachine } from '@matatbread/matbot-core';
+import { loadPlugins, teardownPlugins } from '@matatbread/matbot-core';
+import { unloadPlugin, getRegisteredServiceKeys } from '../../../core/src/registry.js';
+import { unifyServices } from '../../../core/src/machine/host-machine.js';
+import type { MatbotMachine } from '@matatbread/matbot-plugin-api';
 import { state } from './fixtures/registers-service.ts';
 import { log } from './fixtures/teardown-log.ts';
 
@@ -27,8 +29,7 @@ function machine(refuse?: string): { services: MatbotMachine; registry: Record<s
     register:     async (k: string, v: unknown) => { if (k === refuse) throw new Error(`refused ${k}`); registry[k] = v; },
     unregister:   (k: string) => { delete registry[k]; },
     registerFrontend: () => {},
-    get: (k: string) => registry[k],
-  } as unknown as MatbotMachine);
+  } as unknown as MatbotMachine, k => registry[k]);
   return { services, registry };
 }
 

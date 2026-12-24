@@ -1,4 +1,5 @@
 import { PLUGIN_API_VERSION, isReadOnlyError, renderToolCheck as renderCheck } from '@matatbread/matbot-plugin-api';
+import { describeFunctions } from './panel.js';
 import type {
   JSONSchema, MatbotMachine, MatbotPluginSpec, MessageContent, Session, Store,
   Tool, ToolContext, ToolEvent, ToolContract, ToolResultOf, ToolCheckOptions, ToolCheckReport,
@@ -8,7 +9,6 @@ import { DEFINITION_INVALID, DefinitionError, parseSignature, paramsSchema, unwr
 import { parsePackage, buildPackageFn, exportFn, type ParsedPackage } from './package.js';
 import { MARKER_CREATOR, sessionFunctions, turnContracts, sessionTypes, shadowMessage, type SessionFunctionMarker, type SessionFunctionRecord, type SessionFunctionRow } from './session.js';
 import { Grants, carriedNote, sessionGrants } from './grants.js';
-import { definitionsOf, migrateGrants } from './migrate.js';
 
 const PLUGIN_NAME       = 'function-tools';
 const NAMESPACE         = 'functions';
@@ -1215,6 +1215,7 @@ function functionTool(machine: MatbotMachine, store: FunctionStore, packages: Pa
 export function createFunctionToolsPlugin(): MatbotPluginSpec {
   let store:     FunctionStore | undefined;
   let packages:  PackageStore | undefined;
+  let withdrawPanel: (() => void) | undefined;
   return {
     apiVersion: PLUGIN_API_VERSION,
     manifest: { description: 'Author and run TypeScript functions that compose registered tools (`tool_function`: execute/define/package/check/list/types/remove).' },
@@ -1222,8 +1223,6 @@ export function createFunctionToolsPlugin(): MatbotPluginSpec {
     async setup(services) {
       const functionDocs = services.createStore<FunctionDoc>(NAMESPACE);
       const packageDocs  = services.createStore<PackageDoc>(PACKAGE_NAMESPACE);
-      await migrateGrants(services, services.settings(), async () =>
-        definitionsOf((await functionDocs.query({ immutable: true })).items, (await packageDocs.query({ immutable: true })).items));
       const grants = new Grants(services);
       const fns = new FunctionStore(services, functionDocs, grants);
       store = fns;
@@ -1238,6 +1237,7 @@ export function createFunctionToolsPlugin(): MatbotPluginSpec {
       services.mounted.observe({ key: 'StorageBackend' }, () => void fns.reload().then(() => pkgs.reload()));
       services.tools.register(functionTool(services, fns, pkgs, sessionFns));
       services.systemContext.register(() => MULTI_STAGE_ADVICE);
+      withdrawPanel = describeFunctions(services);
       // Session functions reach a turn only through here: never registered, offered by the runner each
       // round from the session's own markers. A name a global tool has taken since is withheld, and the
       // model is told why, since it may not have caused the clash and cannot see it any other way.
@@ -1255,7 +1255,7 @@ export function createFunctionToolsPlugin(): MatbotPluginSpec {
       });
     },
 
-    async teardown() { store?.removeAll(); packages?.removeAll(); },
+    async teardown() { store?.removeAll(); packages?.removeAll(); withdrawPanel?.(); withdrawPanel = undefined; },
   };
 }
 

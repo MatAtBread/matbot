@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { loadPlugins, unloadPlugin } from '@matatbread/matbot-core';
-import type { PromptFn } from '@matatbread/matbot-core';
+import { loadPlugins } from '@matatbread/matbot-core';
+import { unloadPlugin } from '../../../core/src/registry.js';
+import type { PromptFn } from '@matatbread/matbot-plugin-api';
 import { collider, machine } from './fixtures/collision-harness.ts';
 
 // The other end of the same fire-and-forget window: setup() has already returned by the time a slow

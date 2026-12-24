@@ -25,6 +25,7 @@ test('a function body is checked against the real tool types where the project h
   try {
     let index: ToolTypeIndex | undefined;
     const machine = {
+      plugins: () => [],
       projectDir,
       Notifier: { consume: () => {}, notify: () => {}, subscribe: () => (async function* () {})() },
       tools: { list: () => [greet], resolve: (n: string) => (n === 'greet' ? greet : null), register() {}, remove() {}, removeByPlugin() {} },

@@ -1,13 +1,13 @@
 {
   "name": "@matatbread/matbot-core",
-  "version": "0.6.2",
+  "version": "1.0.0",
   "engines": {
     "node": ">=24.0.0"
   },
   "files": [
     "src"
   ],
-  "description": "matbot core runtime: agentic loop, hook dispatch, plugin loader, boot assembly, security and the default permission policy, and knowledge. Exposes ./providers-base and ./storage-base for plugin authors.",
+  "description": "matbot core runtime: agentic loop, hook dispatch, plugin loader, boot assembly, security and the default permission policy, and knowledge.",
   "keywords": [
     "matbot",
     "matbot-core",
@@ -18,9 +18,7 @@
   "license": "Apache-2.0",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts",
-    "./providers-base": "./src/providers-base/index.ts",
-    "./storage-base": "./src/storage-base/index.ts"
+    ".": "./src/index.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

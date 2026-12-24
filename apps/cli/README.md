@@ -9,15 +9,18 @@ stripping; no build step).
 
 ## Install
 
-matbot is a CLI plus a set of optional plugins you install alongside it, so install it **into
-a project**, not globally — that way the CLI and its plugins share one `node_modules` and
-resolve to a single core:
-
 ```sh
-mkdir my-matbot && cd my-matbot
-npm i @matatbread/matbot-cli   # creates a minimal package.json + node_modules
-npx matbot
+npx @matatbread/matbot-cli          # run it without installing
+# or
+npm i -g @matatbread/matbot-cli     # install the `matbot` command
+matbot
 ```
+
+matbot keeps its configuration and data in the directory you run it in. The `plugin` tool installs an
+npm plugin into that directory, creating a minimal `package.json` there if it has none. Such a plugin has
+its own copy of `plugin-api`; matbot uses the CLI's instead, and reports the other at each start if it is newer
+or of another major version. To keep one version, install the CLI into
+the project (`npm i @matatbread/matbot-cli`) and run `npx matbot`.
 
 No config file is needed — on first run matbot walks you through setting up a provider. After
 that, add capabilities with the built-in `plugin` tool (each is its own npm package):
@@ -29,18 +32,16 @@ you: add a tool for running shell commands
 
 ## Usage
 
-With a local install, invoke the bin via `npx`:
-
 ```sh
-npx matbot                   # interactive REPL (ephemeral session)
-npx matbot "What is 2 + 2?"  # single turn, then exit
-npx matbot --session create  # new persistent session
-npx matbot start             # headless server mode (waits for a frontend plugin)
-npx matbot --help            # full option list
+matbot                   # interactive REPL (ephemeral session)
+matbot "What is 2 + 2?"  # single turn, then exit
+matbot --session create  # new persistent session
+matbot start             # headless server mode (waits for a frontend plugin)
+matbot --help            # full option list
 ```
 
-(A global install puts `matbot` on your `PATH` directly, but installing locally is
-recommended so the CLI and its plugins share one `node_modules`.)
+Without a global install, write `npx @matatbread/matbot-cli` for `matbot`, or `npx matbot` with a
+project install.
 
 See the [main repository](https://github.com/MatAtBread/matbot) and
 [Getting Started](https://github.com/MatAtBread/matbot/blob/main/docs/GETTING-STARTED.md) for

@@ -4,8 +4,8 @@ import { fileURLToPath } from 'node:url';
 import { mkdtemp, mkdir, rm, writeFile, readFile, access, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { planProvision, applyProvision, discardProvision, isRegistryRange } from '../src/plugins/provision.js';
-import { hostOwnPackageDir } from '../src/plugins/remote-cache.js';
+import { planProvision, applyProvision, discardProvision, isRegistryRange } from '../../../host-node/src/fetch/provision.js';
+import { hostOwnPackageDir } from '../../../host-node/src/fetch/remote-cache.js';
 import { spawn } from 'node:child_process';
 import { npm } from './fixtures/npm.ts';
 

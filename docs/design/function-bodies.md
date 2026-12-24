@@ -1,6 +1,6 @@
 # Function bodies
 
-Moved unchanged from `CLAUDE.md`, which keeps the short form of these rules.
+What a function body written by the model may import and reach, and why each limit is drawn where it is. For configuring it, see [Getting started](../GETTING-STARTED.md#step-7-letting-the-model-write-code) and [SECURITY.md](../SECURITY.md#code-the-model-writes). [CLAUDE.md](../../CLAUDE.md) states these rules in short; this page explains them.
 
 ## Module access from a `tool_function`
 
@@ -362,9 +362,9 @@ A package is asked about once, by its name, for all its exports.
 It was a version digest first — `<name>@<digest>` of the compiled text, resolved through a lineage of
 permitted edits kept in function-tools' settings. That kept grants safe across edits without forgetting
 anything, but the subject was internal: it changed at every edit, nobody could type it, and
-`gate_action allow` had to be handed a hash. A digest-keyed grant stored before then carries over to the
-name only where it was filed under the version today's text resolves to (function-tools rewrites them once,
-at setup); any other version's is dropped, to be asked about again.
+`gate_action allow` had to be handed a hash. function-tools rewrote digest-keyed grants to the name once,
+at setup, until 1.0.0, which removed that migration: a store last written by 0.6.x is upgraded by running
+0.6.2 on it once.
 
 A SESSION function's grants are filed under `<name>#<session id>` (`sessionGrants`), so two conversations
 each defining a function of one name earn their own; promoting it to a global function or removing it

@@ -1,20 +1,18 @@
 {
   "name": "@matatbread/matbot-parallel-map-reduce",
-  "matbotRuntime": [
-    "node",
-    "browser"
-  ],
-  "version": "0.6.0",
+  "matbotDisposition": "optional",
+  "version": "1.0.0",
   "engines": {
     "node": ">=24.0.0"
   },
   "files": [
     "src"
   ],
-  "description": "Put one question to each item of a set as concurrent sub-agent turns, append each answer to the conversation, then ask it to combine them.",
+  "description": "Put one question to each item of a set as concurrent sub-agent turns, append each answer to the conversation, then have it combine them (`parallel_map_reduce`). keywords:matbot-plugin-node keywords:matbot-plugin-browser",
   "keywords": [
     "matbot",
-    "matbot-plugin",
+    "matbot-plugin-node",
+    "matbot-plugin-browser",
     "llm",
     "ai",
     "agent"

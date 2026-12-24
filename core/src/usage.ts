@@ -1,4 +1,4 @@
-import type { Message, TurnEntry, Usage, UsageRecord } from './types.js';
+import type { Message, TurnEntry, Usage, UsageRecord } from '@matatbread/matbot-plugin-api';
 
 /**
  * Fold one usage tally into a running total; optional fields are summed only when either side has them.

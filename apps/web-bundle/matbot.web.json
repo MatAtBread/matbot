@@ -9,6 +9,7 @@
   },
 
   "plugins": [
+    "plugins/tool-types-browser",
     "plugins/frontend/web"
   ],
 
@@ -35,7 +36,6 @@
     "plugins/json-validation",
     "plugins/tool-store",
     "plugins/function-tools",
-    "plugins/more-panels",
     "plugins/tool-router",
     "plugins/cognition",
     "plugins/provenance",

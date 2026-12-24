@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readOnlyError } from '@matatbread/matbot-core';
-import { executeQuery } from '@matatbread/matbot-core/storage-base';
-import type { MatbotMachine, Store, Tool, ToolEvent } from '@matatbread/matbot-core';
+import {
+  readOnlyError, type MatbotMachine, type Store, type Tool, type ToolEvent,
+} from '@matatbread/matbot-plugin-api';
+import { executeQuery } from '@matatbread/matbot-plugin-api/storage-base';
 import { defineStore, plugin } from '../../../plugins/tool-store/src/index.ts';
 
 // A plugin exposing its own store (`defineStore`, cognition's `remembered_facts`) registers its tool from
@@ -32,6 +33,8 @@ function host() {
   const refusals:   string[] = [];
   const machineOf = (name: string): MatbotMachine => ({
     self: { name },
+    mounted:  { observe: () => () => {} },
+    Notifier: { consume() {} },
     createStore: (ns: string) => { let s = stores.get(ns); if (!s) { s = memoryStore(); stores.set(ns, s); } return s; },
     tools: {
       register: (t: Tool) => { if (tools.has(t.name)) collisions.push(t.name); tools.set(t.name, { ...t, pluginName: name }); },

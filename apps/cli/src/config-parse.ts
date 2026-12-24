@@ -1,4 +1,4 @@
-import type { ModelParameters, Principal, ProviderConfig, ProviderEntry } from '@matatbread/matbot-core';
+import type { ModelParameters, Principal, ProviderConfig, ProviderEntry } from '@matatbread/matbot-plugin-api';
 import { parseYaml, type YamlMap, type YamlValue } from './yaml.js';
 
 export interface MatbotConfig {

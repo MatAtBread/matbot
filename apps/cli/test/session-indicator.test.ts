@@ -1,12 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createSessionRunner, createSession, installPrincipalCarrier, installUsageCarrier, runAs } from '@matatbread/matbot-core';
-import type {
-  Session, Store, Tool, ToolRegistry, ProviderAdapter, ProviderConfig, CompletionEvent, Message, Principal,
-  PromptFn, SessionRunner, ToolContext,
-} from '@matatbread/matbot-core';
+import { installUsageCarrier } from '@matatbread/matbot-core';
+import { createSessionRunner } from '../../../core/src/session-runner.js';
+import {
+  createSession, installPrincipalCarrier, runAs, type Session, type Store, type Tool, type ToolRegistry,
+  type ProviderAdapter, type ProviderConfig, type CompletionEvent, type Message, type Principal, type PromptFn,
+  type SessionRunner, type ToolContext,
+} from '@matatbread/matbot-plugin-api';
 import { isUnread, makeSessionTools, sessionIndicator, type SessionSummary } from '@matatbread/matbot-sessions';
-import { createAlsPrincipalCarrier, createAlsUsageCarrier } from '@matatbread/matbot-host-node';
+import { createAlsPrincipalCarrier } from '../../../host-node/src/principal-als.js';
+import { createAlsUsageCarrier } from '../../../host-node/src/usage-als.js';
 import { heldRunner } from './fixtures/held-runner.ts';
 
 installPrincipalCarrier(createAlsPrincipalCarrier());
@@ -128,6 +131,51 @@ test('a mark never moves read backwards', async () => {
   await settle();
   assert.equal(docs.get(session.id)!.readAt, at(9));
   assert.equal(docs.get(session.id)!.version, version, 'nothing to write, so nothing written');
+});
+
+test('opening a session already read to the end reads it once and writes nothing', async () => {
+  const session = { ...createSession(), createdAt: at(0), readAt: at(1), messages: [msg('u', 1)] };
+  const { store } = casStore(session);
+  let gets = 0, writes = 0;
+  const counted = {
+    ...store,
+    get: (id: string) => { gets++; return store.get(id); },
+    cas: (id: string, expected: string, next: Session) => { writes++; return store.cas(id, expected, next); },
+  } as Store<Session>;
+  const [tool] = makeSessionTools(counted, { run: () => undefined });
+  await call(tool!, { action: 'get', sessionId: session.id, markRead: true });
+  await settle();
+  assert.deepEqual({ gets, writes }, { gets: 1, writes: 0 });
+});
+
+test('mark_read marks without returning the session, reading it once more only to write', async () => {
+  const session = { ...createSession(), createdAt: at(0), readAt: at(0), messages: [msg('u', 1)] };
+  const { store, docs } = casStore(session);
+  let gets = 0;
+  const counted = { ...store, get: (id: string) => { gets++; return store.get(id); } } as Store<Session>;
+  const [tool] = makeSessionTools(counted, { run: () => undefined });
+  assert.deepEqual(await call(tool!, { action: 'mark_read', sessionId: session.id }), { id: session.id });
+  assert.equal(docs.get(session.id)!.readAt, at(1));
+  assert.equal(gets, 2);
+  const { version } = docs.get(session.id)!;
+  await call(tool!, { action: 'mark_read', sessionId: session.id });
+  assert.equal(docs.get(session.id)!.version, version, 'nothing to write, so nothing written');
+  assert.equal(gets, 3);
+  await assert.rejects(call(tool!, { action: 'mark_read', sessionId: 'nope' }), /not found/);
+});
+
+test('mark_read behind a running turn reads to what was there, not to the reply', async () => {
+  const session = { ...createSession(), createdAt: at(0), readAt: at(0), messages: [msg('u', 1)] };
+  const { store, docs } = casStore(session);
+  const { run, endTurn } = heldRunner(session.id);
+  const [tool] = makeSessionTools(store, { run: () => run });
+  assert.deepEqual(await call(tool!, { action: 'mark_read', sessionId: session.id }), { id: session.id, deferred: true });
+  await endTurn(() => {
+    const cur = docs.get(session.id)!;
+    docs.set(session.id, { ...cur, version: crypto.randomUUID(), messages: [...cur.messages, msg('reply', 5)] });
+  });
+  await settle();
+  assert.equal(docs.get(session.id)!.readAt, at(1));
 });
 
 test('the runner reports a session as prompting while a turn waits on an answer', { timeout: 15000 }, async () => {

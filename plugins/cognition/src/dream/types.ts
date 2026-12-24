@@ -281,7 +281,7 @@ export const DREAM_SKILL_KNOWN = '__known__';
  *   strongThreshold — minimum score to trigger a merge (default 0.75).
  *   weakThreshold   — minimum score to record as a weak match (default 0.5); below this, "none".
  *                      Must be <= strongThreshold or the pipeline will reject the settings.
- *   maxClusterSize  — cap on facts merged in one pass, including the primary (default 5).
+ *   maxClusterSize  — cap on facts merged into one skill in one pass (default 5).
  *   blocklist       — skill names never offered to the ranker (default ["Inner voice"].
  *                     Case-sensitive exact match on `SkillDoc.name`.
  *   weakDeferralMs  — how long a `weak`-routed fact is excluded from selection before it is

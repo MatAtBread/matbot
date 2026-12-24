@@ -6,10 +6,12 @@ import { join } from 'node:path';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { parseYaml } from '../src/yaml.js';
-import { applyProviderPatch, movedCredentialKeys, patchedFields, ProviderRegistryImpl, bindGate, refused, refusalMessage,
-         CONFIRM_YES, CONFIRM_NO } from '@matatbread/matbot-core';
-import { writeProviderBlock, createProviderTool } from '../src/plugins/tools/provider.js';
-import type { ProviderConfig, PromptFn, ToolContext, ToolEvent, FormField } from '@matatbread/matbot-plugin-api';
+import {
+  applyProviderPatch, movedCredentialKeys, patchedFields, bindGate, refused, refusalMessage, CONFIRM_YES, CONFIRM_NO,
+  type ProviderConfig, type PromptFn, type ToolContext, type ToolEvent, type FormField,
+} from '@matatbread/matbot-plugin-api';
+import { ProviderRegistryImpl, createProviderTool } from '@matatbread/matbot-core';
+import { writeProviderBlock, cliProviders } from '../src/plugins/cli-providers.js';
 
 const noKeys = { hasKey: (): boolean => false };
 
@@ -208,7 +210,7 @@ async function runUpdate(
   } as unknown as ToolContext;
 
   const events: ToolEvent<unknown>[] = [];
-  for await (const e of createProviderTool(file, providers).executor.execute(input, ctx)) events.push(e);
+  for await (const e of createProviderTool(cliProviders(file, providers)).executor.execute(input, ctx)) events.push(e);
   return { events, providers, prompts };
 }
 

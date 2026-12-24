@@ -1,19 +1,17 @@
 {
   "name": "@matatbread/matbot-storage-google-drive",
-  "matbotRuntime": [
-    "browser"
-  ],
-  "version": "0.6.1",
+  "matbotDisposition": "optional",
+  "version": "1.0.0",
   "engines": {
     "node": ">=24.0.0"
   },
   "files": [
     "src"
   ],
-  "description": "Google Drive storage backend: document stores and file blobs persisted to a folder in the user's Google Drive, authenticated in-browser via Google Identity Services.",
+  "description": "Google Drive StorageBackend: stores and file blobs in a folder of the user's Drive, authenticated in the page via Google Identity Services. keywords:matbot-plugin-browser",
   "keywords": [
     "matbot",
-    "matbot-plugin",
+    "matbot-plugin-browser",
     "matbot-storage",
     "llm",
     "ai",
@@ -36,12 +34,8 @@
   "publishConfig": {
     "access": "public"
   },
-  "dependencies": {
-    "@matatbread/matbot-browser": "workspace:^"
-  },
   "peerDependencies": {
-    "@matatbread/matbot-plugin-api": "workspace:^",
-    "@matatbread/matbot-core": "workspace:^"
+    "@matatbread/matbot-plugin-api": "workspace:^"
   },
   "devDependencies": {
     "typescript": "catalog:",

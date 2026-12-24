@@ -2,9 +2,9 @@ import type {
   MatbotPluginSpec, MatbotMachine, Tool, ToolContract, ToolResultOf, ToolContext, Store, Principal,
   AppendMessage, AppendResult, Session,
 } from '@matatbread/matbot-plugin-api';
+import { PLUGIN_API_VERSION, currentPrincipal, isReadOnlyError, runAs, tryCurrentPrincipal } from '@matatbread/matbot-plugin-api';
 // Brings the `TriggerFilter` augmentation of MatbotServices into this compilation; triggers is discovered, not owned.
 import type { TriggerFilter } from '@matatbread/matbot-triggers';
-import { PLUGIN_API_VERSION, currentPrincipal, isReadOnlyError, runAs, tryCurrentPrincipal } from '@matatbread/matbot-plugin-api';
 
 // The successor to `@matatbread/matbot-tool-background` (removed in 0.5.0), with one change of meaning: a job's reply is
 // not its output. Nothing a job prints reaches anyone; it reports by appending to a conversation
@@ -147,10 +147,6 @@ export interface RunningJob {
   prompt:    string;
   session?:  string;
 }
-
-// Where `@matatbread/matbot-tool-background` kept its schedules. Removed in 0.6.0, with the warning that reads it.
-const LEGACY_NAMESPACE = 'schedules';
-const LEGACY_PLUGIN    = '@matatbread/matbot-tool-background';
 
 let jobStore:         Store<Job> | undefined;
 let machine:          MatbotMachine | undefined;
@@ -991,12 +987,6 @@ export function createBackgroundJobsPlugin(host: BackgroundJobsHost): MatbotPlug
       machine      = services;
       activeRunner = await host.runner(services);
       jobStore     = services.createStore<Job>('jobs');
-
-      const legacy = (await services.createStore<{ id: string; version: string }>(LEGACY_NAMESPACE).query({})).items.length;
-      if (legacy > 0) {
-        console.warn(`[background-jobs] ${legacy} schedule(s) left by ${LEGACY_PLUGIN}, which was removed in 0.5.0, are not run. `
-          + `They are in the "${LEGACY_NAMESPACE}" store: re-create each with background_job, then delete the old ones.`);
-      }
       if (activeRunner === undefined) return;
 
       // Not awaited: it ticks for this plugin's whole load extent.

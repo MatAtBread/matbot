@@ -1,15 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { installUsageCarrier } from '@matatbread/matbot-core';
+import { createSessionRunner } from '../../../core/src/session-runner.js';
+import { HookRegistry } from '../../../core/src/hooks.js';
+import { usageEntries } from '../../../core/src/usage.js';
 import {
-  createSessionRunner, createSession, installPrincipalCarrier, installUsageCarrier, HookRegistry,
-  usageEntries,
-} from '@matatbread/matbot-core';
-import type {
-  Session, Store, ToolRegistry, ProviderAdapter, ProviderConfig, CompletionEvent,
-  Principal, MessageContent,
-} from '@matatbread/matbot-core';
-import { createAlsPrincipalCarrier } from '@matatbread/matbot-host-node';
-import { createAlsUsageCarrier } from '@matatbread/matbot-host-node';
+  createSession, installPrincipalCarrier, type Session, type Store, type ToolRegistry, type ProviderAdapter,
+  type ProviderConfig, type CompletionEvent, type PipelineEvent, type Principal, type MessageContent,
+} from '@matatbread/matbot-plugin-api';
+import { createAlsPrincipalCarrier } from '../../../host-node/src/principal-als.js';
+import { createAlsUsageCarrier } from '../../../host-node/src/usage-als.js';
 
 installPrincipalCarrier(createAlsPrincipalCarrier());
 installUsageCarrier(createAlsUsageCarrier());
@@ -109,10 +109,22 @@ test('a retried turn accounts for both attempts', { timeout: 15000 }, async () =
     content: text('go'), provider: 'fake', principal,
   });
   // The redo is head-enqueued, so the first `idle` is the real end of both attempts.
-  for await (const ev of view.events) if (ev.type === 'idle') break;
+  const accounting: Extract<PipelineEvent, { type: 'accounting' }>[] = [];
+  const answered: string[] = [];
+  for await (const ev of view.events) {
+    if (ev.type === 'accounting') accounting.push(ev);
+    if (ev.type === 'done') answered.push(ev.traceId);
+    if (ev.type === 'idle') break;
+  }
 
   const saved = await store.get(session.id);
   assert.ok(retracted, 'the hook fired');
+
+  // Pushed under the turn whose message keeps it, its entries naming the redo that answered.
+  assert.equal(accounting.length, 1);
+  assert.deepEqual(accounting[0]!.turns, [{ traceId: view.traceId, activity: saved!.messages.find(m => m.role === 'user')!.activity }]);
+  assert.equal(answered.length, 2);
+  assert.ok(answered.every(t => accounting[0]!.turns[0]!.activity.some(e => e.traceId === t)));
 
   const rounds = usageEntries(saved!.messages).filter(e => e.site?.kind === 'round');
   assert.equal(rounds.length, 2, 'the discarded attempt is still spend that was billed');

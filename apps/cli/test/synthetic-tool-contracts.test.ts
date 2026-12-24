@@ -81,6 +81,7 @@ async function index(): Promise<ToolValidatorSupplier & {
 }> {
   let registered: unknown;
   const machine = {
+    plugins: () => [],
     // `projectDir` is where the scan roots, so the real monorepo contracts are read — the point is the
     // CONTRAST between a scanned tool and a synthetic one, not a synthetic one alone.
     projectDir: root,

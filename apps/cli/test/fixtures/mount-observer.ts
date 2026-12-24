@@ -6,7 +6,7 @@ import type { MatbotPluginSpec } from '@matatbread/matbot-plugin-api';
 export const calls = { count: 0 };
 
 export const plugin: MatbotPluginSpec = {
-  apiVersion: '0.1',
+  apiVersion: '1.0',
   setup(services) {
     services.mounted.observe({ key: 'StorageBackend' }, () => { calls.count++; });
   },

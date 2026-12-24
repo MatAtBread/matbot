@@ -1,6 +1,6 @@
 import type { ProviderAdapter, ProviderConfig, Message, Tool, CompletionEvent, HealthStatus } from '@matatbread/matbot-plugin-api';
-import { parseSSE, responseError } from '@matatbread/matbot-core/providers-base';
 import { withFailure, type FailureClass } from '@matatbread/matbot-plugin-api';
+import { parseSSE, responseError } from '@matatbread/matbot-plugin-api/providers-base';
 import { toAnthropicMessages, toAnthropicSystem, toAnthropicTools, type CacheControl } from './convert.js';
 
 const DEFAULT_ENDPOINT   = 'https://api.anthropic.com';

@@ -1,19 +1,17 @@
 {
   "name": "@matatbread/matbot-provider-webllm",
-  "matbotRuntime": [
-    "browser"
-  ],
-  "version": "0.6.0",
+  "matbotDisposition": "example",
+  "version": "1.0.0",
   "engines": {
     "node": ">=24.0.0"
   },
   "files": [
     "src"
   ],
-  "description": "Provider adapter running open-weight models (Qwen3 by default) in the page on the GPU through WebLLM, loaded from a CDN on first use. No endpoint, no key. Prototype.",
+  "description": "Open-weight models (Qwen3 by default) on the GPU in the page via WebLLM, loaded from a CDN on first use. Keyless; `webllm_models` lists and removes models. Prototype. keywords:matbot-plugin-browser",
   "keywords": [
     "matbot",
-    "matbot-plugin",
+    "matbot-plugin-browser",
     "matbot-provider",
     "webllm",
     "webgpu",
@@ -41,8 +39,7 @@
     "access": "public"
   },
   "peerDependencies": {
-    "@matatbread/matbot-plugin-api": "workspace:^",
-    "@matatbread/matbot-core": "workspace:^"
+    "@matatbread/matbot-plugin-api": "workspace:^"
   },
   "devDependencies": {
     "typescript": "catalog:",

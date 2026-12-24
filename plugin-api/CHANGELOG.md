@@ -1,5 +1,7 @@
 # @matatbread/matbot-plugin-api
 
+## 1.0.0
+
 ## 0.6.2
 
 ### Patch Changes

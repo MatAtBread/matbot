@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ToolRegistryImpl, copyTool } from '@matatbread/matbot-core';
+import { ToolRegistryImpl, copyTool } from '../../../core/src/tool-registry.js';
 import type { Notifier, Tool } from '@matatbread/matbot-plugin-api';
 
 // A plugin's tool that displaced the host's is withdrawn back to it. One that displaced another plugin's

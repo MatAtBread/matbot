@@ -1,5 +1,7 @@
-import type { FormField, Marker, PromptFn, PromptRecord, ToolContext } from './types.js';
-import { CONFIRM_NO, CONFIRM_YES, FORM_AXIS_SEPARATOR, isPromptCancelledError, isStandInPrompt, optionLabel, optionValue } from '@matatbread/matbot-plugin-api';
+import {
+  type FormField, type Marker, type PromptFn, type PromptRecord, type ToolContext, CONFIRM_NO, CONFIRM_YES,
+  FORM_AXIS_SEPARATOR, isPromptCancelledError, isStandInPrompt, optionLabel, optionValue,
+} from '@matatbread/matbot-plugin-api';
 
 export const PROMPT_CREATOR = 'matbot-prompt';
 

@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { loadPlugins, isNotAPluginError, getFailedPlugins, recordFailedPlugin } from '@matatbread/matbot-core';
-import type { MatbotMachine } from '@matatbread/matbot-core';
-import { missingPackageOf } from '../src/plugins/tools/plugin/add.js';
+import { loadPlugins, getFailedPlugins, unloadPluginBySpecifier } from '@matatbread/matbot-core';
+import { recordFailedPlugin } from '../../../core/src/registry.js';
+import { isNotAPluginError, type MatbotMachine } from '@matatbread/matbot-plugin-api';
+import { missingPackageOf } from '../src/plugins/cli-plugins.js';
 
 // Regression guard for the boot crash-loop: a non-plugin entry in matbot.yaml (a bare library
 // mistaken for a plugin) once threw out of the startup batch, exiting the process — which, under
@@ -76,6 +77,13 @@ test('a setup() throw is rolled back and recorded in skip mode', async () => {
   assert.equal(failed.name, 'throws-in-setup');
 });
 
+test('a load the user asked for throws the error setup() did, with what the host noticed', async () => {
+  await assert.rejects(
+    loadPlugins([{ spec: throwsInSetup, importSpec: throwsInSetup, notes: ['noticed this'] }], noopServices, 'reimported', undefined, 'throw'),
+    /boom in setup[^]*noticed this/,
+  );
+});
+
 // The failure a load reports is downstream of its cause: a dependency the host could not satisfy
 // arrives as ERR_MODULE_NOT_FOUND naming a file. Only the host saw the cause, so what it noticed
 // while resolving has to survive into the entry the `plugin` tool and web UI read.
@@ -118,12 +126,24 @@ test('a version the host read is used, where resolving the specifier finds none'
     resolverServices, false, undefined, 'throw',
   );
   assert.equal(withHost?.version, '0.4.5');
+  await unloadPluginBySpecifier(bareName, resolverServices);
 
   const [without] = await loadPlugins(
     [{ spec: bareName, importSpec: validPlugin, name: bareName }],
     resolverServices, false, undefined, 'throw',
   );
-  assert.equal(without?.version, undefined, 'and nothing is invented when neither side knows');
+  assert.ok(without);
+  assert.equal(without.version, undefined, 'and nothing is invented when neither side knows');
+});
+
+// A page has no compiler to read a plugin's contracts with after the fact, so the host reads them as it
+// loads it and the loader carries them onto the plugin, where a browser ToolTypeIndex finds them.
+test('tool contracts the host read are stamped on the plugin', async () => {
+  const toolContracts = { probe: { params: '{ q: string }', result: 'number' } };
+  const [stamped] = await loadPlugins([{ spec: 'stamped', name: 'stamped', importSpec: validPlugin, toolContracts }], noopServices, false, undefined, 'throw');
+  assert.deepEqual(stamped?.toolContracts, toolContracts);
+  const [plain] = await loadPlugins([{ spec: 'unstamped', name: 'unstamped', importSpec: validPlugin }], noopServices, false, undefined, 'throw');
+  assert.equal(plain !== undefined && 'toolContracts' in plain, false);
 });
 
 test('a successful load clears a prior recorded failure for the same specifier', async () => {
@@ -158,23 +178,23 @@ test('an unresolvable import rethrows with the original code and cause intact', 
   );
 });
 
-// `matbotRuntime` is what makes a package a plugin. A host that can read the declaration refuses a package
+// Its keywords are what make a package a plugin. A host that can read the declaration refuses a package
 // that has none BEFORE importing it — a library has top-level code of its own — which is what lets a
 // shared helper package sit beside the plugins without ever being mistaken for one.
 const undeclared = { ...noopServices, resolver: { identify: async () => 'x', runtimes: async () => undefined } } as unknown as MatbotMachine;
 const declared   = { ...noopServices, resolver: { identify: async () => 'declared-plugin', runtimes: async () => ['node'] } } as unknown as MatbotMachine;
 
-test('a package that declares no matbotRuntime is refused unimported', async () => {
+test('a package whose keywords declare no plugin is refused unimported', async () => {
   // not-a-plugin would fail the shape check IF it were imported; the refusal must name the declaration instead.
   await loadPlugins([{ spec: notAPlugin, importSpec: notAPlugin }], undeclared, false, undefined, 'skip');
   const failed = getFailedPlugins().find(f => f.specifier === notAPlugin);
   assert.ok(failed);
-  assert.match(failed.error, /declares no "matbotRuntime"/);
+  assert.match(failed.error, /does not declare a matbot plugin/);
   assert.doesNotMatch(failed.error, /does not export/);
 
   await assert.rejects(
     loadPlugins([{ spec: notAPlugin, importSpec: notAPlugin }], undeclared, false, undefined, 'throw'),
-    (e: unknown) => isNotAPluginError(e) && /matbotRuntime/.test(e.message),
+    (e: unknown) => isNotAPluginError(e) && /"matbot-plugin-node".* in its "keywords"/.test(e.message),
   );
   await assert.rejects(
     loadPlugins([{ spec: notAPlugin, importSpec: notAPlugin, runtimes: [] }], stubServices, false, undefined, 'throw'),
@@ -183,7 +203,7 @@ test('a package that declares no matbotRuntime is refused unimported', async () 
 });
 
 // A resolver that finds no package at all says so, and that is a load failure carrying its reason and code
-// — never "declares no matbotRuntime", which reads as "this is a library" and has `plugin add` disown it.
+// — never "does not declare a matbot plugin", which reads as "this is a library" and has `plugin add` disown it.
 test('a package the resolver cannot find is reported as not found, not as not a plugin', async () => {
   const spec = 'no-such-adapter-anywhere';
   const missing = {
@@ -198,7 +218,7 @@ test('a package the resolver cannot find is reported as not found, not as not a 
   const failed = getFailedPlugins().find(f => f.specifier === spec);
   assert.ok(failed);
   assert.match(failed.error, /not installed/);
-  assert.doesNotMatch(failed.error, /matbotRuntime/);
+  assert.doesNotMatch(failed.error, /does not declare/);
 
   await assert.rejects(
     loadPlugins([spec], missing, false, undefined, 'throw'),

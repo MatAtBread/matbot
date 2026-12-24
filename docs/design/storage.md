@@ -1,6 +1,6 @@
 # Storage
 
-Moved unchanged from `CLAUDE.md`, which keeps the short form of these rules.
+How stores and file stores are designed, including compare-and-swap writes and per-user partitioning. For writing a backend, see [STORAGE.md](../STORAGE.md). [CLAUDE.md](../../CLAUDE.md) states these rules in short; this page explains them.
 
 ## Storage
 
@@ -32,8 +32,8 @@ this runtime, or without someone to sign in, is a classified failure, not a gap 
 `openAt` shows the caller's own partition, as every read through it does: a multi-tenant installation is
 backed up beneath matbot.
 
-**A write may not cross a swap** (`mediumGuard`, in `core/storage-base`, wrapped around each store
-proxy by the host). Since nothing is migrated, a caller that read a document before a swap and writes
+**A write may not cross a swap** (`mediumGuard`, in `core/src/storage`, wrapped around each store
+proxy by `assembleMachine`). Since nothing is migrated, a caller that read a document before a swap and writes
 it after is addressing two media with one read-modify-write, and neither end can tell: `cas` asks "did
 this document change?", which the new backend answers about a document it never issued — usually
 "there is nothing here", whereupon an unconditional `set` recreates the old backend's document inside

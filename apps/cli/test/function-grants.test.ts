@@ -1,9 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createDefaultGate, makePluginSettings, permitted, refused, slugSettingsNamespace, DEFAULT_GATE_SETTINGS_NS, GATE_SUBJECTS_MIGRATED } from '@matatbread/matbot-core';
-import type { MatbotMachine, PermissionDecision, PermissionRequest, PluginSettings, SettingsDoc, Store, ToolContext } from '@matatbread/matbot-plugin-api';
+import { makePluginSettings, type SettingsDoc } from '@matatbread/matbot-core';
+import { createDefaultGate, DEFAULT_GATE_SETTINGS_NS } from '../../../core/src/default-gate/gate.js';
+import { slugSettingsNamespace } from '../../../core/src/settings.js';
+import {
+  permitted, refused, type MatbotMachine, type PermissionDecision, type PermissionRequest, type PluginSettings, type Store,
+  type ToolContext,
+} from '@matatbread/matbot-plugin-api';
 import { Grants, sessionGrants } from '../../../plugins/function-tools/src/grants.ts';
-import { migrateGrants } from '../../../plugins/function-tools/src/migrate.ts';
 
 // A grant names the function. A model that redefines a function — the one door it controls — would otherwise
 // inherit what the reviewed text was allowed, so a redefinition forgets the function's allows unless the user
@@ -120,50 +124,4 @@ test('a session function\'s grants are filed under its session, and forgotten th
 
 test('a machine with no policy has nothing to forget', async () => {
   await new Grants({} as MatbotMachine).forget(['probe']);
-});
-
-// ── From versions to names ────────────────────────────────────────────────────
-
-async function versioned(name: string, compiled: string): Promise<string> {
-  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(compiled)));
-  return `${name}@${[...digest.subarray(0, 16)].map(b => b.toString(16).padStart(2, '0')).join('')}`;
-}
-
-test('a grant filed under a version carries over to the name only where today\'s text resolves to it', async () => {
-  const { gate, settings: policySettings, stored } = (() => {
-    const s = settingsFor(DEFAULT_GATE_SETTINGS_NS);
-    return { ...s, gate: createDefaultGate(s.settings, undefined, s.stored, () => ({})) };
-  })();
-  const machine = { PermissionGate: gate } as unknown as MatbotMachine;
-  const own = settingsFor('function-tools').settings;
-
-  // `probe` was edited from V1 to V2 with its grants kept, so V2 resolves to V1; `old` was defined at V1 and
-  // has since been redefined without keeping them. `gone` no longer exists.
-  const probe1 = await versioned('probe', V1), probe2 = await versioned('probe', V2);
-  const old1 = await versioned('old', V1);
-  const gone1 = await versioned('gone', V1);
-  await own.set(`lineage:probe`, { [probe2]: probe1 });
-  await own.set('unrelated', 1);
-  await policySettings.set('tool_function.import', { '*': [`${probe1} node:os`, `${probe2} node:fs`, `${old1} node:os`, `${gone1} node:os`, '* node:path', '#execute node:os'] });
-  await policySettings.set('deny:tool_function.connect', { '*': [`${probe1} https://evil`] });
-  await policySettings.set('tool_function.edit', { S1: ['probe'] });
-
-  const definitions = new Map([['probe', V2], ['old', `old() { return 2; }`]]);
-  const warned: string[] = [];
-  const orig = console.warn;
-  console.warn = (m: unknown) => { warned.push(String(m)); };
-  try { await migrateGrants(machine, own, async () => definitions); } finally { console.warn = orig; }
-
-  const data = await stored();
-  assert.deepEqual(data['tool_function.import'], { '*': [{ function: 'probe', module: 'node:os' }, { module: 'node:path' }, { function: '#execute', module: 'node:os' }] },
-    'the root\'s grant under the name; another version\'s, an old one\'s and a gone one\'s dropped');
-  assert.deepEqual(data['deny:tool_function.connect'], { '*': [{ function: 'probe', origin: 'https://evil' }] }, 'a denial too');
-  assert.deepEqual(data['tool_function.edit'], { S1: [{ name: 'probe' }] });
-  assert.equal(warned.filter(w => w.includes('forgotten')).length, 3, 'each dropped one said');
-  assert.equal(await own.get('lineage:probe'), undefined, 'the links are read by nothing now');
-  assert.equal(await own.get('unrelated'), 1);
-  assert.equal((await own.get<string[]>(GATE_SUBJECTS_MIGRATED))?.length, 5);
-
-  // Done once: nothing asks for the definitions again.
-  await migrateGrants(machine, own, async () => { throw new Error('read again'); });
 });

@@ -1,5 +1,4 @@
-import type { Store, ImplementationOf, StorageBackend } from '@matatbread/matbot-core';
-import { withFailure }   from '@matatbread/matbot-plugin-api';
+import { type Store, type ImplementationOf, type StorageBackend, withFailure } from '@matatbread/matbot-plugin-api';
 import { IDBStore }      from './idb-store.js';
 import { OPFSFileStore } from './opfs-file-store.js';
 

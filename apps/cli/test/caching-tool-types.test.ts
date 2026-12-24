@@ -3,12 +3,11 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm, writeFile, utimes } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { installPrincipalCarrier, runAs } from '@matatbread/matbot-core';
-import type { PluginSettings } from '@matatbread/matbot-plugin-api';
+import { installPrincipalCarrier, runAs, type PluginSettings } from '@matatbread/matbot-plugin-api';
 import { cachingFill } from '@matatbread/matbot-caching-tool-types';
 import { buildToolTypesData, compileToolValidators, filterToolTypesData } from '@matatbread/matbot-tool-types';
 import type { ToolTypesData, ToolTypesFill, ToolTypesInputs } from '@matatbread/matbot-tool-types';
-import { createAlsPrincipalCarrier } from '@matatbread/matbot-host-node';
+import { createAlsPrincipalCarrier } from '../../../host-node/src/principal-als.js';
 
 installPrincipalCarrier(createAlsPrincipalCarrier());
 

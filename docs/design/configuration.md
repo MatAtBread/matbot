@@ -1,12 +1,12 @@
 # Configuration and data
 
-Moved unchanged from `CLAUDE.md`, which keeps the short form of these rules.
+Why default plugin settings are a read-only layer under stored settings, and how matbot's data directory is laid out. For using them, see [Getting started](../GETTING-STARTED.md#default-plugin-settings). [CLAUDE.md](../../CLAUDE.md) states these rules in short; this page explains them.
 
 ## Default plugin settings
 
 `default_settings:` in `matbot.yaml` (`BrowserConfig.defaultSettings` in the browser) is a **read-only
 floor** under `services.settings()`, keyed by plugin NAME — the settings namespace — and installed by
-the host at boot with `installSettingsDefaults`. It exists so a project can ship an opinionated install
+the host at boot through `assembleMachine`'s `defaultSettings` option. It exists so a project can ship an opinionated install
 without a wrapper package per plugin: identity is loader-derived from the package name, so wrapping a
 plugin to initialise it MOVES its settings namespace to the wrapper, orphaning what the install already
 stored and colliding on every tool name if both load.

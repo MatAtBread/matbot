@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import type { Store, Notifier, VisibilityQuery } from '@matatbread/matbot-plugin-api';
-import { ItemChangeKind } from '@matatbread/matbot-plugin-api';
-import { tryCurrentPrincipal } from '@matatbread/matbot-core';
+import {
+  type Store, type Notifier, type VisibilityQuery, ItemChangeKind, tryCurrentPrincipal,
+} from '@matatbread/matbot-plugin-api';
 import type { Profile } from './directory.js';
 
 // The namespace holding the profile registry itself. Lives at the base layout (never routed), so the

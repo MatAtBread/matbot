@@ -37,3 +37,9 @@ export function textOf(bytes: Uint8Array, mimeType: string): string | null {
   try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch { return null; }
   return declaredText(base) || !BINARY.test(text) ? text : null;
 }
+
+export function humanBytes(n: number): string {
+  if (n < 1024)        return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+}

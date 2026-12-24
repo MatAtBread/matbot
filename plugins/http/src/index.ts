@@ -1,5 +1,8 @@
-import type { GateId, GateParts, PermissionGates, Tool, ToolEvent, ToolContext, ToolContract, MatbotPluginSpec, Vault } from '@matatbread/matbot-plugin-api';
-import { PLUGIN_API_VERSION, REFERENCEABLE_KEY_RULE, migrateGateSubjects, originGatedFetch, refusalMessage, unreferenceableKey } from '@matatbread/matbot-plugin-api';
+import {
+  type GateId, type GateParts, type PermissionGates, type Tool, type ToolEvent, type ToolContext, type ToolContract,
+  type MatbotPluginSpec, type Vault, PLUGIN_API_VERSION, REFERENCEABLE_KEY_RULE, originGatedFetch, refusalMessage,
+  unreferenceableKey,
+} from '@matatbread/matbot-plugin-api';
 
 // Single arm: the request params paired with `unknown` (the body is parsed text or arbitrary JSON). The
 // params are inlined structurally (not a `HttpInput` reference) so the derived wire text shows real fields.
@@ -17,13 +20,6 @@ declare module '@matatbread/matbot-plugin-api' {
 
 /** A gate whose act is sending a vault key to an origin: this tool's, or another tool's using {@link gateVaultKeys}. */
 export type SecretGate = { [G in GateId]: PermissionGates[G] extends { origin: string; key: string } ? G : never }[GateId];
-
-/** The subject of a secret gate as it was written before subjects had parts: `<origin> <key>`, or `<origin>` for
- *  any key sent there. For an owner of one, to {@link migrateGateSubjects}. */
-export const legacySecretSubject = (legacy: string): GateParts => {
-  const space = legacy.indexOf(' ');
-  return space < 0 ? { origin: legacy } : { origin: legacy.slice(0, space), key: legacy.slice(space + 1) };
-};
 
 // The schema's `method` enum, as a type, and spelled out again in the contract above. Validation runs at
 // the executor, so the enum binds every caller, a composition included; were the contract `string`,
@@ -337,10 +333,4 @@ export const httpTool: Tool = {
 export const plugin: MatbotPluginSpec = {
   apiVersion: PLUGIN_API_VERSION,
   tools:      [httpTool],
-  async setup(services) {
-    await migrateGateSubjects(services.PermissionGate, services.settings(), {
-      'http.request': legacy => ({ origin: legacy }),
-      'http.secret':  legacySecretSubject,
-    });
-  },
 };

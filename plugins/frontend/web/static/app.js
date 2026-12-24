@@ -1,7 +1,7 @@
 // NO Web Crypto in this file. `crypto.randomUUID` and `crypto.subtle` require a SECURE CONTEXT, so they
 // are undefined over plain HTTP to anything but localhost — which is how a test or LAN deployment is
-// normally reached. The web-bundle loader (apps/web-bundle/src/loader.js) shims them, but that loader
-// runs only in browser-bundle mode; in server-backed mode this file is served bare and there is no shim.
+// normally reached. host-web's page loader (host-web/src/page-loader.js) shims them, but that loader
+// runs only where matbot itself runs in the page; in server-backed mode this file is served bare and there is no shim.
 // "The runtime is Node, where Web Crypto is always available" is true of the RUNTIME and says nothing
 // about this page. Need an identity here? Use object identity, an index, or a server-minted id.
 
@@ -277,6 +277,7 @@ const PURIFY = {
   FORBID_TAGS: ['style', 'form', 'meta', 'base', 'link', 'object', 'embed'],
 };
 if (typeof DOMPurify !== 'undefined') {
+  DOMPurify.setConfig(PURIFY);   // passed with each call it is parsed again each time, which is half the cost of a message
   DOMPurify.addHook('afterSanitizeAttributes', (node) => {
     if (node.nodeName !== 'IFRAME') return;
     node.removeAttribute('data-mb-embed');           // only this hook marks a frame for the bridge
@@ -291,22 +292,110 @@ if (typeof DOMPurify !== 'undefined') {
   });
 }
 
-function md(text) {
-  if (!text) return '';
-  if (typeof marked === 'undefined' || typeof DOMPurify === 'undefined') return '<p>' + escHtml(text) + '</p>';
-  const result = DOMPurify.sanitize(marked.parse(text), PURIFY);
-  // Open all links in new tab. The code-block copy button is spliced in here rather than via a
-  // `renderer.code` override: marked is loaded unpinned from the CDN and that hook's signature changed at
-  // v13, whereas `<pre>` in the output has not. Being part of the HTML, it also survives the streaming
-  // path re-setting innerHTML on every delta.
-  return result
-    .replace(/<a /g, '<a target=\"_blank\" rel=\"noopener noreferrer\" ')
-    .replace(/<pre>/g, '<pre>' + COPY_BTN_HTML);
+// The browser's own sanitiser, where it has one: about ten times quicker, and a streaming reply is sanitised
+// again on every frame. It takes only what markdown itself makes. A text with raw HTML in it goes to DOMPurify,
+// because this one never keeps an <iframe> and lets an `id` or `name` shadow the page's own. Which of the two
+// a text goes to decides how much of it survives, never whether it is safe: both remove what runs.
+//
+// `removeUnsafe` tells the standard API from the trial of the same name that came before it.
+const MARKDOWN = 'setHTML' in Element.prototype && typeof Sanitizer !== 'undefined' && 'removeUnsafe' in Sanitizer.prototype
+  ? new Sanitizer({
+      elements: [
+        'p', 'br', 'hr', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'em', 'strong', 'del', 'blockquote', 'ul', 'li', 'pre',
+        'table', 'thead', 'tbody', 'tr',
+        { name: 'ol',    attributes: ['start'] },
+        { name: 'code',  attributes: ['class'] },
+        { name: 'th',    attributes: ['align'] },
+        { name: 'td',    attributes: ['align'] },
+        { name: 'input', attributes: ['type', 'checked', 'disabled'] },
+        { name: 'a',     attributes: ['href', 'title'] },
+        { name: 'img',   attributes: ['src', 'alt', 'title'] },
+      ],
+      attributes: [], comments: false, dataAttributes: false,
+    })
+  : null;
+
+// It refuses `javascript:` and no other scheme, so the rest are held to DOMPurify's rule here, read as it reads
+// them: without the white space and control characters a browser ignores in a URL.
+/** @param {Element} el @param {string} attr */
+function dropOddUrl(el, attr) {
+  const url = (el.getAttribute(attr) ?? '').replace(/[\u0000-\u0020\u00A0\u1680\u180E\u2000-\u2029\u205F\u3000]/g, '');
+  if (url && !PURIFY.ALLOWED_URI_REGEXP.test(url) && !(el.localName === 'img' && url.startsWith('data:'))) el.removeAttribute(attr);
+}
+
+/** @param {Element} el @param {string} text */
+function drawMd(el, text) {
+  if (!text) { el.textContent = ''; return; }
+  const tokens = typeof marked === 'undefined' ? null : marked.lexer(text);
+  let raw = false;
+  if (tokens) marked.walkTokens(tokens, t => { raw ||= t.type === 'html'; });
+  if (tokens && MARKDOWN && !raw) {
+    el.setHTML(marked.parser(tokens), { sanitizer: MARKDOWN });
+    for (const a of el.querySelectorAll('a[href]'))  dropOddUrl(a, 'href');
+    for (const i of el.querySelectorAll('img[src]')) dropOddUrl(i, 'src');
+  }
+  else if (tokens && typeof DOMPurify !== 'undefined') el.innerHTML = DOMPurify.sanitize(marked.parser(tokens));
+  else { el.innerHTML = '<p>' + escHtml(text) + '</p>'; return; }
+  for (const a of el.querySelectorAll('a')) { a.setAttribute('target', '_blank'); a.setAttribute('rel', 'noopener noreferrer'); }
+  // Added here rather than by a `renderer.code` override, whose signature is marked's to change.
+  for (const pre of el.querySelectorAll('pre')) if (!pre.hasAttributes()) pre.insertAdjacentHTML('afterbegin', COPY_BTN_HTML);
 }
 
 // The glyph is CSS `::before` content, never a text node, so a message's innerText — which includes its
 // code blocks' buttons — copies clean.
 const COPY_BTN_HTML = '<button type="button" class="copy-btn" title="Copy" aria-label="Copy"></button>';
+
+// Nearly all the time it takes to draw a conversation is sanitising it, and most of it is off screen. So opening
+// one puts every message in place as its plain text, draws the ones in view before the page is painted, and the
+// rest a few milliseconds at a time after. Every element is there from the start, for whatever looks one up.
+/** @type {Map<Element, string>} element → its markdown, not drawn yet; in document order */
+let undrawn = new Map();
+let deferDrawing = false;
+
+/** @param {Element} el @param {string} text */
+function setMd(el, text) {
+  if (deferDrawing) { el.textContent = text ?? ''; undrawn.set(el, text); return; }
+  undrawn.delete(el);
+  drawMd(el, text);
+}
+
+// Whether anything in view was still to be drawn.
+function drawInView() {
+  const view = messagesEl.getBoundingClientRect();
+  const due  = [...undrawn.keys()].filter(el => {
+    const r = el.getBoundingClientRect();
+    return r.bottom > view.top && r.top < view.bottom;
+  });
+  for (const el of due) setMd(el, undrawn.get(el));
+  return due.length > 0;
+}
+
+// Drawing a message changes its height, so what is on screen is put back where it was after each slice. The
+// browser's own scroll anchoring is off meanwhile: Safari has none, and two corrections would make a jump.
+function drawRest() {
+  const mine = undrawn;
+  messagesEl.style.overflowAnchor = 'none';
+  let owed = 0;   // a scroll lands on a whole pixel, and what is left over adds up across slices
+  const slice = () => {
+    if (mine !== undrawn) return;
+    for (const el of mine.keys()) if (!el.isConnected) mine.delete(el);
+    if (mine.size === 0) { messagesEl.style.overflowAnchor = ''; return; }
+    const top    = messagesEl.getBoundingClientRect().top;
+    const anchor = [...messagesEl.children].find(el => el.getBoundingClientRect().bottom > top);
+    const want   = anchor ? anchor.getBoundingClientRect().top - owed : 0;
+    const until  = performance.now() + 4;   // laying out what this draws takes longer than drawing it
+    drawInView();
+    for (const el of [...mine.keys()].reverse()) {
+      if (performance.now() >= until) break;
+      setMd(el, mine.get(el));
+    }
+    const off = () => anchor ? anchor.getBoundingClientRect().top - want : 0;
+    if (Math.abs(off()) >= 1) programmaticScrollTo(() => { messagesEl.scrollTop += off(); });
+    owed = Math.abs(off()) < 1 ? off() : 0;   // more than that is the end of the scroll range
+    requestAnimationFrame(slice);
+  };
+  requestAnimationFrame(slice);
+}
 
 // ── Embedded pages ─────────────────────────────────────────────────────────────
 //
@@ -553,9 +642,10 @@ function runWebEnv(expression) {
 
 // ── API ───────────────────────────────────────────────────────────────────────
 
-async function apiListSessions() {
+/** The sessions named, or every one; null when they could not be read. @param {string[]} [sessionIds] */
+async function apiListSessions(sessionIds) {
   try {
-    const sessions = await callTool('session_action', { action: 'list' });
+    const sessions = await callTool('session_action', { action: 'list', ...(sessionIds ? { sessionIds } : {}) });
     sessionsBanner.style.display = 'none';
     // Ownership is a profiles concern the session tool knows nothing about — resolve the whole list's
     // shared-in owners in one call, so every render can gate on it.
@@ -569,33 +659,47 @@ async function apiListSessions() {
     return sessions;
   } catch (e) {
     if (String(e).includes('404')) sessionsBanner.style.display = 'flex';
-    return [];
+    return null;
   }
 }
 // Every trigger for "re-draw the session list" funnels through here, and they coalesce.
 //
-// `session_action list` is the most expensive call this UI makes: the store has no projection, so
-// listing re-reads and JSON-parses every session document in full — whole message histories — to build
-// four summary fields per row. It must therefore run once per change, not once per *notice* of a change.
-// Before this, deleting a session paid for two: the click handler listed immediately, and the change
-// notification listed again ~150ms later, re-rendering a sidebar that had already settled.
+// Listing everything is the most expensive call this UI makes: the store has no projection, so it reads every
+// session document in full — whole message histories — to build a few fields per row. A change says which
+// session it was to, so only that one is read and its row replaced; naming none reads the whole list, for
+// when what changed is unknown or is all of it.
 //
-// A trailing debounce collapses them: the click schedules a run, the notification it causes lands inside
-// the window and joins it, and both get the same promise. Nothing depends on the notification arriving —
-// the click's own call is what guarantees the refresh — so a disconnected SSE degrades to exactly the
-// old behaviour rather than a stale list.
-let sessionsRefresh = null;
-function refreshSessions(delay = 150) {
-  if (sessionsRefresh) return sessionsRefresh;
-  sessionsRefresh = new Promise(resolve => {
-    setTimeout(async () => {
-      sessionsRefresh = null;
-      const sessions = await apiListSessions();
-      renderSessions(sessions);
-      resolve(sessions);
-    }, delay);
-  });
-  return sessionsRefresh;
+// The trailing debounce joins a click's own refresh and the notification its write causes. Nothing depends on
+// the notification arriving: the click names the session itself.
+//
+// One read at a time, or a whole list asked for earlier could land after a row read later and undo it. What
+// is asked for during a read waits for it, as one more read.
+let listedSessions   = null;   // as last read; null until it has been, and after a failure, when one row is no use
+let sessionsDue      = null;
+let sessionsReading  = Promise.resolve();
+/** @param {string} [id] the session that changed; omitted, all of them */
+function refreshSessions(id, delay = 150) {
+  if (!sessionsDue) {
+    const due = sessionsDue = { all: false, ids: new Set(), done: null };
+    const before = sessionsReading;
+    due.done = new Promise(resolve => setTimeout(resolve, delay)).then(() => before).then(async () => {
+      sessionsDue = null;
+      const rows = due.all || !listedSessions ? null : await apiListSessions([...due.ids]);
+      if (rows) {
+        // One asked for and not returned is hidden or gone.
+        const replaced = new Set([...due.ids, ...rows.map(s => s.id)]);
+        listedSessions = [...listedSessions.filter(s => !replaced.has(s.id)), ...rows]
+          .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+      } else {
+        listedSessions = await apiListSessions();
+      }
+      renderSessions(listedSessions ?? []);
+      return listedSessions ?? [];
+    });
+    sessionsReading = due.done.catch(() => {});
+  }
+  if (id === undefined) sessionsDue.all = true; else sessionsDue.ids.add(id);
+  return sessionsDue.done;
 }
 
 const DWELL_MS = 5000;
@@ -637,7 +741,10 @@ async function fetchSession(id, markRead) {
   try { return await callTool('session_action', { action: 'get', sessionId: id }); }
   catch { return null; }
 }
-function markShown(id) { if (shownNow(id)) void apiGetSession(id); }
+// The page already shows it, so nothing comes back but the acknowledgement: a long session is megabytes.
+function markShown(id) {
+  if (shownNow(id) && id !== dwellId) callTool('session_action', { action: 'mark_read', sessionId: id }).catch(() => { /* stays unread */ });
+}
 document.addEventListener('visibilitychange', () => { if (currentSessionId) markShown(currentSessionId); });
 async function apiListProviders() { try { return (await callTool('provider', { action: 'list' })).providers.filter(p => p.alias === undefined).map(p => p.name); } catch { return []; } }
 
@@ -680,7 +787,7 @@ async function renameSession(id, current) {
   try {
     await callTool('session_action', { action: 'rename', sessionId: id, title: title.trim() });
     if (id === currentSessionId && chatHeaderEl) chatTitleEl.textContent = title.trim();
-    refreshSessions();
+    refreshSessions(id);
   } catch (e) { alert('Rename failed: ' + e.message); }
 }
 
@@ -696,7 +803,7 @@ async function hideSession(id) {
     // Drop the row now rather than after the coalesced list returns: the write has already succeeded,
     // so this is showing the truth early, not guessing. Without it the debounce window would read as lag.
     sessionListEl.querySelector('[data-sid="' + CSS.escape(id) + '"]')?.remove();
-    const sessions = await refreshSessions();
+    const sessions = await refreshSessions(id);
     if (id === currentSessionId) {
       currentSessionId = sessions[0]?.id ?? null;
       if (currentSessionId) { await openSession(currentSessionId); return; }
@@ -710,7 +817,8 @@ async function hideSession(id) {
 }
 
 async function apiNewSession() {
-  return T.createSession();
+  // Its reader is looking at it: a reply that lands after they have moved on is then unread.
+  return T.createSession({ read: true });
 }
 
 // ── Formatting ────────────────────────────────────────────────────────────────
@@ -1625,9 +1733,9 @@ function makeTurnFooter(perProvider, at) {
 // its open state are untouched.
 function fillTurnFooter(det, perProvider, at) {
   const timeEl = det.querySelector(':scope > summary > .turn-time');
-  if (timeEl) {
-    timeEl.textContent = at ? formatTurnTime(at) : '';
-    if (at) timeEl.title = new Date(at).toLocaleString();
+  if (timeEl && at) {                          // accounting that comes later says nothing of the time
+    timeEl.textContent = formatTurnTime(at);
+    timeEl.title = new Date(at).toLocaleString();
   }
   // A footer with nothing in it yet still occupies its final shape; the class is a styling hook only,
   // and must not be used to change the layout, or filling it would move things again.
@@ -1656,25 +1764,12 @@ function fillTurnFooter(det, perProvider, at) {
 // appended to the turn's last assistant wrap (the turn's bottom). Used on reload, so historical turns show
 // the same accounting as if they had just streamed.
 //
-// `replace` REBUILDS a footer that is already there, rather than skipping it, and creates none. That is
-// not a refinement, and the asymmetry is the point:
-//
-//   - rebuilding is required because accounting is flushed when the pump's queue drains, which is after
-//     the `done` that drew the footer, so the live footer is necessarily built before the numbers exist;
-//   - creating nothing is what makes the refresh safe to run on ANY session write. A turn writes the
-//     session several times before it ends (persist-at-turn-start, the end-of-turn commit), and an
-//     in-flight turn has no footer yet — so it is left alone, rather than having one painted into a wrap
-//     that is still streaming, which lands the tokens above text the turn has yet to render.
-//
-// The presence of a footer therefore *is* the "this turn has finished" signal, already maintained by the
-// two paths that draw it. No timing assumption is needed, and none would be sound: the busy→idle signal
-// and the flush's write are announced on different streams, which keep no order between them.
 // Footers are drawn per VISIBLE turn — a user message and everything up to the next one — not per
 // traceId. The two are usually the same and diverge exactly where it matters: a retract-and-rerun
 // answers a user turn under a *fresh* traceId, so the turn the reader sees spans two of them, with the
 // accounting on the first and the surviving answer on the second. Keying on traceId drew a footer for a
 // turn with no answer left (nowhere to put it) and a second, empty one under the answer.
-function applyTurnUsageBlocks(messages, replace) {
+function applyTurnUsageBlocks(messages) {
   const msgs = messages || [];
   for (let i = 0; i < msgs.length; i++) {
     if (msgs[i].role !== 'user') continue;
@@ -1683,8 +1778,9 @@ function applyTurnUsageBlocks(messages, replace) {
     const span = msgs.slice(i, end);
 
     // Everything anchored on this head, whichever traceId within the span produced it.
-    const entries = (msgs[i].activity || []).length
-      ? usageByProvider([msgs[i]])
+    const activity = fullestActivity(msgs[i]);
+    const entries = activity.length
+      ? usageByProvider([{ activity }])
       : usageByProvider(span, msgs[i].traceId);        // sessions written before the move
     const at = turnTimestamp(span, undefined);
     if (!entries.length && !at) continue;
@@ -1696,15 +1792,9 @@ function applyTurnUsageBlocks(messages, replace) {
     if (wraps.length === 0) continue;
     // Search ALL of the span's wraps for an existing footer, not just the last: the live path appends
     // to whichever wrap was current at `done`, and a turn can acquire further wraps afterwards (a
-    // marker, a robo message). Matching only the last appends a second footer instead of replacing the
-    // first, which shows up as a turn with two timestamps.
-    const existing = wraps.map(w => w.querySelector(':scope > .token-stats')).find(Boolean);
-    if (existing) {
-      // Fill in place — never swap the element. The open state survives for free, and nothing moves.
-      if (replace) fillTurnFooter(existing, entries, at);
-      continue;
-    }
-    if (replace) continue;                       // an unfinished turn: leave it to `done` to draw
+    // marker, a robo message). Matching only the last appends a second footer, which shows up as a turn
+    // with two timestamps.
+    if (wraps.some(w => w.querySelector(':scope > .token-stats'))) continue;
     const footer = makeTurnFooter(entries, at);
     if (!footer) continue;
     // Last in DOM order, which `traces` order does not guarantee.
@@ -1713,30 +1803,36 @@ function applyTurnUsageBlocks(messages, replace) {
   }
 }
 
-// Re-read the open session and rebuild its turn footers — nothing else, so scroll position, open
-// thinking blocks and streamed DOM all survive.
+// What the open session's turns have spent, by the turn whose user message keeps it: pushed on the session's
+// stream (`accounting`) when it is written, which is after the `done` that drew the footer, because a turn's
+// spend is not final at its own end (a followup hook runs post-commit, a detached classifier settles whenever
+// it settles).
 //
-// This is how accounting reaches a live turn at all: it is flushed when the pump's queue drains, which
-// is necessarily after the `done` that drew the footer, because a turn's spend is not final at its own
-// end (a followup hook runs post-commit, a detached classifier settles whenever it settles).
-//
-// Driven by the session write itself, which needs no timing assumption because this only ever REPLACES
-// an existing footer (see `applyTurnUsageBlocks`): an in-flight turn has none, so a mid-turn write
-// leaves it alone, and the flush's own write is what fills in the numbers. Deliberately not keyed on the
-// busy→idle transition — it arrives on a different stream from the write's announcement, so it can be
-// seen before the re-read would find the numbers, and there would be no second transition to recover on.
-//
-// `seq` guards ordering rather than a timer: two reads in flight can settle out of order and paint an
-// older session over a newer one, and only the last read issued is allowed to paint.
-let footerSeq = 0;
-async function refreshTurnFooters() {
-  const id = currentSessionId;
-  if (!id) return;
-  const seq = ++footerSeq;
-  const session = await apiGetSession(id);
-  if (seq !== footerSeq) return;                            // a later read already landed
-  if (!session || session.id !== currentSessionId) return;  // or the reader moved on
-  applyTurnUsageBlocks(session.messages, true);
+// Held as well as drawn, because nothing orders it against what else draws a footer. It can come in one chunk
+// with the `done` whose renderer has yet to run, or while a re-read of the session (a detached turn landing)
+// that missed it is on its way. Each says all its turn carries, so whichever is fuller is the later.
+const turnAccounts = new Map();   // traceId -> TurnEntry[]
+function fullestActivity(head) {
+  const stored = head.activity ?? [];
+  const pushed = turnAccounts.get(head.traceId) ?? [];
+  return pushed.length > stored.length ? pushed : stored;
+}
+
+// By traceId alone, wherever the turn is: a parallel turn's is in its pane or has been placed ahead of
+// another, and a retract-and-rerun's answer is under a traceId of its own, which its entries name. A turn
+// with no footer has not finished, and its `done` looks here.
+function noteAccounting(turns) {
+  for (const { traceId, activity } of turns) {
+    turnAccounts.set(traceId, activity);
+    for (const t of new Set([traceId, ...activity.map(e => e.traceId)])) {
+      const footer = document.querySelector('.message.assistant[data-trace="' + t + '"] > .token-stats');
+      if (footer) { fillTurnFooter(footer, usageByProvider([{ activity }])); break; }
+    }
+  }
+}
+// What is known of the spend of the turn that `traceId` answered, which a retract-and-rerun keeps on another.
+function accountOf(traceId) {
+  return turnAccounts.get(traceId) ?? [...turnAccounts.values()].find(a => a.some(e => e.traceId === traceId)) ?? [];
 }
 
 // ── Rendering ─────────────────────────────────────────────────────────────────
@@ -1808,9 +1904,8 @@ function makeBubble(className, text, media) {
   const div = document.createElement('div');
   div.className = 'message ' + className;
   // Editing is offered on the bubble itself rather than from the turn divider: the thing being changed
-  // is the text you are pointing at. The handler is attached unconditionally and refuses without a
-  // msgIdx — a parallel pane's bubble has no index in this session, and a live one has none until the
-  // turn commits (see the `done` back-fill).
+  // is the text you are pointing at. The handler is attached unconditionally: whether there is a stored
+  // message behind the bubble is asked when it is used (`storedHead`).
   if (className.startsWith('user')) div.addEventListener('dblclick', (e) => {
     if (e.target.closest('a, button, img, audio, textarea, .bubble-media')) return;
     void editUserTurn(div);
@@ -1818,7 +1913,7 @@ function makeBubble(className, text, media) {
   if (media?.length) div.appendChild(makeMediaStrip(media));
   const inner = document.createElement('div');
   inner.className = 'md-body';
-  inner.innerHTML = md(text);
+  setMd(inner, text);
   div.appendChild(inner);
   div.appendChild(makeCopyBtn());
   return div;
@@ -1985,7 +2080,7 @@ function paneFor(traceId) {
     const body = document.createElement('div');
     body.className = 'parallel-body';
 
-    pane.append(chrome, summary, body);
+    pane.append(chrome, summary, body, makePaneGrip(pane));
     parallelOverlayEl.appendChild(pane);
     parallelPanes.set(traceId, pane);
     // The overlay is a flex sibling of #messages, so a new pane shortens the scrollport: re-pin the
@@ -1993,6 +2088,35 @@ function paneFor(traceId) {
     scrollMessagesToBottom();
   }
   return pane;
+}
+
+// The bottom-right corner, dragged to size the pane. Bounded by the conversation it floats over, so the
+// corner cannot be left under the composer or off the page, out of reach.
+function makePaneGrip(pane) {
+  const grip = document.createElement('div');
+  grip.className = 'parallel-grip';
+  grip.title = 'Drag to resize';
+  grip.innerHTML = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M15 6l-9 9M15 11l-4 4"/></svg>';
+  let drag = null;
+  grip.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();                     // no text selection, no focus taken from the composer
+    grip.setPointerCapture(e.pointerId);
+    const r = pane.getBoundingClientRect();
+    drag = { x: e.clientX, y: e.clientY, w: r.width, h: r.height };
+  });
+  grip.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    const maxW = parallelOverlayEl.clientWidth;
+    const maxH = messagesEl.getBoundingClientRect().bottom - pane.getBoundingClientRect().top - 8;
+    const w = Math.max(Math.min(240, maxW), Math.min(maxW, drag.w + e.clientX - drag.x));
+    const h = Math.max(80, Math.min(maxH, drag.h + e.clientY - drag.y));
+    pane.style.setProperty('--pane-w', `${w}px`);
+    pane.style.setProperty('--pane-h', `${h}px`);
+    pane.classList.add('resized');
+  });
+  grip.addEventListener('lostpointercapture', () => { drag = null; });
+  return grip;
 }
 
 // Where a pane's MESSAGES live. Everything landing moves comes from here, so the chrome stays behind.
@@ -2172,7 +2296,7 @@ function appendUserBubble(text, msgIdx, pending, traceId, media) {
     messagesEl.appendChild(createMsgDivider(msgIdx, traceId));
   }
   const div = makeBubble('user' + (pending ? ' pending' : ''), text, media);
-  markEditable(div, msgIdx);
+  markEditable(div);
   if (traceId) div.dataset.trace = traceId;
   messagesEl.appendChild(div);
   scrollMessagesToBottom();
@@ -2197,7 +2321,7 @@ function appendRoboBubble(text, msgIdx, traceId, media, ownTurn = true) {
 // Render one stored user turn, split by block provenance: contiguous human blocks render as the user
 // bubble, contiguous robo blocks (a hook-injected fragment) as an agent-side robo bubble. One stored
 // message can therefore become two bubbles, under a single turn divider. Returns the last bubble.
-function appendUserTurn(content, msgIdx, traceId) {
+function appendUserTurn(content, msgIdx, traceId, msgId) {
   const runs = [];
   for (const c of content) {
     const isText  = c.type === 'text' && c.text;
@@ -2214,31 +2338,35 @@ function appendUserTurn(content, msgIdx, traceId) {
   if (!runs.length) return null;
   messagesEl.querySelector('.empty-state')?.remove();
   if (messagesEl.querySelector('.message')) {
-    messagesEl.appendChild(createMsgDivider(msgIdx));
+    messagesEl.appendChild(createMsgDivider(msgIdx, traceId, msgId));
   }
   let last = null;
   for (const run of runs) {
     last = makeBubble(run.robo ? 'robo' : 'user', run.text, run.media);
-    if (!run.robo) markEditable(last, msgIdx);
+    if (!run.robo) markEditable(last);
+    if (msgId) last.dataset.msgId = msgId;
     // Tag with the turn's traceId so a replayed `queued` for this still-running turn adopts the
     // existing bubble (renderTurn) instead of drawing a second one.
     if (traceId) last.dataset.trace = traceId;
     messagesEl.appendChild(last);
   }
-  scrollMessagesToBottom();
+  if (!deferDrawing) scrollMessagesToBottom();   // a whole conversation is scrolled once, not laid out per message
   return last;
 }
 
-function createMsgDivider(msgIdx, traceId) {
+function createMsgDivider(msgIdx, traceId, msgId) {
   const div = document.createElement('div');
   div.className = 'msg-divider';
   if (msgIdx !== undefined) div.dataset.msgIdx = msgIdx;
-  if (traceId) div.dataset.trace = traceId;   // what the `done` back-fill matches a live divider by
+  if (traceId) div.dataset.trace = traceId;
+  if (msgId) div.dataset.msgId = msgId;
 
   const line = document.createElement('div');
   line.className = 'msg-divider-line';
   div.appendChild(line);
 
+  /** @type {Promise<{ index: number, message: any } | undefined>} */
+  let head = Promise.resolve(undefined);
   const menu = document.createElement('div');
   menu.className = 'msg-divider-menu';
   for (const [icon, label, action, danger] of /** @type {[string, string, string, boolean][]} */ ([
@@ -2260,7 +2388,9 @@ function createMsgDivider(msgIdx, traceId) {
     labelSpan.textContent = label;
     btn.appendChild(iconSpan);
     btn.appendChild(labelSpan);
-    btn.addEventListener('click', (e) => { e.stopPropagation(); handleDividerAction(div, action); });
+    btn.addEventListener('click', (e) => { e.stopPropagation(); handleDividerAction(div, action, head); });
+    // Asked before the click, which a browser may refuse the clipboard to if it has to wait.
+    if (action === 'copy-link') btn.addEventListener('pointerenter', () => { head = storedHead(div).catch(() => undefined); });
     menu.appendChild(btn);
   }
   div.appendChild(menu);
@@ -2274,12 +2404,28 @@ function createMsgDivider(msgIdx, traceId) {
   return div;
 }
 
-async function handleDividerAction(divider, action) {
+// The stored user message of the turn a divider or bubble was drawn for: `{ index, message }`, or undefined.
+//
+// Asked when it is needed, never remembered from when it was drawn. A place in the session does not keep: a
+// parallel reply is placed ahead of the turn that is running, or that has answered while its followup hooks
+// judge it, and everything from there on moves. A page that kept an index then cut, forked or edited at the
+// message before the one pointed at. So a node carries its message's id, or, drawn from the stream, which
+// tells no id, its turn's traceId; and an edit is made by id.
+async function storedHead(el) {
+  const { msgId, trace } = el.dataset;
+  if (!currentSessionId || (!msgId && !trace)) return undefined;
+  const { messages } = await callTool('session_action', { action: 'messages', sessionId: currentSessionId,
+    ...(msgId ? { messageIds: [msgId] } : { traceId: trace }) });
+  return messages.find(m => m.message.role === 'user');
+}
+
+async function handleDividerAction(divider, action, opened) {
   divider.classList.remove('open');
-  const msgIdx = divider.dataset.msgIdx !== undefined ? parseInt(divider.dataset.msgIdx) : undefined;
+  const head  = (action === 'copy-link' ? await opened : undefined) ?? await storedHead(divider).catch(() => undefined);
+  const msgId = head?.message.id ?? divider.dataset.msgId;
 
   if (action === 'copy-link') {
-    const hash = sessionHash(currentSessionId, msgIdx !== undefined ? { msg: msgIdx } : undefined);
+    const hash = sessionHash(currentSessionId, head !== undefined ? { msg: head.index } : undefined);
     const url = location.origin + location.pathname + '#' + hash;
     if (await copyText(url)) {
       const line = divider.querySelector('.msg-divider-line');
@@ -2293,33 +2439,35 @@ async function handleDividerAction(divider, action) {
     return;
   }
 
-  if (!currentSessionId || msgIdx === undefined) return;
+  if (!currentSessionId) return;
+  if (msgId === undefined) { alert('That message is no longer in this conversation.'); return; }
 
   try {
     if (action === 'fork') {
-      const result = await callTool('session_edit', { action: 'fork', sessionId: currentSessionId, msgIndex: msgIdx });
+      const result = await callTool('session_edit', { action: 'fork', sessionId: currentSessionId, msgId });
       if (result?.newSessionId) {
         await openSession(result.newSessionId);
-        refreshSessions();
+        refreshSessions(result.newSessionId);
       }
     } else if (action === 'cut') {
       if (!confirm('Delete all messages from this point forward?')) return;
-      await callTool('session_edit', { action: 'cut', sessionId: currentSessionId, msgIndex: msgIdx });
+      await callTool('session_edit', { action: 'cut', sessionId: currentSessionId, msgId });
       const session = await apiGetSession(currentSessionId);
       if (session) renderSession(session);
     } else if (action === 'split') {
       if (!confirm('Split session at this point? Messages before will be moved to a new session.')) return;
-      const result = await callTool('session_edit', { action: 'split', sessionId: currentSessionId, msgIndex: msgIdx });
+      const result = await callTool('session_edit', { action: 'split', sessionId: currentSessionId, msgId });
       // `deferred` is the running turn's own session; this endpoint runs outside any turn (a stub
       // ctx.session), so the edit is always applied inline here and the ids are present.
       if (result && 'newSessionId' in result) {
         // Navigate to the current (trimmed) session
         await openSession(result.currentSessionId);
-        refreshSessions();
+        refreshSessions(result.currentSessionId);
+        refreshSessions(result.newSessionId);
       }
     } else if (action === 'compact') {
-      if (!confirm('Strip thinking blocks and tool calls from messages before this point?')) return;
-      await callTool('session_edit', { action: 'compact', sessionId: currentSessionId, msgIndex: msgIdx });
+      if (!confirm('Hide thinking blocks and tool calls before this point from the model?\n\nThey are not deleted: each stays in the conversation, collapsed, for you to open.')) return;
+      await callTool('session_edit', { action: 'compact', sessionId: currentSessionId, msgId });
       const session = await apiGetSession(currentSessionId);
       if (session) renderSession(session);
     } else if (action === 'summarise') {
@@ -2336,7 +2484,7 @@ async function handleDividerAction(divider, action) {
       const line = divider.querySelector('.msg-divider-line');
       line?.classList.add('working');
       try {
-        await callTool('session_edit', { action: 'summarise', sessionId: currentSessionId, msgIndex: msgIdx, provider });
+        await callTool('session_edit', { action: 'summarise', sessionId: currentSessionId, msgId, provider });
         const session = await apiGetSession(currentSessionId);
         if (session) renderSession(session);
       } finally {
@@ -2354,27 +2502,21 @@ async function handleDividerAction(divider, action) {
   }
 }
 
-// A user bubble knows which stored message it came from, which is what makes it editable. Marked here
-// rather than in makeBubble because the index arrives from three places (a reload, a live submission's
-// divider index, the `done` back-fill) and the title is the only affordance the bubble has.
-function markEditable(bubble, msgIdx) {
-  if (msgIdx === undefined) return;
-  bubble.dataset.msgIdx = msgIdx;
+// The title is the only affordance the bubble has.
+function markEditable(bubble) {
   bubble.title = 'Double-click to edit and resend';
 }
 
 // Edit a committed user turn in place and send it again. Replaces the rendered markdown with a plain
-// textarea over the stored text — the bubble shows `md()` output, so the source has to come from the
+// textarea over the stored text — the bubble shows it drawn, so the source has to come from the
 // session, not the DOM. Only the human blocks are offered: robo blocks were injected by hooks (a
 // `contextual` trigger) and will be injected afresh by the new turn, so carrying them would double them.
 async function editUserTurn(bubble) {
   if (bubble.querySelector('.bubble-editor')) return;
-  const msgIdx = bubble.dataset.msgIdx !== undefined ? parseInt(bubble.dataset.msgIdx) : undefined;
-  if (!currentSessionId || msgIdx === undefined) return;
+  if (!currentSessionId) return;
   if (sending) { alert('Wait for the running turn to finish (or stop it) before editing a message.'); return; }
-  const session = await apiGetSession(currentSessionId);
-  const msg = session?.messages[msgIdx];
-  const human = msg?.role === 'user'
+  const msg = (await storedHead(bubble).catch(() => undefined))?.message;
+  const human = msg !== undefined
     ? msg.content.filter(c => c.origin !== 'robo' && ((c.type === 'text' && c.text) || c.type === 'file-ref'))
     : [];
   if (!human.length) { alert('There is no user message here to edit.'); return; }
@@ -2407,11 +2549,11 @@ async function editUserTurn(bubble) {
 
   const close = () => { editor.remove(); if (body) body.style.display = ''; bubble.classList.remove('editing'); };
   cancel.addEventListener('click', close);
-  send.addEventListener('click', () => void resendEdited(msgIdx, area.value, media, send));
+  send.addEventListener('click', () => void resendEdited(msg.id, area.value, media, send));
   area.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') { e.preventDefault(); close(); }
     // Same convention as the composer: plain Enter is a newline, Ctrl/Cmd+Enter sends.
-    else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void resendEdited(msgIdx, area.value, media, send); }
+    else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void resendEdited(msg.id, area.value, media, send); }
   });
 
   if (body) body.style.display = 'none';
@@ -2424,12 +2566,12 @@ async function editUserTurn(bubble) {
 
 // Cut the session at this turn and submit the edited content as a fresh one. renderSession redraws from
 // the cut session, which drops the editor with the bubble it was in.
-async function resendEdited(msgIdx, text, media, btn) {
+async function resendEdited(msgId, text, media, btn) {
   const content = [...(text.trim() ? [{ type: 'text', text }] : []), ...media];
   if (!content.length) { alert('Nothing to send — the message is empty.'); return; }
   btn.disabled = true;
   try {
-    await callTool('session_edit', { action: 'cut', sessionId: currentSessionId, msgIndex: msgIdx });
+    await callTool('session_edit', { action: 'cut', sessionId: currentSessionId, msgId });
   } catch (e) {
     btn.disabled = false;
     if (String(e).includes('404')) showEditSessionBanner(); else alert('edit failed: ' + e.message);
@@ -2469,6 +2611,7 @@ function flashMessage(el) {
 }
 
 function scrollToMsgIdx(msgIdx) {
+  if (!messagesEl.querySelector(`.msg-divider[data-msg-idx="${msgIdx}"]`)) return false;
   // rAF defers until after the browser has laid out the newly-rendered messages.
   requestAnimationFrame(() => {
     const divider = messagesEl.querySelector(`.msg-divider[data-msg-idx="${msgIdx}"]`);
@@ -2477,6 +2620,7 @@ function scrollToMsgIdx(msgIdx) {
     target.scrollIntoView({ block: 'start', behavior: 'instant' });
     flashMessage(target);
   });
+  return true;
 }
 
 // anchorAfter: insert the wrap immediately after this node (its turn's user bubble) rather than at
@@ -2558,7 +2702,7 @@ function renderMarker(part) {
     // pointing at the owner's profile instead would send the viewer somewhere that need not be theirs.
     if (currentSessionSharedIn) {
       link.hidden = true;
-      void apiGetSession(data.peerSessionId).then(peer => {
+      void callTool('session_action', { action: 'messages', sessionId: data.peerSessionId, messageIds: [] }).then(() => true, () => false).then(peer => {
         if (peer) { link.hidden = false; return; }
         const unshared = document.createElement('span');
         unshared.textContent = '(not shared with you)';
@@ -2582,32 +2726,38 @@ function renderMarker(part) {
     details.classList.add('retraction-block');
     body.classList.add('md-body');
     body.style.whiteSpace = 'normal';   // thinking-content defaults to pre-wrap; rendered markdown needs normal flow
-    body.innerHTML = md(text || '_(no text content)_');
+    setMd(body, text || '_(no text content)_');
     wrap.appendChild(details);
     return wrap;
   }
 
-  // A turn's work between its request and its conclusion (`resultDetail: 'conclusion'`), folded away:
-  // drawn collapsed, as the thinking-styled block a retraction is, and opened to read its steps.
-  if (part.creator === 'matbot-trail') {
+  // Work no model is sent any more, folded away: a turn's between its request and its conclusion
+  // (`resultDetail: 'conclusion'`), or what a compaction hid. Drawn collapsed, as the thinking-styled block a
+  // retraction is, and opened to read its steps.
+  const compacted = part.creator === '@matatbread/matbot-edit-session' && data.relation === 'compacted';
+  if (part.creator === 'matbot-trail' || compacted) {
     const msgs  = Array.isArray(data.messages) ? data.messages : [];
     const calls = msgs.reduce((n, m) => n + (m.content || []).filter(c => c.type === 'tool-call').length, 0);
     const wrap  = document.createElement('div');
     wrap.className = 'message assistant marker-block trail';
     const why   = typeof data.reason === 'string' && data.reason ? ` · ${data.reason}` : '';
-    const { details, content: body } = makeThinkingBlock(`🧾 Working — ${calls} tool call${calls === 1 ? '' : 's'}${why}`, false);
+    const what  = compacted && calls === 0 ? '🗜️ Compacted' : `${compacted ? '🗜️ Compacted' : '🧾 Working'} — ${calls} tool call${calls === 1 ? '' : 's'}`;
+    const { details, content: body } = makeThinkingBlock(what + why, false);
     details.classList.add('trail-block');
     body.style.whiteSpace = 'normal';
-    for (const m of msgs) {
-      if (m.role === 'assistant') { renderContentParts(body, m.content || []); continue; }
-      if (m.role !== 'tool') continue;
-      // A result joins its call, which is in this block, not yet in the thread renderContentParts searches.
-      for (const c of m.content || []) {
-        if (c.type !== 'tool-result') continue;
-        const block = c.id ? body.querySelector(`[data-call-id="${CSS.escape(c.id)}"]`) : null;
-        (block ?? body).appendChild(makeToolResultBlock(c.result, c.isError));
+    // Drawn when first opened: a long compacted session holds megabytes of this, most of it never looked at.
+    details.addEventListener('toggle', () => {
+      for (const m of msgs) {
+        if (m.role === 'assistant' || (compacted && m.role === 'user')) { renderContentParts(body, m.content || []); continue; }
+        if (m.role !== 'tool') continue;
+        // A result joins its call, which is in this block: renderContentParts searches the whole thread.
+        for (const c of m.content || []) {
+          if (c.type !== 'tool-result') continue;
+          const block = c.id ? body.querySelector(`[data-call-id="${CSS.escape(c.id)}"]`) : null;
+          (block ?? body).appendChild(makeToolResultBlock(c.result, c.isError));
+        }
       }
-    }
+    }, { once: true });
     wrap.appendChild(details);
     return wrap;
   }
@@ -2626,7 +2776,7 @@ function renderMarker(part) {
     body.className = 'marker-prompt-body';
     const q = document.createElement('div');
     q.className = 'marker-prompt-q md-body';
-    q.innerHTML = md(String(data.question ?? ''));
+    setMd(q, String(data.question ?? ''));
     body.appendChild(q);
     const a = document.createElement('div');
     a.className = 'marker-prompt-a';
@@ -2692,7 +2842,7 @@ function renderContentParts(wrap, content) {
         if (!part.text) break;
         const div = document.createElement('div');
         div.className = 'msg-text md-body';
-        div.innerHTML = md(part.text);
+        setMd(div, part.text);
         wrap.appendChild(div);
         break;
       }
@@ -2810,7 +2960,7 @@ function renderStoredMessage(msg, origIdx) {
     // not from here. Split by block provenance: genuine user blocks → user bubble, robo blocks
     // (a hook-injected fragment) → agent-side robo bubble. A wholly-robo turn (followup resubmit)
     // is just one whose blocks are all robo.
-    appendUserTurn(msg.content, origIdx, msg.traceId);
+    appendUserTurn(msg.content, origIdx, msg.traceId, msg.id);
   } else if (msg.role === 'assistant') {
     const wrap = createAssistantWrap('assistant');
     if (msg.traceId) wrap.dataset.trace = msg.traceId;
@@ -2829,17 +2979,18 @@ function renderStoredMessage(msg, origIdx) {
 // after the write, so they are read back rather than carried. Skipped if already drawn: a reload that
 // raced the announcement has them.
 async function showAppended(sid, ids) {
-  const session = await apiGetSession(sid);
-  if (!session || sid !== currentSessionId) return;
+  const found = await callTool('session_action', { action: 'messages', sessionId: sid, messageIds: ids }).catch(() => undefined);
+  if (!found || sid !== currentSessionId) return;
+  markShown(sid);
   // An append lands where no turn is running, so a turn live here now started AFTER it: stored order has
   // the append first, but drawing it now would put it under that turn's live messages. Re-read instead.
   if ([...turnQueues.values()].some(q => !q.done)) { void resyncSession(sid); return; }
   let drew = false;
-  session.messages.forEach((msg, i) => {
-    if (!ids.includes(msg.id) || messagesEl.querySelector(`[data-msg-id="${CSS.escape(msg.id)}"]`)) return;
-    renderStoredMessage(msg, i);
+  for (const { index, message } of found.messages) {
+    if (messagesEl.querySelector(`[data-msg-id="${CSS.escape(message.id)}"]`)) continue;
+    renderStoredMessage(message, index);
     drew = true;
-  });
+  }
   if (drew) messagesEl.scrollTop = messagesEl.scrollHeight;
 }
 
@@ -2850,20 +3001,26 @@ function renderSession(session, startIdx, scrollTarget) {
     messagesEl.innerHTML = '';
   }
   let nonSysCount = 0;
-  for (let origIdx = 0; origIdx < allMsgs.length; origIdx++) {
-    const msg = allMsgs[origIdx];
-    if (msg.role === 'system') continue;
-    const fi = nonSysCount++;
-    if (startIdx && fi < startIdx) continue;
-    renderStoredMessage(msg, origIdx);
-  }
+  undrawn = new Map();
+  deferDrawing = true;
+  try {
+    for (let origIdx = 0; origIdx < allMsgs.length; origIdx++) {
+      const msg = allMsgs[origIdx];
+      if (msg.role === 'system') continue;
+      const fi = nonSysCount++;
+      if (startIdx && fi < startIdx) continue;
+      renderStoredMessage(msg, origIdx);
+    }
+  } finally { deferDrawing = false; }
   applyTurnUsageBlocks(allMsgs);
+  // Drawing what is in view moves it, and can bring more in.
+  const show = place => { do place(); while (drawInView()); drawRest(); };
   if (scrollTarget !== undefined) {
     const divider = messagesEl.querySelector(`.msg-divider[data-msg-idx="${scrollTarget}"]`);
     const target  = divider?.nextElementSibling;
-    if (target) { target.scrollIntoView({ block: 'start', behavior: 'instant' }); flashMessage(target); return; }
+    if (target) { show(() => target.scrollIntoView({ block: 'start', behavior: 'instant' })); flashMessage(target); return; }
   }
-  messagesEl.scrollTop = messagesEl.scrollHeight;
+  show(() => { messagesEl.scrollTop = messagesEl.scrollHeight; });
 }
 
 // ── Actions ───────────────────────────────────────────────────────────────────
@@ -2889,8 +3046,10 @@ async function openSession(id, scrollTarget, origin = 'user', prefetched) {
   // its forks and splits, which were not necessarily shared with it.
   setBusyState(busySessions.has(id));
   const [session, owner] = await Promise.all([prefetched ?? apiGetSession(id), ownerOf]);
+  if (id !== currentSessionId) return;           // another was opened while this one was being fetched
   currentSessionSharedIn = owner !== null;
-  if (id === currentSessionId) showArchived(session?.status === 'archived');
+  showArchived(session?.status === 'archived');
+  if (streamSessionId !== id) turnAccounts.clear();
   if (session) {
     renderSession(session, undefined, scrollTarget);
     if (chatHeaderEl) chatTitleEl.textContent = session.title ?? '';
@@ -2916,7 +3075,7 @@ archivedBadge.addEventListener('click', async () => {
     // A turn running in it holds the edit until it ends; the list showing it again is what clears the badge.
     if (r.deferred) { archivedBadge.disabled = true; archivedBadge.textContent = 'restoring…'; }
     else showArchived(false);
-    void refreshSessions();
+    void refreshSessions(id);
   } catch (e) { alert('Restore failed: ' + e.message); }
 });
 
@@ -2933,7 +3092,7 @@ async function handleNewSession() {
     showEmpty();
     setBusyState(false); // a brand-new session is idle; clear any Stop carried over from the last view
     if (chatHeaderEl) chatTitleEl.textContent = '';
-    await refreshSessions();
+    await refreshSessions(id);
     inputEl.focus();
   } catch (e) {
     alert('New session failed: ' + e.message);
@@ -2992,8 +3151,8 @@ function wake(q) { if (q.wake) { const w = q.wake; q.wake = null; w(); } }
 function pushTurnEvent(ev) {
   if (foldedTraces.has(ev.traceId)) return;   // a folded submission's later events (incl. cancelled) are noise
 
-  // A parallel turn runs on a COPY of the session, so its terminal's `session` is that copy: noted here so
-  // its renderer never redraws the page from it. Its write-back (`merged`) is handled here rather than
+  // A parallel turn runs on a COPY of the session and is drawn in a pane: noted here so its renderer never
+  // titles or redraws the page. Its write-back (`merged`) is handled here rather than
   // through the turn's queue, for two reasons: it can arrive in the same chunk as the terminal, before
   // the renderer has seen either, and by then that trace's queue may already be gone — a `merged` must
   // not spawn a renderer for a finished turn. Moving the pane's nodes is pure DOM keyed by traceId, so
@@ -3001,6 +3160,8 @@ function pushTurnEvent(ev) {
   // it has handled the last event (`turnEvents`), never here.
   if (ev.type === 'parallel') parallelTraces.add(ev.traceId);
   if (ev.type === 'merged') { noteParallelMerge(ev.traceId, ev.into); return; }
+  // Of the session's, not one turn's, and of turns whose queues are gone.
+  if (ev.type === 'accounting') { noteAccounting(ev.turns); return; }
 
   // Markers can arrive after a turn's terminal event (e.g. a followup hook's, emitted post-commit).
   // If the turn's queue is gone/finished, render directly rather than re-spawning a renderTurn for a
@@ -3428,7 +3589,7 @@ function makePromptDialog(ev) {
     }
     const q = document.createElement('div');
     q.className = 'prompt-question';
-    q.innerHTML = md(questionText);
+    setMd(q, questionText);
     block.appendChild(q);
     // A select that is the product of independent choices (a permission's subject, lifetime and
     // effect) gets one control per axis. The answer is the chosen values joined by '|' in axis order —
@@ -3780,7 +3941,7 @@ async function renderTurn(sid, traceId) {
           if (userBubble && text) {
             userBubbleText = userBubbleText ? `${userBubbleText}\n${text}` : text;
             const inner = userBubble.querySelector('.md-body');
-            if (inner) inner.innerHTML = md(userBubbleText);
+            if (inner) setMd(inner, userBubbleText);
           }
           // Media grows the head bubble's strip, creating it if the folded-into turn had none — the
           // merged user message that gets persisted carries every batch item's blocks, so the live view
@@ -3805,7 +3966,7 @@ async function renderTurn(sid, traceId) {
           const el       = getOrMakeTextEl();
           const snapshot = textAccum;
           onNextFrame(el, () => {
-            el.innerHTML = md(snapshot);
+            setMd(el, snapshot);
             scrollToOutputStart(el);
           });
           break;
@@ -3979,11 +4140,11 @@ async function renderTurn(sid, traceId) {
           if (ev.reason === 'user-abort' || ev.reason === 'steer') {
             // Partial content already in DOM and saved to store — nothing to re-render. For a steer
             // (mid-turn interrupt) the interrupted turn's work is deliberately kept — the steer bubble
-            // and its continuation render after it. Re-rendering from ev.session here would wipe the
+            // and its continuation render after it. Re-rendering from the session here would wipe the
             // live steer bubble, which isn't persisted until its own turn runs (persist-at-turn-start).
           } else if (!parallelTraces.has(traceId)) {
             if (turnWrap) turnWrap.remove();
-            if (ev.session) renderSession(ev.session);
+            void resyncSession(sid);
           }
           break;
         }
@@ -4003,32 +4164,10 @@ async function renderTurn(sid, traceId) {
             if (det) det.open = false;
           }
           // Not from a parallel turn's copy, which titles itself from its own message when the session has none.
-          if (ev.session?.title && chatHeaderEl && !parallelTraces.has(traceId)) chatTitleEl.textContent = ev.session.title;
-          // Per-provider token accounting for this turn, from the persisted session — so it includes
-          // spend by tools that ran their own completions (single_turn, ask_inner_voice, dream_time).
-          const perProvider = usageByProvider(ev.session?.messages, traceId);
-          const turnFooter  = makeTurnFooter(perProvider, turnTimestamp(ev.session?.messages, traceId));
+          if (ev.turn?.title && chatHeaderEl && !parallelTraces.has(traceId)) chatTitleEl.textContent = ev.turn.title;
+          // Its accounting is usually still to come (`noteAccounting` fills it in), but can be here already.
+          const turnFooter = makeTurnFooter(usageByProvider([{ activity: accountOf(traceId) }]), turnTimestamp(ev.turn?.messages, traceId));
           if (turnWrap && turnFooter) turnWrap.appendChild(turnFooter);
-          // Back-fill the index on dividers and user bubbles drawn live without one, so a cut/fork from the
-          // divider and a double-click edit address the stored message. Not from a parallel turn's copy,
-          // whose indexes are not the session's: a cut or fork from that divider would miss.
-          // Matched by traceId, never by position. Pairing the n-th unindexed node with the n-th new user
-          // message drifted for good the first time the live view drew a node a reload would not (a robo
-          // bubble's divider, a merged parallel pair): every later turn took its predecessor's index and
-          // the latest was left with none — the one thing a refresh appeared to fix.
-          if (ev.session && !parallelTraces.has(traceId)) {
-            const userIdx = new Map();
-            ev.session.messages.forEach((m, i) => {
-              if (m.role === 'user' && m.traceId && !userIdx.has(m.traceId)) userIdx.set(m.traceId, i);
-            });
-            for (const d of messagesEl.querySelectorAll('.msg-divider[data-trace]:not([data-msg-idx])')) {
-              const i = userIdx.get(d.dataset.trace);
-              if (i !== undefined) d.dataset.msgIdx = i;
-            }
-            for (const b of messagesEl.querySelectorAll('.message.user[data-trace]:not([data-msg-idx])')) {
-              markEditable(b, userIdx.get(b.dataset.trace));
-            }
-          }
           break;
 
         case 'error': {
@@ -4056,7 +4195,7 @@ async function renderTurn(sid, traceId) {
     // A question the turn left behind, released at its end, has no marker coming, and waits for nothing now.
     for (const b of askedBlocks.splice(0)) b.remove();
     if (progress) { progress.el.remove(); progress = null; }
-    refreshSessions();
+    refreshSessions(sid);
     // If the output extends below the viewport fold, morph the send button
     // into a ▼ down-arrow so the user can jump to the bottom with one click.
     maybeShowScrollDown();
@@ -4388,7 +4527,7 @@ async function init() {
       }).catch(e => { console.error(e); return false; })
     : Promise.resolve(false);
 
-  const [sessions, providers, aboutMatbot] = await Promise.all([apiListSessions(), apiListProviders(), callTool('about_matbot')]);
+  const [sessions, providers, aboutMatbot] = await Promise.all([refreshSessions(undefined, 0), apiListProviders(), callTool('about_matbot')]);
   if (aboutMatbot?.version) {
     const versionElt = document.getElementById('matbot-version');
     if (versionElt) {
@@ -4434,11 +4573,15 @@ async function init() {
     if (sessionId === currentSessionId) setBusyState(busy);
   }
   (async function connectStatusStream() {
+    let connected = false;
     for await (const ev of T.statusEvents(new AbortController().signal)) {
       if (!('snapshot' in ev)) { applyStatus(ev.sessionId, ev.busy, ev.prompting); continue; }
       const now = new Set(ev.snapshot.map(e => e.sessionId));
       for (const sid of new Set([...busySessions, ...promptingSessions])) if (!now.has(sid)) applyStatus(sid, false, false);
       for (const e of ev.snapshot) applyStatus(e.sessionId, e.busy, e.prompting);
+      // A later snapshot is a reconnection, and which sessions changed while it was down was never said.
+      if (connected) refreshSessions();
+      connected = true;
     }
   })();
 
@@ -4462,7 +4605,7 @@ async function init() {
     // A session appearing or vanishing — a second browser on this profile creating one, a fork, a
     // session shared in from another profile. Not debounced here: it shares the module-level
     // `refreshSessions`, so a change this browser just made coalesces with the refresh its own click
-    // already scheduled instead of paying for a second full list.
+    // already scheduled instead of paying for a second read.
 
     for await (const n of T.notifications(new AbortController().signal)) {
       panelsNotified(n);
@@ -4474,8 +4617,7 @@ async function init() {
           switch (n.namespace) {
             case 'skills':   refreshSkills(); break;
             case 'sessions':
-              refreshSessions();
-              if (n.id === currentSessionId) void refreshTurnFooters();
+              refreshSessions(n.id);
               break;
             default: break;                                  // a namespace no panel shows
           }
@@ -4509,7 +4651,7 @@ async function init() {
     }
   })();
 
-  renderSessions(sessions);
+  renderSessions(listedSessions ?? []);
 
   // Dismiss open divider menus on any background click.
   document.addEventListener('click', () => {
@@ -4526,7 +4668,9 @@ async function init() {
   // most recently updated session by itself, which must dwell before it is marked read.
   const fromFragment = fragmentSid !== '' && sessions.some(s => s.id === fragmentSid);
   const startId      = fromFragment ? fragmentSid : sessions[0]?.id;
-  if (startId === 'new') {
+  if (fragmentSid === 'new') {
+    // Taken out of the history: coming back to it would create another.
+    history.replaceState(null, '', location.pathname + location.search);
     await handleNewSession();
   } else if (startId) {
     await openSession(startId, fragmentNav?.msg, fromFragment ? 'user' : 'boot');
@@ -5056,7 +5200,7 @@ const markInFlight = (key, busy) => {
 
 // ── A verb ──
 
-/** @param {{ selected?: string, visible?: string[], key?: string | null, where?: Record<string, string> }} req */
+/** @param {{ selected?: string, visible?: string[], key?: string | null, where?: import('@matatbread/matbot-plugin-api').Filter }} req */
 async function runVerb(panel, verb, req) {
   const busy = inFlightKey(panel, verb, req);
   if (verbsInFlight.has(busy)) return;
@@ -5065,7 +5209,7 @@ async function runVerb(panel, verb, req) {
   finally { markInFlight(busy, false); }
 }
 
-/** @param {{ selected?: string, visible?: string[], key?: string | null, where?: Record<string, string> }} req */
+/** @param {{ selected?: string, visible?: string[], key?: string | null, where?: import('@matatbread/matbot-plugin-api').Filter }} req */
 async function runVerbOnce(panel, verb, req) {
   let input;
   if (verb.input) {
@@ -5255,7 +5399,7 @@ window.addEventListener('hashchange', async () => {
     await openSession(id, nav?.msg).catch(console.error);
   } else if (id === currentSessionId && nav?.msg !== undefined) {
     history.replaceState(null, '', location.pathname + '#' + sessionHash(id));
-    scrollToMsgIdx(nav.msg);
+    if (!scrollToMsgIdx(nav.msg)) await openSession(id, nav.msg).catch(console.error);   // drawn live, so with no index
   }
 });
 

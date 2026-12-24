@@ -4,12 +4,11 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { assembleMachine, ProviderRegistryImpl, VaultImpl } from '@matatbread/matbot-core';
 import {
-  assembleMachine, ProviderRegistryImpl, installPrincipalCarrier, installUsageCarrier, runAs, createSession,
-  invokeTool, toolResult, PLUGIN_API_VERSION,
-} from '@matatbread/matbot-core';
-import type { Principal } from '@matatbread/matbot-core';
-import { createAlsPrincipalCarrier, createAlsUsageCarrier, EnvFileVault, nodePluginMembers } from '@matatbread/matbot-host-node';
+  createSession, runAs, invokeTool, toolResult, PLUGIN_API_VERSION, type Principal,
+} from '@matatbread/matbot-plugin-api';
+import { createHost, installCarriers } from '@matatbread/matbot-host-node';
 import { FilesystemStorageBackend } from '@matatbread/matbot-storage-filesystem';
 
 // matbot as a dependency of someone else's Node application: a server that authenticates its own users and
@@ -26,7 +25,7 @@ test('this embedder imports nothing of the CLI app', async () => {
   const sources = [...source.matchAll(/\b(?:import|export)\b[^;'"()]*?\bfrom\s*(['"])([^'"]+)\1|\bimport\s*\(?\s*(['"])([^'"]+)\3/g)]
     .map(m => (m[2] ?? m[4])!);
   assert.ok(sources.includes('@matatbread/matbot-core'), 'the scan finds this file\'s own imports');
-  assert.deepEqual(sources.filter(s => !/^(node:|@matatbread\/matbot-(core|host-node|storage-filesystem)$)/.test(s)), []);
+  assert.deepEqual(sources.filter(s => !/^(node:|@matatbread\/matbot-(core|plugin-api|host-node|storage-filesystem)$)/.test(s)), []);
 });
 
 // A provider adapter on disk, loaded by path like any other plugin: it calls `whoami`, then answers.
@@ -34,7 +33,7 @@ async function fixtureProvider(dir: string): Promise<string> {
   const pkg = join(dir, 'whoami-provider');
   await mkdir(pkg, { recursive: true });
   await writeFile(join(pkg, 'package.json'), JSON.stringify({
-    name: 'whoami-provider', version: '1.0.0', type: 'module', matbotRuntime: ['node'], exports: './index.js',
+    name: 'whoami-provider', version: '1.0.0', type: 'module', keywords: ['matbot-plugin-node'], exports: './index.js',
   }));
   await writeFile(join(pkg, 'index.js'), `
     const adapter = {
@@ -57,15 +56,14 @@ test('a machine from core and host-node: per-request principals, a plugin by pat
   t.after(() => rm(dir, { recursive: true, force: true }));
   const provider = await fixtureProvider(dir);
 
-  installPrincipalCarrier(createAlsPrincipalCarrier());
-  installUsageCarrier(createAlsUsageCarrier());
+  installCarriers();
 
   const { services, loaded } = assembleMachine({
     bootBackend: new FilesystemStorageBackend(join(dir, '.data')),
-    vault:       await EnvFileVault.open(join(dir, '.env')),
+    vault:       new VaultImpl({}),
     providers:   new ProviderRegistryImpl([['p', { name: 'p', module: provider, model: 'm' }]]),
     version:     'embedded',
-    host: machine => ({ ...nodePluginMembers(machine, appDir), isSubAgent: () => false }),
+    host: createHost({ projectDir: appDir }),
   });
   // A package by path: plain resolution, nothing fetched or installed.
   await services.loadPlugin('../../plugins/whoami');

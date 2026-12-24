@@ -4,10 +4,12 @@ import { getEventListeners } from 'node:events';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { currentPrincipal, runAs, installPrincipalCarrier } from '@matatbread/matbot-core';
-import { MemoryStore } from '@matatbread/matbot-core/storage-base';
-import type { MatbotMachine, MatbotPluginSpec, Principal, Store, Tool, ToolContext } from '@matatbread/matbot-plugin-api';
-import { createAlsPrincipalCarrier } from '@matatbread/matbot-host-node';
+import {
+  currentPrincipal, runAs, installPrincipalCarrier, type MatbotMachine, type MatbotPluginSpec, type Principal,
+  type Store, type Tool, type ToolContext,
+} from '@matatbread/matbot-plugin-api';
+import { MemoryStore } from '@matatbread/matbot-plugin-api/storage-base';
+import { createAlsPrincipalCarrier } from '../../../host-node/src/principal-als.js';
 import { createBackgroundJobsPlugin, plugin as inProcessPlugin, type JobRunner } from '../../../plugins/background-jobs/src/index.ts';
 import { plugin as ownProcessPlugin } from '../../../plugins/background-jobs-node/src/index.ts';
 

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { toOAIMessages } from '../../../plugins/providers/openai-compat/src/convert.js';
 import { toAnthropicMessages } from '../../../plugins/providers/anthropic/src/convert.js';
-import type { Message, MessageContent } from '@matatbread/matbot-core';
+import type { Message, MessageContent } from '@matatbread/matbot-plugin-api';
 
 // Reasoning must never be replayed as PROSE.
 //

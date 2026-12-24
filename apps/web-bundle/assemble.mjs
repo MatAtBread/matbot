@@ -1,147 +1,44 @@
 // Assemble a single self-contained matbot.html.
 //
-// This is *not* a bundler: it transforms no code. It walks the static import graph from the
-// bootstrap and the configured plugins, slurps each .ts file verbatim, and inlines them (plus the
-// TypeScript compiler and the in-page loader) into one HTML file. All actual TS→JS stripping and
-// module wiring happens in the browser at load time (see src/loader.js). The output runs from a
-// file:// URL or any static host with no server, no build cache, and no network.
+// This is *not* a bundler: it walks the static import graph from the bootstrap and the configured
+// plugins, strips each module's types, and inlines them with host-web's page loader into one HTML file,
+// where the loader wires them up as modules (host-web/src/page-loader.js) and src/loader.js boots. The
+// output runs from a file:// URL or any static host with no server, no build cache, and no network.
 
-import { readFile, writeFile, mkdir, readdir } from 'node:fs/promises';
+import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { createRequire } from 'node:module';
 import path from 'node:path';
+import { runtimesOf } from '../../plugin-api/src/runtimes.ts';
+// The module collection and type stripping are host-web's, which builds the plain page script from them.
+import { buildNameMap, collect, entryForPath, idOf, pageLoader, repoRoot, stripTypes } from '@matatbread/matbot-host-web/build';
 
-const localRequire = createRequire(import.meta.url);
+const here = path.dirname(fileURLToPath(import.meta.url));
 
-// Build-time type stripper: sucrase (pure JS — no native binary, no postinstall, invisible to anyone
-// installing matbot). Used per-module so each stays a separate module the import map wires up.
-// disableESTransforms + keepUnusedImports ⇒ strip types ONLY: no down-levelling of `??`/`?.` (which
-// sucrase otherwise rewrites to `_nullishCoalesce`/`_optionalChain` helpers) and no import elision, so
-// the output is byte-for-byte the source minus type syntax — matching node's native stripper and the
-// evergreen target the bundle already assumes.
-const stripTypes = (src, filePath) =>
-  localRequire('sucrase').transform(src, { transforms: ['typescript'], disableESTransforms: true, keepUnusedImports: true, filePath, preserveDynamicImport: true }).code;
-
-const here     = path.dirname(fileURLToPath(import.meta.url));
-const repoRoot = path.resolve(here, '../..');
-
-const idOf   = (abs) => '/' + path.relative(repoRoot, abs).split(path.sep).join('/');
-const absOf  = (id)  => path.join(repoRoot, id);
-
-// exports["."] may be a string or a condition/subpath map — prefer import > default > first.
-function resolveExportsEntry(value) {
-  if (typeof value === 'string') return value;
-  if (typeof value !== 'object' || value === null) return undefined;
-  if ('.' in value) return resolveExportsEntry(value['.']);
-  // This builder only ever produces browser bundles, so a `browser` condition always wins — that is
-  // how a dual-runtime package (e.g. frontend/web) routes us to its browser entry while Node keeps
-  // resolving `import`/`node` to its server entry.
-  for (const key of ['browser', 'import', 'default', ...Object.keys(value)]) {
-    if (key in value) return resolveExportsEntry(value[key]);
-  }
-  return undefined;
-}
-
-// Scan workspace package roots (mirrors pnpm-workspace.yaml globs) → { specifier: entryModuleId }.
-// Only `plugins` is discovered dynamically; `core` and `plugin-api` are built-in singletons added
-// directly, and `apps` is the bundle itself (the root is passed in as an explicit id, not by name).
-// Each package contributes its bare name (exports ".") AND every subpath export (e.g. core's
-// "./storage-base" → "@matatbread/matbot-core/storage-base"), so the resolver follows a subpath
-// import the same way it follows a top-level one.
-async function buildNameMap() {
-  const dirsAt = async (rel) => {
-    try { return (await readdir(path.join(repoRoot, rel), { withFileTypes: true }))
-      .filter(d => d.isDirectory()).map(d => path.join(rel, d.name)); }
-    catch { return []; }
-  };
-  const plugins1 = await dirsAt('plugins');
-  const plugins2 = (await Promise.all(plugins1.map(d => dirsAt(d)))).flat();
-  const roots = ['core', 'plugin-api', ...plugins1, ...plugins2];
-
-  const map = {};
-  for (const rel of roots) {
-    try {
-      const pkg = JSON.parse(await readFile(path.join(repoRoot, rel, 'package.json'), 'utf8'));
-      if (!pkg.name) continue;
-      const exp = pkg.exports;
-      const entries = (typeof exp === 'object' && exp !== null && !Array.isArray(exp)
-                       && Object.keys(exp).some(k => k.startsWith('.')))
-        ? Object.entries(exp)
-        : [['.', exp]];
-      for (const [sub, val] of entries) {
-        const entry = resolveExportsEntry(val);
-        if (typeof entry !== 'string') continue;
-        const spec = sub === '.' ? pkg.name : pkg.name + sub.slice(1);
-        map[spec] = idOf(path.join(repoRoot, rel, entry));
-      }
-    } catch { /* no/invalid package.json */ }
-  }
-  return map;
-}
-
-// A config plugin/provider path ("plugins/http") → its entry module id.
-async function entryForPath(rel) {
-  const dir = path.join(repoRoot, rel);
-  const pkg = JSON.parse(await readFile(path.join(dir, 'package.json'), 'utf8'));
-  const entry = resolveExportsEntry(pkg.exports);
-  if (typeof entry !== 'string') throw new Error(`No exports["."] for ${rel}`);
-  const runtimes = Array.isArray(pkg.matbotRuntime)
-    ? pkg.matbotRuntime.filter(r => r === 'node' || r === 'browser')
-    : undefined;
-  return { id: idOf(path.join(dir, entry)), name: pkg.name ?? rel, runtimes, description: pkg.description, version: pkg.version };
-}
-
-const SPEC_RE = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)(['"])([^'"]+)\1/g;
-const isRelative = (s) => s.startsWith('./') || s.startsWith('../');
-
-function resolveRel(importerId, spec, sources) {
-  const dir   = importerId.slice(0, importerId.lastIndexOf('/'));
-  const parts = (dir + '/' + spec).split('/');
-  const out   = [];
-  for (const p of parts) { if (p === '' || p === '.') continue; if (p === '..') out.pop(); else out.push(p); }
-  let id = '/' + out.join('/');
-  if (sources[id] === undefined && id.endsWith('.js')) {
-    const tsId = id.slice(0, -3) + '.ts';
-    return tsId;
-  }
-  return id;
-}
-
-async function collect(rootIds, nameMap) {
-  const sources = {};
-  const usedNames = {};
-  const queue = [...rootIds];
-  const seen = new Set();
-
-  while (queue.length) {
-    const id = queue.shift();
-    if (seen.has(id)) continue;
-    seen.add(id);
-
-    let src;
-    try { src = await readFile(absOf(id), 'utf8'); }
-    catch { console.warn(`[assemble] missing source: ${id}`); continue; }
-    sources[id] = src;
-
-    for (const m of src.matchAll(SPEC_RE)) {
-      const spec = m[2];
-      if (isRelative(spec)) {
-        queue.push(resolveRel(id, spec, sources));
-      } else if (nameMap[spec] !== undefined) {
-        usedNames[spec] = nameMap[spec];
-        queue.push(nameMap[spec]);
-      } else if (!spec.startsWith('node:') && !spec.includes(' ') && /^[@a-z]/.test(spec)) {
-        // A bare specifier that isn't a workspace package — shouldn't happen in the browser graph.
-        console.warn(`[assemble] unknown bare import "${spec}" (from ${id}) — not inlined.`);
-      }
-    }
-  }
-  return { sources, usedNames };
-}
-
-// Escape `</script` so an inlined <script> body cannot be terminated early. For the JSON payload this
-// is loss-free (\/ is a valid JSON escape that parses back to /); for JS bodies it is the standard hack.
 const guard = (s) => s.replace(/<\/(script)/gi, '<\\/$1');
+
+const TOOL_TYPE_INDEX = '@matatbread/matbot-tool-types-browser';
+
+// Module id → the name of the plugin whose package holds it, or the ToolTypeIndex plugin's for a package
+// that is not a plugin.
+async function packageOwners(ids) {
+  const byDir = new Map();
+  const ownerAt = async (dir) => {
+    if (byDir.has(dir)) return byDir.get(dir);
+    let owner;
+    try {
+      const pkg = JSON.parse(await readFile(path.join(dir, 'package.json'), 'utf8'));
+      owner = runtimesOf(pkg) !== undefined ? pkg.name : TOOL_TYPE_INDEX;
+    } catch {
+      const up = path.dirname(dir);
+      owner = up === dir ? TOOL_TYPE_INDEX : await ownerAt(up);
+    }
+    byDir.set(dir, owner);
+    return owner;
+  };
+  const owners = new Map();
+  for (const id of ids) owners.set(id, await ownerAt(path.dirname(path.join(repoRoot, id))));
+  return id => owners.get(id);
+}
 
 async function main() {
   const args = process.argv.slice(2);
@@ -157,7 +54,7 @@ async function main() {
   // Resolve config plugin + provider paths to entry ids; build synthetic specifiers and name map.
   const SYN = (id) => 'mbmod:' + id;
   const specNames = {};
-  // spec → declared matbotRuntime; the browser resolver reads this so the loader can skip a
+  // spec → declared runtimes; the browser resolver reads this so the loader can skip a
   // node-only plugin before importing it (the build-time analogue of walking package.json on node).
   const specRuntimes = {};
   // spec → package.json version; the browser resolver reads this to stamp plugin.version (the
@@ -169,7 +66,7 @@ async function main() {
   for (const rel of config.plugins) {
     const { id, name, runtimes, version } = await entryForPath(rel);
     if (runtimes !== undefined && !runtimes.includes('browser')) {
-      console.warn(`[matbot] assemble: plugin "${rel}" declares matbotRuntime [${runtimes.join(', ')}] — it cannot run in the browser; baking it anyway, but it will be skipped at boot.`);
+      console.warn(`[matbot] assemble: plugin "${rel}" runs on [${runtimes.join(', ')}] — it cannot run in the browser; baking it anyway, but it will be skipped at boot.`);
     }
     rootIds.push(id);
     const spec = SYN(id);
@@ -201,7 +98,7 @@ async function main() {
   for (const rel of config.bundledPlugins ?? []) {
     const { id, name, runtimes, description, version } = await entryForPath(rel);
     if (runtimes !== undefined && !runtimes.includes('browser')) {
-      console.warn(`[matbot] assemble: bundled plugin "${rel}" declares matbotRuntime [${runtimes.join(', ')}] — it cannot run in the browser; baking it anyway, but it will fail to load.`);
+      console.warn(`[matbot] assemble: bundled plugin "${rel}" runs on [${runtimes.join(', ')}] — it cannot run in the browser; baking it anyway, but it will fail to load.`);
     }
     rootIds.push(id);
     const spec = SYN(id);
@@ -252,7 +149,7 @@ async function main() {
   // Strip types at BUILD time so the browser loads ready-to-run JS and boots instantly (no in-page
   // stripping of 55 modules). Runtime remote-plugin loading lazy-loads sucrase from a CDN instead.
   const sources = {};
-  for (const [id, src] of Object.entries(rawSources)) sources[id] = stripTypes(src, id);
+  for (const [id, src] of Object.entries(rawSources)) sources[id] = id.endsWith('.ts') ? stripTypes(src, id) : src;
 
   // packageEntries: every workspace package whose entry was pulled into the graph (so the import map
   // can map its bare name → blob), plus the ones referenced by config even if only dynamically. Provider
@@ -284,45 +181,54 @@ async function main() {
   // The web-bundle's own package version → reported by about_matbot as the harness version.
   const harnessVersion = JSON.parse(await readFile(path.join(here, 'package.json'), 'utf8')).version;
 
-  // Per-tool wire contracts ({ params, result }) baked in, because a ToolContracts augmentation is
-  // type-only and vanishes once stripped — the browser ToolTypeIndex folds these into built-in tools'
-  // wire descriptions exactly as node does.
+  // Each plugin's tool contracts ({ params, result } by tool name), baked in because a ToolContracts
+  // augmentation is type-only and vanishes once stripped. host-web stamps them on the plugin as it loads
+  // it (`MatbotPlugin.toolContracts`), where the browser ToolTypeIndex plugin reads them.
   //
-  // WHICH tools comes from the RAW source of the baked graph (the compiler-free scanner the browser also
-  // runs over http-fetched plugins at runtime), so the set matches what actually loads in this bundle.
+  // WHICH tools comes from the RAW source of the baked graph (the compiler-free scanner host-web also
+  // runs over a fetched plugin), each module's contracts going to the plugin whose package holds it. A
+  // module of a package that is not a plugin (plugin-api's declarations of core's own tools, a `-types`
+  // package) goes to the ToolTypeIndex plugin, the one plugin that reads contracts it does not own.
   // The TEXT comes from the node compiler, which is available here at build time and is what node itself
   // uses — the regex scanner cannot expand a named shape (`ProviderListResult`) to its fields, and a
   // browser that showed the model a bare name where node shows the structure would be the very
   // node/browser divergence this bake exists to remove. Regex text is the fallback for anything the
   // compiler pass didn't produce.
-  let toolContracts = {};
+  const pluginContracts = {};
   try {
     // The CLI's resolve hook, registered before anything in this pass is imported and not at the top of
     // this file: it remaps `*.js` specifiers onto the `*.ts` files matbot actually ships, which node's
     // native stripper does not do. Each module here once had only type-only imports, therefore erased,
     // so the missing hook stayed invisible until one grew a real import — build-dts.ts first, then
-    // tool-types.ts (`contractArms`). Reusing register.js rather than registering ts-hooks.js directly
+    // tool-types.ts (`contractArms`). Reusing register.js rather than registering host-node's hooks directly
     // keeps its `exclude` plumbing in one place.
     await import('../../apps/cli/register.js');
-    const { extractToolContracts, collectContractAliases } = await import('../../plugins/browser/src/tool-types.ts');
+    const { extractToolContracts, collectContractAliases } = await import('../../host-web/src/contracts.ts');
     // Two passes: a tool whose contract is shared between the node and browser implementations names an
     // arm-union declared in plugin-api (see plugin-api/src/types/builtin-tools.ts), so the alias must be
     // in hand before the file that uses it is scanned — and import order does not guarantee that.
     const aliases = {};
     for (const src of Object.values(rawSources)) Object.assign(aliases, collectContractAliases(src));
-    for (const src of Object.values(rawSources)) Object.assign(toolContracts, extractToolContracts(src, aliases));
+    const ownerOf = await packageOwners(Object.keys(rawSources));
+    for (const [id, src] of Object.entries(rawSources)) {
+      const found = extractToolContracts(src, aliases);
+      if (Object.keys(found).length > 0) Object.assign(pluginContracts[ownerOf(id)] ??= {}, found);
+    }
 
     const { buildMatbotToolsDts } = await import('../../plugins/tool-types/src/build-dts.ts');
     // Described for the browser: the bundle's own plugins (webllm, google-drive's `managedBy`) are in, and
     // a node-only declaration of a shared shape is out.
     const compiled = (await buildMatbotToolsDts(repoRoot, undefined, undefined, undefined, 'browser'))?.contracts ?? {};
-    let upgraded = 0;
-    for (const name of Object.keys(toolContracts)) {
-      if (compiled[name] === undefined) continue;
-      toolContracts[name] = compiled[name];
-      upgraded++;
+    let baked = 0, upgraded = 0;
+    for (const contracts of Object.values(pluginContracts)) {
+      for (const name of Object.keys(contracts)) {
+        baked++;
+        if (compiled[name] === undefined) continue;
+        contracts[name] = compiled[name];
+        upgraded++;
+      }
     }
-    console.log(`[assemble] baked ${Object.keys(toolContracts).length} tool contracts (${upgraded} from the compiler)`);
+    console.log(`[assemble] baked ${baked} tool contracts across ${Object.keys(pluginContracts).length} plugins (${upgraded} from the compiler)`);
   } catch (e) {
     // A missing TypeScript compiler is an environment this bake tolerates — the regex scanner above has
     // already produced call shapes, and an install without the compiler can still assemble. ANY OTHER
@@ -344,7 +250,7 @@ async function main() {
     specRuntimes,
     specVersions,
     ...(harnessVersion !== undefined ? { harnessVersion } : {}),
-    toolContracts,
+    pluginContracts,
     assets,
     config: {
       plugins:   pluginSpecs,
@@ -358,7 +264,7 @@ async function main() {
     },
   };
 
-  const loader   = await readFile(path.join(here, 'src/loader.js'), 'utf8');
+  const loader   = await pageLoader() + '\n' + await readFile(path.join(here, 'src/loader.js'), 'utf8');
   const template = await readFile(path.join(here, 'index.template.html'), 'utf8');
 
   const moduleCount = Object.keys(sources).length;

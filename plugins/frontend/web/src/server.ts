@@ -1,18 +1,18 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import type {
-  MatbotPlugin, Principal, Session, Store, Tool, ToolRegistry, FileStore, Vault,
-  FormField, PromptFn, SessionRunner, WatchVisibility, VisibilityQuery, FilePartition, SteeringMode,
-  Notifier, Notification, UserContent, MimeType, MediaRejectedError, PermissionGate, PipelineEvent, SessionPrompter,
-  EphemeralRun,
-} from '@matatbread/matbot-core';
 import {
-  createSession, promptCancelledError, runAs, tryCurrentPrincipal, ItemChangeKind, RegistryChangeKind,
-  isMediaRejectedError, failureOf, FAILURE_STATUS, runEphemeralTurn,
-} from '@matatbread/matbot-core';
-import { bindGate, defaultingPrompt, HTTP_TOOL_SESSION, SessionBusyKind } from '@matatbread/matbot-plugin-api';
+  type MatbotPlugin, type Principal, type Session, type Store, type Tool, type ToolRegistry, type FileStore,
+  type Vault, type FormField, type PromptFn, type SessionRunner, type WatchVisibility, type VisibilityQuery,
+  type FilePartition, type SteeringMode, type Notifier, type Notification, type UserContent, type MimeType,
+  type MediaRejectedError, type PermissionGate, type PipelineEvent, type SessionPrompter, type EphemeralRun,
+  promptCancelledError, runAs, tryCurrentPrincipal, ItemChangeKind, RegistryChangeKind, isMediaRejectedError,
+  failureOf, FAILURE_STATUS, bindGate, defaultingPrompt, HTTP_TOOL_SESSION, SessionBusyKind, createSession,
+  runEphemeralTurn,
+} from '@matatbread/matbot-plugin-api';
+import { clientEvent } from './client-event.js';
 import { sseComment, sseEvent } from './sse-writer.js';
 import { makeWebEnvTool } from './web-env.js';
 import { trackOwnConnections } from './own-connections.js';
+import { isAllowedHost } from './allowed-hosts.js';
 import { promises } from "node:fs";
 const { readFile } = promises;
 
@@ -28,6 +28,9 @@ export interface WebServerDeps {
    *  Absent ⇒ same-origin only. It was `*`, which on an installation walled off by its network rather than
    *  by a login let any page a user on that network visited read and drive the whole API. */
   cors?:          string;
+  /** The hostnames a request's `Host` may name, besides `localhost` and any IP address (`parseAllowedHosts`).
+   *  Absent ⇒ not checked. */
+  allowedHosts?:  ReadonlySet<string>;
   /** Refuse every request arriving on a connection this process opened. The model acts on the network
    *  from inside this process — the `http` tool, a body's `fetch` — and the UI's endpoints answer prompts,
    *  including the gate prompts that exist so a human decides what the model cannot. Off unless asked,
@@ -595,6 +598,11 @@ export function createWebServer(deps: WebServerDeps) {
       return;
     }
 
+    if (deps.allowedHosts !== undefined && !isAllowedHost(req, deps.allowedHosts)) {
+      json(res, 421, { error: `This server does not answer to the host "${req.headers.host ?? ''}". Add it to frontend-web's allowed_hosts setting if it should.` });
+      return;
+    }
+
     for (const [k, v] of Object.entries(cors())) res.setHeader(k, v);
     // Every response carries the serving build, including the SSE streams and the static assets. Routes
     // that writeHead their own header object keep this one — writeHead merges over what setHeader set.
@@ -790,16 +798,19 @@ export function createWebServer(deps: WebServerDeps) {
     // --- POST /sessions ---
     if (method === 'POST' && url === '/sessions') {
       // An empty body is the original form and still means a plain active session.
-      let body: { status?: unknown };
+      let body: { status?: unknown; read?: unknown };
       try {
         const raw = await readBody(req);
-        body = raw.trim() === '' ? {} : JSON.parse(raw) as { status?: unknown };
+        body = raw.trim() === '' ? {} : JSON.parse(raw) as { status?: unknown; read?: unknown };
       } catch { json(res, 400, { error: 'Invalid JSON' }); return; }
-      const { status } = body;
+      const { status, read } = body;
       if (status !== undefined && status !== 'active' && status !== 'archived' && status !== 'pinned') {
         json(res, 400, { error: `"status" must be "active", "archived" or "pinned".` }); return;
       }
-      const session = createSession(status !== undefined ? { status } : {});
+      if (read !== undefined && typeof read !== 'boolean') { json(res, 400, { error: '"read" must be a boolean.' }); return; }
+      const created = createSession(status !== undefined ? { status } : {});
+      // `readAt` is the sessions plugin's: absent, a session is not tracked, and never shows as unread.
+      const session = read === true ? { ...created, readAt: created.createdAt } : created;
       await deps.store.set(session.id, session);
       json(res, 201, { id: session.id });
       return;
@@ -947,7 +958,7 @@ export function createWebServer(deps: WebServerDeps) {
             if (!res.writable) break;
             // Pump bookkeeping, not turn content (app.js has no case for it).
             if (ev.type === 'idle') continue;
-            res.write(sseEvent(ev.type, ev));
+            res.write(sseEvent(ev.type, clientEvent(ev)));
           }
         } catch { /* stream torn down */ }
       })();
@@ -984,7 +995,7 @@ export function createWebServer(deps: WebServerDeps) {
         });
         for await (const ev of turn) {
           if (!res.writable) break;
-          res.write(sseEvent(ev.type, ev));
+          res.write(sseEvent(ev.type, clientEvent(ev)));
         }
       } catch (e) {
         if (res.writable) res.write(sseEvent('error', { type: 'error', error: String(e), traceId }));

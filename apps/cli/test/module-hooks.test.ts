@@ -7,11 +7,11 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { DIR_LINK } from './fixtures/dir-link.ts';
-import { hostDirName } from '../src/plugins/cache-layout.js';
+import { hostDirName } from '../../../host-node/src/fetch/cache-layout.js';
 
 const PORT9 = hostDirName('127.0.0.1:9');
 
-// What the CLI's module hooks promise (ts-hooks.js), checked through the hooks this suite itself runs under
+// What host-node's module hooks promise (fetch/fetch-hooks.js), checked through the hooks this suite itself runs under
 // (`--import ./register.js`), against fixtures shaped like matbot's own source and a plugin reload.
 const cli = join(import.meta.dirname, '..');
 
@@ -75,6 +75,40 @@ test('a reload stamp reaches a plugin\'s own imports and stops at the host singl
     assert.equal(mod.api, await import(pathToFileURL(apiEntry).href));
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// A plugin npm installed into a project under a global CLI has a copy of plugin-api of its own beside it.
+test('a plugin\'s own copy of plugin-api is replaced by the host\'s, if it is the same major', async () => {
+  const API = '@matatbread/matbot-plugin-api';
+  const fromCore = createRequire(createRequire(join(cli, 'package.json')).resolve('@matatbread/matbot-core'));
+  const host = (sub: string) => import(pathToFileURL(fromCore.resolve(`${API}${sub}`)).href);
+  const major = String(fromCore(join(dirname(dirname(fromCore.resolve(API))), 'package.json')).version).split('.')[0];
+  const withCopy = (version: string) => fixture({
+    'plugin.ts':
+      `import { createRequire } from 'node:module';\n` +
+      `export * as api from '${API}';\nexport * as storage from '${API}/storage-base';\n` +
+      `export const required: string = createRequire(import.meta.url).resolve('${API}');\n`,
+    [`node_modules/${API}/package.json`]: JSON.stringify({
+      name: API, version, type: 'module', exports: { '.': './index.js', './storage-base': './storage.js' } }),
+    [`node_modules/${API}/index.js`]: `export const own = true;\n`,
+    [`node_modules/${API}/storage.js`]: `export const own = true;\n`,
+  });
+  const same = withCopy(`${major}.0.0`), other = withCopy('0.3.1');
+  try {
+    // Loaded and reloaded: the freshness hook sits above, and must not stamp what this one answered.
+    for (const query of ['', '?mbfresh=9']) {
+      const mod = await import(pathToFileURL(join(same, 'plugin.ts')).href + query);
+      assert.equal(mod.api, await host(''));
+      assert.equal(mod.storage, await host('/storage-base'), 'a subpath too');
+      assert.ok(mod.required.startsWith(same), 'require.resolve still says what is on disk');
+    }
+    const mod = await import(pathToFileURL(join(other, 'plugin.ts')).href);
+    assert.equal(mod.api.own, true, 'another major keeps its own, for the loader to refuse by version');
+    assert.equal(mod.storage.own, true);
+  } finally {
+    rmSync(same, { recursive: true, force: true });
+    rmSync(other, { recursive: true, force: true });
   }
 });
 

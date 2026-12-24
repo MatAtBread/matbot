@@ -147,7 +147,8 @@ export interface Link {
   panel:  string;
   text?:  string;
   id?:    string;
-  where?: Record<Path, string>;
+  /** Show the target's rows this holds of: paths in the target's rows, placeholders against this one. */
+  where?: Cond;
 }
 
 // ── A view: a panel as `control_ui view` resolves it, for a frontend to draw without reading the description ──
@@ -166,7 +167,7 @@ export interface InputView { prompt: string; choices?: { value: string; text: st
 export interface VerbView { ref: string; name: string; icon?: string; opens?: 'url' | 'session' | 'file'; input?: Record<string, InputView> }
 
 /** A filtered link, with how many rows it leads to; or one leading to a row by id. */
-export interface LinkView { panel: string; text: string; where?: Record<string, string>; count?: number; id?: string }
+export interface LinkView { panel: string; text: string; where?: Cond; count?: number; id?: string }
 
 export interface RowView {
   id:       string;
@@ -196,7 +197,7 @@ export interface PanelView {
   /** Only the shown groups; none, and `absent` is set, when no group's tool is registered. */
   groups:  GroupView[];
   absent?: string;
-  where?:  Record<string, string>;
+  where?:  Cond;
   /** What the rows can be grouped by, each named by its field's `title` or its path and carrying that field's
    *  kind, and the grouping in force (`null`: none). A `date`, `size` or `number` one sorts the rows, newest
    *  or largest first, into no sections. Absent when no shown group offers any. */
@@ -276,9 +277,9 @@ declare module '@matatbread/matbot-plugin-api' {
       | ToolContract<{ panel: string; hidden: boolean }, { action: 'show'; panel: string }>
       | ToolContract<{ panel: string; hidden: boolean }, { action: 'hide'; panel: string }>
       | ToolContract<CheckReport, { action: 'check'; panel: unknown }>
-      | ToolContract<PanelView,   { action: 'view'; panel: string; where?: Record<string, string>; group?: string; context?: ViewContext }>
+      | ToolContract<PanelView,   { action: 'view'; panel: string; where?: Cond; group?: string; context?: ViewContext }>
       // `key`, and the view's `where`: the section a section's verb is run on.
       | ToolContract<RunOutcome,  { action: 'run'; panel: string; verb: string; selected?: string; input?: Record<string, string>;
-                                    visible?: string[]; key?: string | null; where?: Record<string, string>; context?: ViewContext }>;
+                                    visible?: string[]; key?: string | null; where?: Cond; context?: ViewContext }>;
   }
 }

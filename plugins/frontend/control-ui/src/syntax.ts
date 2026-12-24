@@ -1,6 +1,6 @@
-import { StoreQueryError, type Filter } from '@matatbread/matbot-plugin-api';
-import { compileFilter, validateQuery } from '@matatbread/matbot-core/storage-base';
-import type { Cond } from './types.js';
+import { isStoreQueryError, type Filter } from '@matatbread/matbot-plugin-api';
+import { compileFilter, validateQuery } from '@matatbread/matbot-plugin-api/storage-base';
+import type { Cond } from '@matatbread/matbot-control-ui-types';
 
 // A description's string syntaxes (paths and placeholders) and its conditions, for the checker and for any frontend
 // written in TypeScript.
@@ -25,7 +25,7 @@ export const COND_TOKENS: ReadonlySet<TokenName> = new Set(['runtime', 'session'
 type Leaf = Exclude<Filter, { op: 'and' | 'or' | 'not' }>;
 
 // Each `value` with its placeholder bound, or undefined when one has nothing to bind.
-function bindCond(f: Filter, b: Bindings): Filter | undefined {
+export function bindCond(f: Filter, b: Bindings): Filter | undefined {
   switch (f.op) {
     case 'and': case 'or': {
       const clauses = f.clauses.map(c => bindCond(c, b));
@@ -45,13 +45,15 @@ function bindCond(f: Filter, b: Bindings): Filter | undefined {
   }
 }
 
-/** Why `cond` is not a condition, `at` naming where in it; undefined when it is one. */
-export function condProblem(cond: unknown, at: string): { at: string; message: string } | undefined {
+/** Why `cond` is not a condition, `at` naming where in it; undefined when it is one. Its values may hold only
+ *  the placeholders known without a row unless `anyToken`, where the caller checks them against its own scope. */
+export function condProblem(cond: unknown, at: string, anyToken = false): { at: string; message: string } | undefined {
   try { validateQuery({ where: cond as Filter }); }
   catch (e) {
-    if (!(e instanceof StoreQueryError)) throw e;
+    if (!isStoreQueryError(e)) throw e;
     return { at: at + e.pointer.replace(/^\/where/, '').replace(/\//g, '.'), message: e.message };
   }
+  if (anyToken) return undefined;
   const stray = (f: Filter, here: string): { at: string; message: string } | undefined => {
     switch (f.op) {
       case 'and': case 'or': for (const [i, c] of f.clauses.entries()) { const p = stray(c, `${here}.clauses.${i}`); if (p) return p; } return undefined;

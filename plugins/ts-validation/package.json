@@ -1,19 +1,17 @@
 {
   "name": "@matatbread/matbot-tool-ts-validation",
-  "matbotRuntime": [
-    "node"
-  ],
-  "version": "0.6.0",
+  "matbotDisposition": "standard",
+  "version": "1.0.0",
   "engines": {
     "node": ">=24.0.0"
   },
   "files": [
     "src"
   ],
-  "description": "Validates tool-call inputs against each tool's ToolContract params TYPE (not its projected JSON Schema), returning an error result on mismatch so the model can self-correct. Hard-depends on @matatbread/matbot-tool-types (node only), installing it itself if it is not already loaded — so there is no load-order requirement.",
+  "description": "`validate` hook: checks tool-call inputs against each tool's ToolContract params type, stricter than its schema. Loads beside json-validation; a call either refuses is refused. keywords:matbot-plugin-node",
   "keywords": [
     "matbot",
-    "matbot-plugin",
+    "matbot-plugin-node",
     "llm",
     "ai",
     "agent",
@@ -40,8 +38,7 @@
     "@matatbread/matbot-tool-types": "workspace:^"
   },
   "peerDependencies": {
-    "@matatbread/matbot-plugin-api": "workspace:^",
-    "@matatbread/matbot-core": "workspace:^"
+    "@matatbread/matbot-plugin-api": "workspace:^"
   },
   "devDependencies": {
     "@types/node": "catalog:",

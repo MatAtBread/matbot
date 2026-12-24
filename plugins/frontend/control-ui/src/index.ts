@@ -2,8 +2,12 @@ import { PLUGIN_API_VERSION, RegistryChangeKind } from '@matatbread/matbot-plugi
 import type { MatbotMachine, MatbotPluginSpec, Tool, ToolResultOf } from '@matatbread/matbot-plugin-api';
 import { checkPanel, checkStoreVerbs, checkStructure } from './check.js';
 import { OWN_PANELS, PANELS_PANEL } from './panels.js';
-import { PanelError, type CheckReport, type FrontendControlUI, type ListedPanel, type Panel, type Registration, type StoreVerbs, type ViewContext } from './types.js';
+import { PanelError } from './types.js';
+import type {
+  CheckReport, Cond, FrontendControlUI, ListedPanel, Panel, Registration, StoreVerbs, ViewContext,
+} from '@matatbread/matbot-control-ui-types';
 import { Resolver } from './view.js';
+import { condProblem } from './syntax.js';
 
 export * from './types.js';
 export * from './syntax.js';
@@ -109,9 +113,9 @@ type Request =
   | { action: 'list' }
   | { action: 'show' | 'hide'; panel: string }
   | { action: 'check'; panel: unknown }
-  | { action: 'view'; panel: string; where?: Record<string, string>; group?: string; context?: ViewContext }
+  | { action: 'view'; panel: string; where?: Cond; group?: string; context?: ViewContext }
   | { action: 'run'; panel: string; verb: string; selected?: string; input?: Record<string, string>; visible?: string[];
-      key?: string | null; where?: Record<string, string>; context?: ViewContext };
+      key?: string | null; where?: Cond; context?: ViewContext };
 
 function controlUiTool(registry: FrontendControlUI, machine: MatbotMachine): Tool<ToolResultOf<'control_ui'>> {
   return {
@@ -130,7 +134,7 @@ function controlUiTool(registry: FrontendControlUI, machine: MatbotMachine): Too
       properties: {
         action:   { type: 'string', enum: ['list', 'show', 'hide', 'check', 'view', 'run'] },
         panel:    { description: 'check: the panel description; view, run, show, hide: the panel\'s name' },
-        where:    { type: 'object', description: 'view: only the rows whose paths equal these values; run: the view\'s, for a section\'s verb' },
+        where:    { type: 'object', description: 'view: only the rows this condition holds of, in the store query grammar (a Filter); run: the view\'s, for a section\'s verb' },
         group:    { type: 'string', description: 'view: the path to group rows by, one of the view\'s grouping options; "" for none' },
         verb:     { type: 'string', description: 'run: the verb\'s ref, as the view gave it' },
         selected: { type: 'string', description: 'run: the row\'s id, for a row\'s verb' },
@@ -172,6 +176,8 @@ function controlUiTool(registry: FrontendControlUI, machine: MatbotMachine): Too
           case 'check': yield { type: 'result', value: await registry.check(req.panel) }; return;
           // A failure here is the verb's or the listing's, for the frontend to show: reported, not thrown.
           case 'view': case 'run': {
+            const bad = req.where !== undefined ? condProblem(req.where, 'where', true) : undefined;
+            if (bad) { yield { type: 'error', message: `${bad.at}: ${bad.message}`, failure: 'invalid' }; return; }
             const r = new Resolver(machine, ctx, visible, req.context, registry.storeVerbs());
             try {
               yield { type: 'result', value: req.action === 'view' ? await r.view(named(req.panel), req.where, req.group) : await r.run(named(req.panel), req.verb, req) };

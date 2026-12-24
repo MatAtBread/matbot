@@ -1,6 +1,6 @@
 # Security principal
 
-Moved unchanged from `CLAUDE.md`, which keeps the short form of these rules.
+Why the identity a piece of work runs as is carried ambiently rather than passed as an argument, and the details that make that safe. For the idea in brief, see [The ideas behind matbot](../IDEAS.md#7-identity-travels-with-the-work). [CLAUDE.md](../../CLAUDE.md) states these rules in short; this page explains them.
 
 ## Security principal
 
@@ -11,7 +11,7 @@ A `Principal` (`{ id, type }`) is the operation origin, carried **ambiently** (n
 - `runAs(principal, fn)` — establish for async extent
 - `enterPrincipal(principal)` — imperative entry (throws on re-entry)
 
-**Why ambient.** The principal must survive tool-use boundaries into `Store`/`FileStore`/`Vault`/`KnowledgeIndex`/`complete()`. Threading makes security opt-in; ambient propagation is un-forgettable.
+**Why ambient.** The principal must survive tool-use boundaries into `Store`/`FileStore`/`Vault`/`KnowledgeIndex`/`singleTurn()`. Threading makes security opt-in; ambient propagation is un-forgettable.
 
 **`runAs` covers deferred work, because the natural thing to write returns it.** A generator's body does not
 begin until the first pull, so an iterator returned out of the scope carried its whole extent outside it —

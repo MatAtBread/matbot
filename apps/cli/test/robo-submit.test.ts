@@ -1,15 +1,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  createSession, createSessionAppender, createSessionRunner, installPrincipalCarrier, installUsageCarrier, runAs,
-  isRequest, isRoboSubmit, ROBO_SUBMIT, trailingRoboSubmits, UNATTENDED_ROBO_SUBMITS, withSenderShown,
-} from '@matatbread/matbot-core';
-import type {
-  CompletionEvent, Message, Notifier, PermissionGate, PipelineEvent, PromptFn, ProviderAdapter, ProviderConfig,
-  ProviderRegistry, Session, SessionRunner, Store, SubmitOpenOpts, Tool, ToolContext,
-} from '@matatbread/matbot-core';
+  createSession, installPrincipalCarrier, runAs, isRequest, isRoboSubmit, ROBO_SUBMIT, withSenderShown,
+  type CompletionEvent, type Message, type Notifier, type PermissionGate, type PipelineEvent, type PromptFn,
+  type ProviderAdapter, type ProviderConfig, type ProviderRegistry, type Session, type SessionRunner, type Store,
+  type SubmitOpenOpts, type Tool, type ToolContext,
+} from '@matatbread/matbot-plugin-api';
+import { installUsageCarrier } from '@matatbread/matbot-core';
+import { createSessionAppender } from '../../../core/src/session-append.js';
+import { createSessionRunner, trailingRoboSubmits, UNATTENDED_ROBO_SUBMITS } from '../../../core/src/session-runner.js';
 import { makeSessionTools } from '@matatbread/matbot-sessions';
-import { createAlsPrincipalCarrier, createAlsUsageCarrier } from '@matatbread/matbot-host-node';
+import { createAlsPrincipalCarrier } from '../../../host-node/src/principal-als.js';
+import { createAlsUsageCarrier } from '../../../host-node/src/usage-als.js';
 
 installPrincipalCarrier(createAlsPrincipalCarrier());
 installUsageCarrier(createAlsUsageCarrier());

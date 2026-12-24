@@ -11,11 +11,14 @@
 // The in-process transport is server.ts re-expressed without HTTP: per-session subscribe, the busy
 // push, prompt parking, and the buffered tool-call ctx, all ported faithfully.
 
-import { createSession, currentPrincipal, promptCancelledError, runEphemeralTurn } from '@matatbread/matbot-core';
-import { PLUGIN_API_VERSION, SessionBusyKind, bindGate, HTTP_TOOL_SESSION } from '@matatbread/matbot-plugin-api';
+import {
+  createSession, runEphemeralTurn, currentPrincipal, promptCancelledError, PLUGIN_API_VERSION, SessionBusyKind,
+  bindGate, HTTP_TOOL_SESSION,
+} from '@matatbread/matbot-plugin-api';
 // The SAME tool definition the Node frontend registers (server.ts/plugin.ts) — identical name,
 // description, and schema in both UIs; only the evalInBrowser transport differs (hub vs HTTP SSE).
 import { makeWebEnvTool } from '../src/web-env.js';
+import { clientEvent } from '../src/client-event.js';
 
 // ── In-process transport ──────────────────────────────────────────────────────
 
@@ -118,6 +121,7 @@ function makeInProcessTransport(services) {
 
   async function createSessionFn(opts) {
     const session = createSession(opts?.status === undefined ? {} : { status: opts.status });
+    if (opts?.read === true) session.readAt = session.createdAt;
     await services.sessions.set(session.id, session);
     return { id: session.id };
   }
@@ -325,7 +329,7 @@ function makeInProcessTransport(services) {
       try {
         for await (const ev of view.events) {
           if (ev.type === 'idle') continue;
-          queue.push(ev); pump();
+          queue.push(clientEvent(ev)); pump();
         }
       } catch { /* torn down */ }
       finally { done = true; pump(); }

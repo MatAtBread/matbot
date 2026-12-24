@@ -5,12 +5,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { ProviderRegistryImpl, bindGate, checkProviderModel, closestIds, modelListed, CONFIRM_YES, CONFIRM_NO } from '@matatbread/matbot-core';
-import { createProviderTool } from '../src/plugins/tools/provider.js';
+import { ProviderRegistryImpl, createProviderTool } from '@matatbread/matbot-core';
+import {
+  bindGate, checkProviderModel, closestIds, modelListed, CONFIRM_YES, CONFIRM_NO, type ProviderAdapter,
+  type ProviderConfig, type PromptFn, type ToolContext, type ToolEvent, type FormField,
+} from '@matatbread/matbot-plugin-api';
+import { cliProviders } from '../src/plugins/cli-providers.js';
 import { AnthropicAdapter } from '@matatbread/matbot-provider-anthropic';
 import { OpenAICompatAdapter } from '@matatbread/matbot-provider-openai-compat';
 import { GoogleAdapter } from '@matatbread/matbot-provider-google';
-import type { ProviderAdapter, ProviderConfig, PromptFn, ToolContext, ToolEvent, FormField } from '@matatbread/matbot-core';
 
 // A mistyped model is otherwise found by the next turn failing, as a 404 that reads like a key or endpoint
 // fault. The endpoints can say which models they serve, so the name is checked where it is typed.
@@ -126,7 +129,7 @@ async function runAdd(model: string, answers: string[], models: (c: ProviderConf
   const providers = new ProviderRegistryImpl([]);
   const events: ToolEvent<unknown>[] = [];
   const input = { action: 'add', name: 'oai', module: '@test/fake-adapter', model, credentialEnvVar: 'OPENAI_KEY' };
-  for await (const e of createProviderTool(file, providers).executor.execute(input, ctx)) events.push(e);
+  for await (const e of createProviderTool(cliProviders(file, providers)).executor.execute(input, ctx)) events.push(e);
   const result = events.find(e => e.type === 'result' || e.type === 'error') as { value?: { message: string } };
   return { prompts, providers, listedWith, message: result.value?.message ?? '', yaml: await readFile(file, 'utf8'), events };
 }

@@ -1,11 +1,13 @@
-import { PLUGIN_API_VERSION, StoreQueryError, isReadOnlyError } from '@matatbread/matbot-plugin-api';
+import { FILTER_GRAMMAR, PLUGIN_API_VERSION, isStoreQueryError, isReadOnlyError } from '@matatbread/matbot-plugin-api';
 import type {
   MatbotPluginSpec, MatbotMachine, Tool, ToolEvent, ToolContract, ToolResultOf, Store, StoreQuery,
 } from '@matatbread/matbot-plugin-api';
-import type { StoreDef, StoreRecord } from './types.js';
+import { META_NAMESPACE, type StoreDef, type StoreRecord } from './types.js';
+import { describeStores } from './panels.js';
 import { parseShape, shapeName, shapeType } from './shape.js';
 
 export type { StoreDef, StoreRecord } from './types.js';
+export { storePanel } from './panels.js';
 
 declare module '@matatbread/matbot-plugin-api' {
   interface ToolContracts {
@@ -16,8 +18,6 @@ declare module '@matatbread/matbot-plugin-api' {
       | ToolContract<{ stores: StoreDef[] }, { action: 'list' }>;
   }
 }
-
-const META_NAMESPACE = 'store_tools';
 
 // Where a store the model creates keeps its documents. A namespace of its own is what keeps a model-named
 // store out of every plugin's: unprefixed, `create email_accounts` before matbot-email is installed
@@ -347,19 +347,8 @@ function makeStoreTool(pluginName: string | undefined, def: StoreDef, store: Sto
       '  limit?:  number;  // 0 = count only: no items, just `total`\n' +
       '  cursor?: string;  // opaque & self-contained — to page, send back ONLY a previous result’s `cursor` (it already carries where/sort/limit/position); anything passed alongside it is ignored\n' +
       '};\n' +
-      'type Filter =\n' +
-      "  | { op: 'eq' | 'neq';                field: FieldPath; value: string | number | boolean }\n" +
-      "  | { op: 'lt' | 'lte' | 'gt' | 'gte'; field: FieldPath; value: string | number }\n" +
-      "  | { op: 'in' | 'nin';                field: FieldPath; value: (string | number | boolean)[] }\n" +
-      "  | { op: 'exists';                    field: FieldPath; value: boolean }                    // true = present & non-null; false = absent or null\n" +
-      "  | { op: 'stringContains';            field: FieldPath; value: string }                     // substring of a string field\n" +
-      "  | { op: 'stringStartsWith';          field: FieldPath; value: string }                     // prefix of a string field\n" +
-      "  | { op: 'stringMatches';             field: FieldPath; value: string }                     // JS RegExp source, u flag, unanchored: use ^ and $\n" +
-      "  | { op: 'arrayContains';             field: FieldPath; value: string | number | boolean }  // element of an array field\n" +
-      "  | { op: 'and' | 'or';                clauses: Filter[] }\n" +
-      "  | { op: 'not';                       clause: Filter };\n" +
+      FILTER_GRAMMAR + '\n' +
       '```\n' +
-      'Comparisons are type-strict (5 ≠ "5"); null/absent match nothing except `{op:\'exists\',value:false}` — never compare to null. ' +
       '`query` returns `{ items, cursor?, total? }`. To COUNT matches without fetching them, use a ' +
       'limit of 0 — the filter still runs and `total` is the answer, but no document is returned: ' +
       '`{ "action": "query", "query": { "limit": 0 } }`.\n\n' +
@@ -443,7 +432,7 @@ function makeStoreTool(pluginName: string | undefined, def: StoreDef, store: Sto
             try {
               res = await store.query(input.query ?? {});
             } catch (e) {
-              if (e instanceof StoreQueryError) {
+              if (isStoreQueryError(e)) {
                 yield { type: 'error', message: `Invalid query at ${e.pointer}: ${e.message}. See the \`query\` grammar in this tool's description for the exact StoreQuery shape.` };
                 return;
               }
@@ -583,6 +572,8 @@ function makeStoreActionTool(services: MatbotMachine, meta: Store<StoreDef>): To
 
 // ── plugin ──────────────────────────────────────────────────────────────────────
 
+let withdrawPanels: (() => void) | undefined;
+
 export const plugin: MatbotPluginSpec = {
   apiVersion: PLUGIN_API_VERSION,
   manifest: {
@@ -601,5 +592,11 @@ export const plugin: MatbotPluginSpec = {
       if (def.owner !== undefined && def.owner !== services.self?.name) continue;
       registerStoreTool(services, def);
     }
+    withdrawPanels = describeStores(services);
+  },
+
+  async teardown() {
+    withdrawPanels?.();
+    withdrawPanels = undefined;
   },
 };

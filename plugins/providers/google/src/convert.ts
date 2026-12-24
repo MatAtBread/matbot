@@ -1,6 +1,6 @@
 import type { Message, Tool } from '@matatbread/matbot-plugin-api';
 import { foreignToolNote, signedBy } from '@matatbread/matbot-provider-openai-compat';
-import { textDocument } from '@matatbread/matbot-core/providers-base';
+import { textDocument } from '@matatbread/matbot-plugin-api/providers-base';
 
 // ── Native Gemini (generateContent) wire types ────────────────────────────────
 // See https://ai.google.dev/api/generate-content. The native format differs from OpenAI's in three
@@ -177,6 +177,8 @@ export function toGeminiContents(messages: Message[], current?: { name: string; 
         parts.push({ functionResponse: { name, response: toResponseObject(c.result), id: c.id } });
       }
       if (parts.length > 0) built.push({ role: 'user', parts });
+      // The runner folds a turn's ephemeral context onto the last message, which after a tool round is this one.
+      built.push(...toGeminiContents([{ ...msg, role: 'user', content: msg.content.filter(c => c.type !== 'tool-result') }], current));
       continue;
     }
 

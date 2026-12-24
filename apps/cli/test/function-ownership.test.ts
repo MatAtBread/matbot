@@ -1,8 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { stripTypeScriptTypes } from 'node:module';
-import { HookRegistry, readOnlyError } from '@matatbread/matbot-core';
-import type { MatbotMachine, Tool, ToolContext, ToolEvent, ToolTypeIndex } from '@matatbread/matbot-core';
+import { HookRegistry } from '../../../core/src/hooks.js';
+import {
+  readOnlyError, type MatbotMachine, type Tool, type ToolContext, type ToolEvent, type ToolTypeIndex,
+} from '@matatbread/matbot-plugin-api';
 import { createFunctionToolsPlugin } from '@matatbread/matbot-function-tools';
 
 // What function-tools may do to the tool registry: only ever replace or remove a tool it put there, and
@@ -48,7 +50,8 @@ async function rig(seed: (r: Omit<Rig, 'call' | 'swap'>) => void = () => {}): Pr
     TypeScriptStripper: { strip: (s: string) => stripTypeScriptTypes(s) },
     ToolTypeIndex: index,
     Notifier: { notify() {}, consume() {} },
-    mounted: { observe(_o: unknown, h: () => void | Promise<void>) { observers.push(h); } },
+    // The StorageBackend observer is the swap this rig fires; any other (control-ui's) has nothing to see.
+    mounted: { observe(o: { key: string }, h: () => void | Promise<void>) { if (o.key === 'StorageBackend') observers.push(h); } },
     systemContext: { register() {} },
     // function-tools keeps its permission lineage in its own settings.
     settings: (() => { const m = new Map<string, unknown>(); const s = { get: async (k: string) => m.get(k), set: async (k: string, v: unknown) => { m.set(k, v); }, delete: async (k: string) => { m.delete(k); }, entries: async () => Object.fromEntries(m) }; return () => s; })(),

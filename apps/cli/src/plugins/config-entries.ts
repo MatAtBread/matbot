@@ -1,6 +1,6 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { locateSequence, parseYaml, type YamlMap } from '../yaml.js';
-import { classifySpecifier }    from './remote-cache.js';
+import { classifySpecifier }    from '@matatbread/matbot-host-node/fetch';
 
 // The CLI keeps its plugin list in matbot.yaml. Reads go through the parser boot uses, so what is reported
 // as configured is what loads — the parser, not the whole config's validation, so an incomplete provider

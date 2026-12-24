@@ -1,6 +1,6 @@
 # Turns and sessions
 
-Moved unchanged from `CLAUDE.md`, which keeps the short form of these rules.
+How sub-turns, parallel map-reduce, machine-written turns, detaching and session data work, and why each is built the way it is. [CLAUDE.md](../../CLAUDE.md) states these rules in short; this page explains them.
 
 ## Sub-turns (`single_turn`)
 
@@ -397,14 +397,14 @@ Why each piece is the shape it is:
 
 ## Markers
 
-Opaque, durable annotations in the message stream — `{ type: 'marker', creator: string, data: unknown }`. Stored as marker-role messages, **elided from LLM submission**, **persisted unchanged**, **preserved by compaction**. A tool emits one via `marker` `ToolEvent`; the triggers dispatcher collects and persists them for silent-side-effect trace. For type safety, augment `MarkerData` registry (same pattern as `MatbotServices`).
+Opaque, durable annotations in the message stream — `{ type: 'marker', creator: string, data: unknown }`. Stored as marker-role messages, **elided from LLM submission**, **persisted unchanged**, **preserved by compaction** (which writes its own: a `compacted` marker holds the thinking, tool calls and results it hid from the model). A tool emits one via `marker` `ToolEvent`; the triggers dispatcher collects and persists them for silent-side-effect trace. For type safety, augment `MarkerData` registry (same pattern as `MatbotServices`).
 
 **A tool's marker says which calls produced it, and the host says so, not the tool** (`by: CallFrame[]`,
 outermost first). The runner stamps the call it made (`tool`, the registering `plugin`, `callId`); a
 `makeToolBox` stamps each nested call it makes (`tool`, `plugin`), ahead of the frames its own callees
 added; `single_turn` hands a sub-turn's markers back still carrying the frames its runner stamped. The
 stored block is built from `creator` and `data` alone, so a `by` on the event a tool yields is never read,
-and the frames a nested call carries up ride on a symbol only `/host` writes (`withCallFrames`), which JSON
+and the frames a nested call carries up ride on a symbol only `withCallFrames` (plugin-api) writes, which JSON
 cannot carry and so model-authored data never can.
 
 It exists because a reader often needs to know who WROTE a record without trusting the record: an entry

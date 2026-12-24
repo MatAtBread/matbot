@@ -1,20 +1,18 @@
 {
   "name": "@matatbread/matbot-provider-google",
-  "matbotRuntime": [
-    "node",
-    "browser"
-  ],
-  "version": "0.6.0",
+  "matbotDisposition": "standard",
+  "version": "1.0.0",
   "engines": {
     "node": ">=24.0.0"
   },
   "files": [
     "src"
   ],
-  "description": "Google Gemini provider adapter. Native generateContent adapter by default; falls back to the OpenAI-compatible adapter when the endpoint path targets Gemini's OpenAI-compatible surface. Both round-trip Gemini 3 thought signatures and gracefully elide signature-less cross-provider tool calls.",
+  "description": "Google Gemini adapter: native generateContent, or the OpenAI-compatible adapter when the endpoint path targets that surface. Round-trips Gemini 3 thought signatures. keywords:matbot-plugin-node keywords:matbot-plugin-browser",
   "keywords": [
     "matbot",
-    "matbot-plugin",
+    "matbot-plugin-node",
+    "matbot-plugin-browser",
     "matbot-provider",
     "gemini",
     "google",
@@ -43,8 +41,7 @@
     "@matatbread/matbot-provider-openai-compat": "workspace:^"
   },
   "peerDependencies": {
-    "@matatbread/matbot-plugin-api": "workspace:^",
-    "@matatbread/matbot-core": "workspace:^"
+    "@matatbread/matbot-plugin-api": "workspace:^"
   },
   "devDependencies": {
     "typescript": "catalog:",

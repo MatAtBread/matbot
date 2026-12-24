@@ -1,8 +1,10 @@
-import type { MarkerData, Message, MessageContent, MatbotMachine, Principal, SessionAppender, ToolContext, UserContent } from '@matatbread/matbot-plugin-api';
-import { createMessage, failureOf, isStandInPrompt, SUB_TURN_CREATOR } from '@matatbread/matbot-plugin-api';
-import { recordUsage } from '@matatbread/matbot-plugin-api/host';
-import { drainEphemeralTurn } from './ephemeral-turn.js';
-import { TRUNCATION_CREATOR, withFailureNote } from './runner.js';
+import {
+  type MarkerData, type Message, type MessageContent, type MatbotMachine, type Principal, type SessionAppender,
+  type ToolContext, type UserContent, createMessage, failureOf, isStandInPrompt, SUB_TURN_CREATOR, drainEphemeralTurn,
+  withFailureNote,
+} from '@matatbread/matbot-plugin-api';
+import { recordUsage } from './machine/usage-context.js';
+import { TRUNCATION_CREATOR } from './runner.js';
 import { RETRACTION_CREATOR } from './session-runner.js';
 import { TRAIL_CREATOR } from './session-merges.js';
 import { usageEntries } from './usage.js';

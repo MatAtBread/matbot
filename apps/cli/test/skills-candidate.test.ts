@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { LookupKnowledgeIndex } from '@matatbread/matbot-core';
-import type { MatbotMachine } from '@matatbread/matbot-core';
-import { MemoryStore } from '@matatbread/matbot-core/storage-base';
+import { LookupKnowledgeIndex } from '../../../core/src/knowledge/lookup-knowledge-index.js';
+import type { MatbotMachine } from '@matatbread/matbot-plugin-api';
+import { MemoryStore } from '@matatbread/matbot-plugin-api/storage-base';
 import { SkillManagerImpl } from '../../../plugins/skills/src/manager.ts';
 import type { SkillDoc } from '../../../plugins/skills/src/index.ts';
 

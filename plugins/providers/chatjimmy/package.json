@@ -1,20 +1,18 @@
 {
   "name": "@matatbread/matbot-provider-chatjimmy",
-  "matbotRuntime": [
-    "node",
-    "browser"
-  ],
-  "version": "0.6.0",
+  "matbotDisposition": "example",
+  "version": "1.0.0",
   "engines": {
     "node": ">=24.0.0"
   },
   "files": [
     "src"
   ],
-  "description": "ChatJimmy provider adapter — a very fast hosted llama endpoint, handy for odd-ball / latency tests.",
+  "description": "ChatJimmy adapter: a hosted llama endpoint — non-streaming, text-only, keyless; a very low-latency comparison point. keywords:matbot-plugin-node keywords:matbot-plugin-browser",
   "keywords": [
     "matbot",
-    "matbot-plugin",
+    "matbot-plugin-node",
+    "matbot-plugin-browser",
     "matbot-provider",
     "llm",
     "ai",

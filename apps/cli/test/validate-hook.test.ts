@@ -3,13 +3,15 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { assembleMachine, ProviderRegistryImpl, installUsageCarrier, loadPlugins } from '@matatbread/matbot-core';
+import { unloadPlugin } from '../../../core/src/registry.js';
+import { TOOL_INPUT_INVALID } from '../../../core/src/tool-registry.js';
+import { defaultGate } from '../../../core/src/default-gate/index.js';
 import {
-  assembleMachine, ProviderRegistryImpl, installPrincipalCarrier, createConstantPrincipalCarrier, installUsageCarrier,
-  loadPlugins, unloadPlugin, TOOL_INPUT_INVALID,
-} from '@matatbread/matbot-core';
-import type { Vault, MatbotMachine, Tool, ToolEvent, ToolInputError } from '@matatbread/matbot-core';
-import { createAlsUsageCarrier } from '@matatbread/matbot-host-node';
-import { defaultGate } from '@matatbread/matbot-core';
+  installPrincipalCarrier, createConstantPrincipalCarrier, type Vault, type MatbotMachine, type Tool, type ToolEvent,
+  type ToolInputError,
+} from '@matatbread/matbot-plugin-api';
+import { createAlsUsageCarrier } from '../../../host-node/src/usage-als.js';
 import { FilesystemStorageBackend } from '@matatbread/matbot-storage-filesystem';
 
 // Validators are `validate` hooks: several co-exist with no reference to one another, every one is asked,

@@ -2,6 +2,6 @@
   "name": "second-profiles",
   "private": true,
   "type": "module",
-  "matbotRuntime": ["node"],
+  "keywords": ["matbot-plugin-node"],
   "exports": { ".": "./index.ts" }
 }

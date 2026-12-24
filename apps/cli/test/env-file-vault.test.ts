@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { EnvFileVault, readEnvFile } from '@matatbread/matbot-host-node';
+import { EnvFileVault, readEnvFile } from '../src/env-vault.js';
 
 // The writer and the reader of one format, in one class: every value comes back from the file as it went
 // in. They lived in two packages, and `abc #1` came back `abc` — the reader took ` #1` for a comment.

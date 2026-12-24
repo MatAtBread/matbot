@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { createContext, runInContext } from 'node:vm';
 
 // A parallel turn runs on a COPY of the session, so the web UI must never redraw the page from the
-// `session` its terminal carries. It knows a trace is parallel from `parallelTraces`, which `merged` used
+// `session` its terminal then carried (it now re-reads the session, which would lose the pane as surely). It knows a trace is parallel from `parallelTraces`, which `merged` used
 // to clear on arrival. When nothing else is running, a parallel turn's `done` and its `merged` can arrive
 // in one chunk, both pushed before its renderer has handled the `done`. By then the renderer no longer
 // knew the turn was parallel, and wiped the page and redrew it from the copy, hidden framing note
@@ -44,7 +44,7 @@ test('a parallel turn\'s renderer still knows it is parallel at its terminal, th
   push({ type: 'parallel', traceId: 'p', runningTraceId: 'm', content: [] });
   push({ type: 'text-delta', traceId: 'p', delta: 'A' });
   // One chunk: both pushed before the renderer has run.
-  push({ type: 'done', traceId: 'p', session: { messages: [] } });
+  push({ type: 'done', traceId: 'p', turn: { messages: [] } });
   push({ type: 'merged', traceId: 'p', into: 'm' });
   await new Promise(r => setImmediate(r));
 
@@ -65,7 +65,7 @@ test('a parallel turn\'s renderer still knows it is parallel at its terminal, th
 test('an ordinary turn reports no parallel landing', async () => {
   const { push, landed } = demux();
   push({ type: 'text-delta', traceId: 't', delta: 'A' });
-  push({ type: 'done', traceId: 't', session: { messages: [] } });
+  push({ type: 'done', traceId: 't', turn: { messages: [] } });
   await new Promise(r => setImmediate(r));
   assert.deepEqual(landed, []);
 });
@@ -73,7 +73,7 @@ test('an ordinary turn reports no parallel landing', async () => {
 test('an ordinary turn is not marked parallel', async () => {
   const { push, seen } = demux();
   push({ type: 'text-delta', traceId: 't', delta: 'A' });
-  push({ type: 'done', traceId: 't', session: { messages: [] } });
+  push({ type: 'done', traceId: 't', turn: { messages: [] } });
   await new Promise(r => setImmediate(r));
   assert.equal(seen.find(e => e.type === 'done')?.parallel, false);
 });

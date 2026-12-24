@@ -3,12 +3,12 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { installPrincipalCarrier, runAs, HookRegistry } from '@matatbread/matbot-core';
-import type { MatbotMachine, Tool } from '@matatbread/matbot-core';
-import { createAlsPrincipalCarrier } from '@matatbread/matbot-host-node';
+import { installPrincipalCarrier, runAs, type MatbotMachine, type Tool } from '@matatbread/matbot-plugin-api';
+import { HookRegistry } from '../../../core/src/hooks.js';
+import { createAlsPrincipalCarrier } from '../../../host-node/src/principal-als.js';
 import { ProfilesStorageBackend, shareVerbs, sharedPanel } from '@matatbread/matbot-storage-profiles';
 import { plugin as controlUi, checkStoreVerbs, checkStructure } from '@matatbread/matbot-control-ui';
-import type { FrontendControlUI, PanelView, RunOutcome } from '@matatbread/matbot-control-ui';
+import type { FrontendControlUI, PanelView, RunOutcome } from '@matatbread/matbot-control-ui-types';
 import { NO_FILE_SYMLINKS } from './fixtures/file-symlinks.ts';
 
 // #140: sharing offered wherever a row is a stored item, and a panel of what is shared in and out. Driven

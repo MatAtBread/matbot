@@ -1,7 +1,8 @@
-import { checkedFileId } from '@matatbread/matbot-core';
-import type { FileFilter, FileHandle, FilePutOptions, ImplementationOf, MimeType } from '@matatbread/matbot-core';
+import {
+  checkedFileId, type FileHandle, type FilePutOptions, type ImplementationOf, type MimeType,
+  collectBytes,
+} from '@matatbread/matbot-plugin-api';
 import type { DriveClient } from './drive-client.js';
-import { collectBytes } from '@matatbread/matbot-plugin-api';
 
 const DATA_SUFFIX = '.data';
 const META_SUFFIX = '.meta.json';
@@ -171,15 +172,10 @@ export class DriveFileStore implements ImplementationOf<'FileStore'> {
     });
   }
 
-  async *list(filter?: FileFilter): AsyncIterable<FileHandle> {
+  async *list(): AsyncIterable<FileHandle> {
     await this.ensureLoaded();
     for (const slot of this.slots.values()) {
       const m = slot.meta;
-      if (filter?.namespace     && m.namespace !== filter.namespace)            continue;
-      if (filter?.sessionId     && m.sessionId !== filter.sessionId)            continue;
-      if (filter?.mimeType      && !m.mimeType.startsWith(filter.mimeType))     continue;
-      if (filter?.createdAfter  && m.createdAt < filter.createdAfter)           continue;
-      if (filter?.createdBefore && m.createdAt > filter.createdBefore)          continue;
       yield this.makeHandle(m);
     }
   }

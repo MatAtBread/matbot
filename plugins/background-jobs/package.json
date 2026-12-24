@@ -1,20 +1,18 @@
 {
   "name": "@matatbread/matbot-background-jobs",
-  "matbotRuntime": [
-    "node",
-    "browser"
-  ],
-  "version": "0.6.0",
+  "matbotDisposition": "optional",
+  "version": "1.0.0",
   "engines": {
     "node": ">=24.0.0"
   },
   "files": [
     "src"
   ],
-  "description": "Run prompts as background jobs — now, at a time, or on an interval — that report into a conversation by appending to it, and stay silent when there is nothing to say. Jobs run in this process; @matatbread/matbot-background-jobs-node runs each in its own. Supersedes @matatbread/matbot-tool-background, removed in 0.5.0.",
+  "description": "Run prompts as background jobs — now, at a time, or on an interval — that report by appending to a conversation, and stay silent when there is nothing to say. Jobs run in this process. keywords:matbot-plugin-node keywords:matbot-plugin-browser",
   "keywords": [
     "matbot",
-    "matbot-plugin",
+    "matbot-plugin-node",
+    "matbot-plugin-browser",
     "llm",
     "ai",
     "agent"
@@ -37,8 +35,7 @@
     "access": "public"
   },
   "peerDependencies": {
-    "@matatbread/matbot-plugin-api": "workspace:^",
-    "@matatbread/matbot-core": "workspace:^"
+    "@matatbread/matbot-plugin-api": "workspace:^"
   },
   "devDependencies": {
     "typescript": "catalog:",

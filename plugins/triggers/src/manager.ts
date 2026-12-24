@@ -99,10 +99,14 @@ function lastVerdict(text: string): unknown {
   return listed ?? other;
 }
 
-/** Stable identity for seed idempotency: a trigger is "the same" if it invokes the same tool with
- *  the same params. Triggers carry no name, so the invocation is the natural key. */
-function invokeKey(t: { invoke: Trigger['invoke'] }): string {
-  return t.invoke.tool + '\u0000' + JSON.stringify(t.invoke.params ?? null);
+// Params as JSON values: equal whatever order their keys were written in, which a stored document need not keep.
+function sameParams(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Array.isArray(a)) return a.length === (b as unknown[]).length && a.every((v, i) => sameParams(v, (b as unknown[])[i]));
+  const ka = Object.keys(a), kb = Object.keys(b);
+  return ka.length === kb.length && ka.every(k => Object.hasOwn(b, k) && sameParams((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
 }
 
 /**
@@ -181,8 +185,7 @@ export class TriggerManager implements Triggers {
   async query(filter: { tool?: string; params?: unknown }): Promise<Trigger[]> {
     return (await this.all()).filter(t => {
       if (filter.tool !== undefined && t.invoke.tool !== filter.tool) return false;
-      if (filter.params !== undefined &&
-          JSON.stringify(t.invoke.params ?? null) !== JSON.stringify(filter.params)) return false;
+      if (filter.params !== undefined && !sameParams(t.invoke.params ?? null, filter.params)) return false;
       return true;
     });
   }
@@ -225,10 +228,9 @@ export class TriggerManager implements Triggers {
   }
 
   async importIfAbsent(spec: TriggerSpec): Promise<Trigger> {
-    const key      = invokeKey(spec);
-    const existing = (await this.all()).find(t => invokeKey(t) === key);
-    if (existing !== undefined) return existing;
-    return this.add(spec);
+    // Triggers carry no name, so one is "the same" as the spec if it invokes the same tool with the same params.
+    const [existing] = await this.query({ tool: spec.invoke.tool, params: spec.invoke.params ?? null });
+    return existing ?? this.add(spec);
   }
 
   clear(): void { this.lifecycle.abort(); }

@@ -40,3 +40,6 @@ export interface StoreRecord {
   version: string;
   [key: string]: unknown;
 }
+
+/** The meta store: the record of every store tool-store manages. */
+export const META_NAMESPACE = 'store_tools';

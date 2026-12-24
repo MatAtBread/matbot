@@ -1,10 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createSessionRunner, installPrincipalCarrier, installUsageCarrier, createNotifier } from '@matatbread/matbot-core';
-import type { Session, Store, ToolRegistry, Vault } from '@matatbread/matbot-core';
+import { installUsageCarrier } from '@matatbread/matbot-core';
+import { createSessionRunner } from '../../../core/src/session-runner.js';
+import {
+  installPrincipalCarrier, createNotifier, type Message, type Session, type Store, type ToolRegistry, type Vault,
+} from '@matatbread/matbot-plugin-api';
+import { isUnread } from '@matatbread/matbot-sessions';
 import { createWebServer } from '../../../plugins/frontend/web/src/server.js';
-import { createAlsPrincipalCarrier } from '@matatbread/matbot-host-node';
-import { createAlsUsageCarrier } from '@matatbread/matbot-host-node';
+import { createAlsPrincipalCarrier } from '../../../host-node/src/principal-als.js';
+import { createAlsUsageCarrier } from '../../../host-node/src/usage-als.js';
 
 installPrincipalCarrier(createAlsPrincipalCarrier());
 installUsageCarrier(createAlsUsageCarrier());
@@ -57,6 +61,21 @@ test('POST /sessions with status "archived" creates it hidden', { timeout: 20000
     assert.equal(res.status, 201);
     const { id } = await res.json() as { id: string };
     assert.equal(docs.get(id)?.status, 'archived');
+  });
+});
+
+test('POST /sessions with read tracks it from the start, so a reply nobody saw is unread', { timeout: 20000 }, async () => {
+  await withServer(async (base, docs) => {
+    const { id } = await (await create(base, { read: true })).json() as { id: string };
+    const session = docs.get(id)!;
+    assert.equal(isUnread(session), false);
+    const createdAt = new Date(Date.parse(session.createdAt) + 1000).toISOString();
+    const reply = { id: 'm', role: 'assistant', content: [{ type: 'text', text: 'hi' }], createdAt, traceId: 't' } as Message;
+    assert.equal(isUnread({ ...session, messages: [reply] }), true);
+
+    const { id: plain } = await (await create(base)).json() as { id: string };
+    assert.equal(docs.get(plain)!.readAt, undefined, 'only when asked');
+    assert.equal((await create(base, { read: 'yes' })).status, 400);
   });
 });
 

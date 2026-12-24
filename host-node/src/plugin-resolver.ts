@@ -1,27 +1,9 @@
 import { access, readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import type { PluginResolver, Runtime } from '@matatbread/matbot-core';
-import { startDir } from './plugin-description.js';
+import { runtimesOf, type PluginResolver, type Runtime } from '@matatbread/matbot-plugin-api';
+import { readPluginMeta, startDir } from './plugin-description.js';
 import { installedEntry, packageEntry } from './package-entry.js';
-
-const VALID_RUNTIMES: readonly Runtime[] = ['node', 'browser'];
-
-/** Coerce a raw package.json `matbotRuntime` value into a runtime list, or undefined if absent/malformed. */
-function normalizeRuntimes(raw: unknown, pkgName: string): readonly Runtime[] | undefined {
-  if (raw === undefined) return undefined;
-  if (!Array.isArray(raw)) {
-    console.warn(`[matbot] Ignoring matbotRuntime in "${pkgName}": expected an array of ${VALID_RUNTIMES.join('/')}, got ${typeof raw}.`);
-    return undefined;
-  }
-  const valid = raw.filter((r): r is Runtime => VALID_RUNTIMES.includes(r as Runtime));
-  for (const r of raw) {
-    if (!VALID_RUNTIMES.includes(r as Runtime)) {
-      console.warn(`[matbot] Ignoring unknown matbotRuntime "${String(r)}" in "${pkgName}" (known: ${VALID_RUNTIMES.join(', ')}).`);
-    }
-  }
-  return valid;
-}
 
 // The code an unresolved import carries, so a consumer that recognises one (the `plugin` tool) needs no
 // second spelling for this.
@@ -48,7 +30,7 @@ function located(specifier: string, baseDir: string): string | undefined {
  */
 export function nodePluginResolver(baseDir: string): PluginResolver {
   return {
-    // What `nodePluginMembers().loadPlugin` would import: a path's package entry, or a package installed
+    // What `createHost().loadPlugin` would import: a path's package entry, or a package installed
     // where `baseDir` resolves. A host that acquires plugins (the CLI) has wider rules and supplies its own.
     async locate(specifier: string): Promise<string | undefined> {
       const target = located(specifier, baseDir);
@@ -63,19 +45,10 @@ export function nodePluginResolver(baseDir: string): PluginResolver {
                          bare.startsWith('../')     || path.isAbsolute(bare);
       if (!isPathLike) return specifier; // bare npm name — already the package name
 
-      let dir = startDir(specifier, baseDir);
+      const dir = startDir(specifier, baseDir);
       if (dir === undefined) return specifier;
-      const fallback = path.basename(dir);
-
-      while (true) {
-        try {
-          const pkg = JSON.parse(await readFile(path.join(dir, 'package.json'), 'utf8')) as { name?: string };
-          if (pkg.name) return pkg.name;
-        } catch { /* no package.json here, keep walking up */ }
-        const parent = path.dirname(dir);
-        if (parent === dir) return fallback; // filesystem root reached without a named package.json
-        dir = parent;
-      }
+      // No named package.json up to the filesystem root: the directory's own name.
+      return (await readPluginMeta(specifier, baseDir)).name ?? path.basename(dir);
     },
 
     // Read `version` off the plugin's package.json — the nearest named one, the same boundary
@@ -94,7 +67,7 @@ export function nodePluginResolver(baseDir: string): PluginResolver {
       }
     },
 
-    // Read `matbotRuntime` off the plugin's package.json — the nearest one with a `name`, the same
+    // Read the runtimes off the plugin's package.json — the nearest one with a `name`, the same
     // boundary identify() uses — so a declaration on the plugin (not an enclosing monorepo root) wins.
     // Undefined means "not declared". A specifier that locates nothing rejects: the walk up from a path
     // that does not exist would otherwise read an enclosing project's package.json, and a package that is
@@ -108,8 +81,8 @@ export function nodePluginResolver(baseDir: string): PluginResolver {
       }
       while (true) {
         try {
-          const pkg = JSON.parse(await readFile(path.join(dir, 'package.json'), 'utf8')) as { name?: string; matbotRuntime?: unknown };
-          if (pkg.name) return normalizeRuntimes(pkg.matbotRuntime, pkg.name);
+          const pkg = JSON.parse(await readFile(path.join(dir, 'package.json'), 'utf8')) as { name?: string };
+          if (pkg.name) return runtimesOf(pkg);
         } catch { /* no package.json here, keep walking up */ }
         const parent = path.dirname(dir);
         if (parent === dir) return undefined;

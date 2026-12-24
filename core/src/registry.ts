@@ -1,18 +1,16 @@
-import type { Tool, ToolRegistry, Hook, PromptFn, FrontendInfo, ProviderAdapter, ProviderConfig, FailedPlugin } from './types.js';
-import { RegistryChangeKind, failureOf, notifyingStore, withFailure } from '@matatbread/matbot-plugin-api';
-import type { ServiceOrigin, Store } from '@matatbread/matbot-plugin-api';
-import { scopedNotifier, askPermissionGate } from '@matatbread/matbot-plugin-api/host';
-import type {
-  MatbotPlugin, MatbotMachine, MatbotRuntime, MatbotServices, Mounted,
-  ProviderAdapterFactory,
-} from './plugin.js';
-import { PLUGIN_API_VERSION, unifyServices } from './plugin.js';
+import {
+  type Tool, type ToolRegistry, type Hook, type PromptFn, type FrontendInfo, type ProviderAdapter, type ProviderConfig,
+  type FailedPlugin, scopedNotifier, askPermissionGate, type MatbotPlugin, type MatbotMachine, type MatbotRuntime,
+  type MatbotServices, type Mounted, type Notifier, type ProviderAdapterFactory, PLUGIN_API_VERSION, ItemChangeKind, RegistryChangeKind, failureOf,
+  notifyingStore, withFailure, type ServiceOrigin, type Store,
+} from '@matatbread/matbot-plugin-api';
+import { unifyServices } from './machine/host-machine.js';
 import { copyTool } from './tool-registry.js';
 import { makePluginSettings, SETTINGS_NAMESPACE } from './settings.js';
+import type { SettingsDoc } from './settings.js';
 
 /** What a plugin may name a store: see the machine's `createStore`. */
 const PLUGIN_NAMESPACE = /^[\w-]+$/;
-import type { SettingsDoc } from './settings.js';
 
 // ── Internal state ────────────────────────────────────────────────────────────
 
@@ -230,17 +228,25 @@ export function getFailedPlugins(): readonly FailedPlugin[] {
   return state.failedPlugins;
 }
 
-/** Record (or replace, by specifier) a plugin the loader skipped. Called from loader.ts skip points. */
+/** Record (or replace, by specifier) a configured plugin that did not load. */
 export function recordFailedPlugin(entry: FailedPlugin): void {
   const idx = state.failedPlugins.findIndex(f => f.specifier === entry.specifier);
   if (idx === -1) state.failedPlugins.push(entry);
   else            state.failedPlugins[idx] = entry;
+  announceFailedPlugins(entry.specifier, 'saved');
 }
 
 /** Drop any recorded failure for a specifier — a fixed + reloaded plugin drops off the failed list. */
 export function clearFailedPlugin(specifier: string): void {
   const idx = state.failedPlugins.findIndex(f => f.specifier === specifier);
-  if (idx !== -1) state.failedPlugins.splice(idx, 1);
+  if (idx === -1) return;
+  state.failedPlugins.splice(idx, 1);
+  announceFailedPlugins(specifier, 'deleted');
+}
+
+// A plugin refused before it was registered is no `RegistryChange`, and `plugin list` reports it all the same.
+function announceFailedPlugins(specifier: string, operation: 'saved' | 'deleted'): void {
+  bus?.notify({ kind: ItemChangeKind, source: 'plugins', namespace: 'plugins', id: specifier, operation });
 }
 
 export function getRegisteredFrontendPlugins(): ReadonlyMap<string, FrontendInfo> {
@@ -281,6 +287,14 @@ let originOf: ((key: string) => ServiceOrigin | undefined) | undefined;
 export function installServiceOrigins(fn: ((key: string) => ServiceOrigin | undefined) | undefined): void { originOf = fn; }
 /** `registeredBy` for the assembled machine; `undefined` with none assembled, which a reader treats as unknown. */
 export function serviceOriginResolver(): ((key: string) => ServiceOrigin | undefined) | undefined { return originOf; }
+
+// The bus, installed by the assembled machine for the same reason: the `plugin` tool is built before there is one.
+let bus: Notifier | undefined;
+export function installNotifier(notifier: Notifier | undefined): void { bus = notifier; }
+/** A search of the npm registry at `registry` ended, so what `plugin discover_remote` answers may have changed. */
+export function announceRegistrySearched(registry: string): void {
+  bus?.notify({ kind: ItemChangeKind, source: 'plugins', namespace: 'plugin-registry', id: registry, operation: 'saved' });
+}
 
 // A displaced StorageBackend is closed by the swap, so there is nothing beneath to reinstate.
 const CLOSED_WHEN_DISPLACED = new Set(['StorageBackend']);
@@ -529,11 +543,22 @@ export async function setupPlugin(plugin: MatbotPlugin, services: MatbotMachine,
     registerFrontend(info) {
       state.frontendPlugins.set(plugin.name, info);
     },
-  });
+  }, key => (services as unknown as Record<string, unknown>)[key]);
   for (const tool of plugin.tools ?? []) {
     await registerTool(tool);
   }
   await plugin.setup?.(scoped);
+}
+
+/** A host's `unloadPlugin`: by the specifier a plugin was loaded with, or by its canonical name. */
+export async function unloadPluginBySpecifier(specifier: string, services: MatbotMachine): Promise<boolean> {
+  const name = getPluginNameForSpecifier(specifier)
+    ?? (state.plugins.some(p => p.name === specifier) ? specifier : undefined);
+  if (name === undefined) {
+    console.warn(`[matbot] No loaded plugin found for "${specifier}"`);
+    return false;
+  }
+  return unloadPlugin(name, services);
 }
 
 /** Tear down and fully unload a single plugin, removing all its registered contributions. */

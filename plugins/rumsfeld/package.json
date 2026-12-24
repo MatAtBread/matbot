@@ -1,20 +1,18 @@
 {
   "name": "@matatbread/matbot-rumsfeld",
-  "matbotRuntime": [
-    "node",
-    "browser"
-  ],
-  "version": "0.6.0",
+  "matbotDisposition": "optional",
+  "version": "1.0.0",
   "engines": {
     "node": ">=24.0.0"
   },
   "files": [
     "src"
   ],
-  "description": "Contextual knowledge fault handler — looks up the knowledge index when the model encounters an unknown term.",
+  "description": "Look up the knowledge index for a term the model does not know: a document (`contextual_search`) or a precise answer (`find_fact`). keywords:matbot-plugin-node keywords:matbot-plugin-browser",
   "keywords": [
     "matbot",
-    "matbot-plugin",
+    "matbot-plugin-node",
+    "matbot-plugin-browser",
     "llm",
     "ai",
     "agent"

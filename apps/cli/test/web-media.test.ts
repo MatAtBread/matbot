@@ -1,15 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { installUsageCarrier } from '@matatbread/matbot-core';
+import { createSessionRunner } from '../../../core/src/session-runner.js';
 import {
-  createSessionRunner, createSession, installPrincipalCarrier, installUsageCarrier, createNotifier,
-} from '@matatbread/matbot-core';
-import type {
-  Session, Store, Vault, FileStore, FileHandle, FileFilter, ProviderAdapter, ProviderConfig,
-  CompletionEvent, Message, MimeType,
-} from '@matatbread/matbot-core';
+  createSession, installPrincipalCarrier, createNotifier, type Session, type Store, type Vault, type FileStore,
+  type FileHandle, type ProviderAdapter, type ProviderConfig, type CompletionEvent, type Message,
+  type MimeType,
+} from '@matatbread/matbot-plugin-api';
 import { createWebServer } from '../../../plugins/frontend/web/src/server.js';
-import { createAlsPrincipalCarrier } from '@matatbread/matbot-host-node';
-import { createAlsUsageCarrier } from '@matatbread/matbot-host-node';
+import { queryByListing } from '../../../core/src/storage/query-by-listing.js';
+import { createAlsPrincipalCarrier } from '../../../host-node/src/principal-als.js';
+import { createAlsUsageCarrier } from '../../../host-node/src/usage-als.js';
 
 installPrincipalCarrier(createAlsPrincipalCarrier());
 installUsageCarrier(createAlsUsageCarrier());
@@ -43,12 +44,10 @@ function memFileStore(): FileStore & { held: Map<string, Held> } {
     async get(id) { const h = held.get(id); return h ? handle(h) : null; },
     async getByName(n) { const h = held.get(n); return h ? handle(h) : null; },
     async delete(id) { held.delete(id); },
-    async *list(filter?: FileFilter) {
-      for (const h of held.values()) {
-        if (filter?.sessionId && h.meta.sessionId !== filter.sessionId) continue;
-        yield handle(h);
-      }
+    async *list() {
+      for (const h of held.values()) yield handle(h);
     },
+    query(q) { return queryByListing(this, q); },
     async putTemp() { throw new Error('putTemp unused'); },
   };
 }

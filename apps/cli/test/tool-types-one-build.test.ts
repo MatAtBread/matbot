@@ -20,6 +20,7 @@ async function index(opts: { failFirstBuild?: boolean } = {}) {
   let changed: () => void = () => { throw new Error('the index never subscribed to registry changes'); };
   let registered: unknown;
   const machine = {
+    plugins: () => [],
     projectDir: mkdtempSync(join(tmpdir(), 'tool-types-')),
     Notifier: {
       consume: (onChange: () => void) => { changed = onChange; },

@@ -4,7 +4,6 @@ import { builtinModules, createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { PLUGIN_API_VERSION, RegistryChangeKind, contractArms, splitContract } from '@matatbread/matbot-plugin-api';
 import type { FunctionRunner, MatbotMachine, MatbotPluginSpec, ToolCheckOptions, ToolCheckReport, ToolTypeIndex } from '@matatbread/matbot-plugin-api';
-import { getRegisteredPlugins } from '@matatbread/matbot-core';
 import { buildToolTypesData, compileToolValidators, type SyntheticContract, type ToolTypesData } from './build-dts.js';
 import { checkSnippetAgainst } from './checker.js';
 import { anchorPackage } from './anchor.js';
@@ -197,7 +196,7 @@ export class ToolTypeIndexImpl implements ToolTypeIndex {
     // telegram frontend), which `check()` then grades generated code against — clean typecheck, "not
     // registered" at runtime. What the scan CAN'T settle is two roots declaring one live name; that stays
     // Program-order and audible via `conflicts`.
-    const urls   = getRegisteredPlugins().map(p => p.resolvedUrl).filter((u): u is string => u !== undefined);
+    const urls   = this.machine.plugins().map(p => p.resolvedUrl).filter((u): u is string => u !== undefined);
     // A tool built at runtime declares its contract as a string, having no source to augment from. The
     // scan cannot see those, so they are handed over to be typed from a virtual augmentation — without
     // which they were described to the model in full and then enforced only by their loose

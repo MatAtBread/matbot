@@ -1,19 +1,10 @@
-// The smallest useful matbot: one machine, built from @matatbread/matbot-core and nothing else, that
-// reads a prompt from stdin, runs one turn against the chatjimmy provider and streams the reply to stdout.
-//
-//   echo "Why is the sky blue?" | pnpm start
-import {
-  assembleMachine, ProviderRegistryImpl, VaultImpl, loadPlugins, createSession,
-  installPrincipalCarrier, createConstantPrincipalCarrier, installUsageCarrier, createSerialUsageCarrier,
-} from '@matatbread/matbot-core';
-import type { Principal } from '@matatbread/matbot-core';
-import { MemoryStorageBackend } from '@matatbread/matbot-core/storage-base';
+import { assembleMachine, ProviderRegistryImpl, VaultImpl } from '@matatbread/matbot-core';
+import { createSession, type Principal } from '@matatbread/matbot-plugin-api';
+import { MemoryStorageBackend } from '@matatbread/matbot-plugin-api/storage-base';
+import { createHost, installCarriers } from '@matatbread/matbot-host-node';
 
-// Whoever is running this process. Every store, vault and tool call is made on someone's behalf; a
-// server would establish one per request with `runAs` instead of one for the whole process.
 const me: Principal = { id: 'me', type: 'user' };
-installPrincipalCarrier(createConstantPrincipalCarrier(me));
-installUsageCarrier(createSerialUsageCarrier());
+installCarriers(me);
 
 const { services, loaded } = assembleMachine({
   bootBackend: new MemoryStorageBackend(),   // nothing persists past this process
@@ -22,24 +13,11 @@ const { services, loaded } = assembleMachine({
     name:   'jimmy',
     module: '@matatbread/matbot-provider-chatjimmy',
     model:  'llama3.1-8B',
-    // A plain question and answer. The machine's built-in tools (about_matbot, single_turn, gate_action)
-    // would otherwise be described to the model on every request, in an endpoint window of about 6k tokens.
     parameters: { tools: false },
   }]]),
   version: '0.0.0',
-  host: machine => ({
-    // A provider's `module` is a plugin like any other, and comes through here. Resolve it from THIS
-    // module, where its package is installed: core resolving it would look beside core instead.
-    async loadPlugin(specifier, prompt) {
-      const [plugin] = await loadPlugins([{ spec: specifier, importSpec: import.meta.resolve(specifier) }], machine(), false, prompt, 'throw');
-      if (plugin === undefined) throw new Error(`No plugin loaded for "${specifier}"`);
-      return plugin;
-    },
-    unloadPlugin: async () => false,
-    isSubAgent:   () => false,
-    // Only a `tool_function` body is ever stripped, and nothing here defines one.
-    TypeScriptStripper: { strip: source => source },
-  }),
+  // Plugins resolve from here, where this package's dependencies are installed.
+  host:    createHost({ projectDir: import.meta.dirname }),
 });
 loaded();
 

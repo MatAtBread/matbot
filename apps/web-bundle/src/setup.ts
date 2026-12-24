@@ -1,10 +1,18 @@
-// The provider adapter catalogue + draft shapes now live in @matatbread/matbot-browser (shared with the
-// google-drive synced provider tool); imported for local use and re-exported so this module's importers
-// are unchanged.
-import type { AvailableProvider, ProviderDraft } from '@matatbread/matbot-browser';
-import type { MatbotPluginSpec, ProviderAdapter, ProviderConfig } from '@matatbread/matbot-plugin-api';
-import { MODEL_LIST_TIMEOUT_MS, closestIds, modelListed } from '@matatbread/matbot-plugin-api';
-export type { AvailableProvider, ProviderDraft };
+import {
+  type AvailableProvider, type MatbotPluginSpec, type ModelParameters, type ProviderAdapter, type ProviderConfig,
+  MODEL_LIST_TIMEOUT_MS, closestIds, modelListed,
+} from '@matatbread/matbot-plugin-api';
+export type { AvailableProvider };
+
+/** Everything the wizard collects for one provider, the key included. */
+export interface ProviderDraft {
+  name:        string;
+  module:      string;
+  endpoint:    string;
+  model:       string;
+  apiKey:      string;
+  parameters?: ModelParameters;
+}
 
 const CSS = `
 .mb-setup-overlay { position:fixed; inset:0; display:flex; align-items:center; justify-content:center;

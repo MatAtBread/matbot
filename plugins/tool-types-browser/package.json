@@ -1,0 +1,45 @@
+{
+  "name": "@matatbread/matbot-tool-types-browser",
+  "matbotDisposition": "standard",
+  "version": "1.0.0",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "files": [
+    "src"
+  ],
+  "description": "The browser's `ToolTypeIndex`: declarations of the loaded tools from the contracts the host stamped on each plugin. There is no compiler in the page, so it checks nothing. keywords:matbot-plugin-browser",
+  "keywords": [
+    "matbot",
+    "matbot-plugin-browser",
+    "llm",
+    "ai",
+    "agent",
+    "typescript",
+    "browser"
+  ],
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "prepublishOnly": "node -e \"process.env.MATBOT_PUBLISH_ALL || (console.error('Refused: publish with pnpm publish-all from the repo root. It checks versions, contents and the web bundle first.'), process.exit(1))\""
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/MatAtBread/matbot.git",
+    "directory": "plugins/tool-types-browser"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "peerDependencies": {
+    "@matatbread/matbot-plugin-api": "workspace:^"
+  },
+  "devDependencies": {
+    "typescript": "catalog:",
+    "@matatbread/matbot-plugin-api": "workspace:^"
+  }
+}

@@ -1,5 +1,7 @@
-import { RegistryChangeKind } from '@matatbread/matbot-plugin-api';
-import type { Tool, ToolRegistry, Notifier, ToolContext, ToolEvent, ToolInputError } from './types.js';
+import {
+  RegistryChangeKind, type Tool, type ToolRegistry, type Notifier, type ToolContext, type ToolEvent,
+  type ToolInputError,
+} from '@matatbread/matbot-plugin-api';
 
 /** Judges one call: every `validate` hook. */
 export type ToolCallJudge = (tool: string, parameters: unknown, signal: AbortSignal) => Promise<ToolInputError[] | undefined>;

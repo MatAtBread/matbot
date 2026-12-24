@@ -1,9 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { plugin as workspacePlugin } from '../../../plugins/workspace/src/index.ts';
-import type { MimeType, Tool, ToolContext, ToolEvent } from '../../../plugin-api/src/index.ts';
-import { MemoryFileStore, queryByListing } from '@matatbread/matbot-core/storage-base';
-import { supplyingProxy } from '@matatbread/matbot-core';
+import { plugin as workspacePlugin } from '../../../plugins/workspace/src/index.js';
+import type { MimeType, Tool, ToolContext, ToolEvent } from '../../../plugin-api/src/index.js';
+import { MemoryFileStore } from '@matatbread/matbot-plugin-api/storage-base';
+import { queryByListing } from '../../../core/src/storage/query-by-listing.js';
+import { supplyingProxy } from '../../../core/src/machine/host-machine.js';
 
 // `prefix` is plain text a name begins with. It used to be a whole-segment match (`prefix + '/'`), carried
 // over from when the workspace was a directory on disk, so "Pin Coupler" found neither

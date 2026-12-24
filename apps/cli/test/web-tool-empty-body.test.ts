@@ -1,13 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { installUsageCarrier } from '@matatbread/matbot-core';
+import { createSessionRunner } from '../../../core/src/session-runner.js';
+import { TOOL_INPUT_INVALID } from '../../../core/src/tool-registry.js';
 import {
-  createSessionRunner, createSession, installPrincipalCarrier, installUsageCarrier, createNotifier,
-  TOOL_INPUT_INVALID,
-} from '@matatbread/matbot-core';
-import type { Session, Store, Tool, ToolRegistry, Vault, ToolEvent } from '@matatbread/matbot-core';
+  createSession, installPrincipalCarrier, createNotifier, type Session, type Store, type Tool, type ToolRegistry,
+  type Vault, type ToolEvent,
+} from '@matatbread/matbot-plugin-api';
 import { createWebServer } from '../../../plugins/frontend/web/src/server.js';
-import { createAlsPrincipalCarrier } from '@matatbread/matbot-host-node';
-import { createAlsUsageCarrier } from '@matatbread/matbot-host-node';
+import { createAlsPrincipalCarrier } from '../../../host-node/src/principal-als.js';
+import { createAlsUsageCarrier } from '../../../host-node/src/usage-als.js';
 
 installPrincipalCarrier(createAlsPrincipalCarrier());
 installUsageCarrier(createAlsUsageCarrier());

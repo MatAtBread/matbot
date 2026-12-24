@@ -1,8 +1,9 @@
 import { promises as fs, type Dirent } from 'node:fs';
 import { dirname, join, sep } from 'node:path';
-import type { Store, ImplementationOf, StorageBackend, Principal, Notifier, VisibilityQuery } from '@matatbread/matbot-plugin-api';
-import { readOnlyError } from '@matatbread/matbot-plugin-api';
-import { tryCurrentPrincipal } from '@matatbread/matbot-core';
+import {
+  type Store, type ImplementationOf, type StorageBackend, type Principal, type Notifier, type VisibilityQuery,
+  readOnlyError, tryCurrentPrincipal,
+} from '@matatbread/matbot-plugin-api';
 import { FilesystemStorageBackend } from '@matatbread/matbot-storage-filesystem';
 import { ProfilesFileStore } from './file-store.js';
 import type { Profile, ProfileDirectory } from './directory.js';
@@ -404,7 +405,7 @@ export class ProfilesStorageBackend implements StorageBackend, ProfileDirectory 
         }
         return inner.delete(id);
       },
-      list:      f        => inner.list(f),
+      list:      ()       => inner.list(),
     };
   }
 

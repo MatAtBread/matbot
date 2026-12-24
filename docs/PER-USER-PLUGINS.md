@@ -8,8 +8,9 @@ principal scope**, so each can read `currentPrincipal()` and behave per user.
 That split is the whole story, and it yields two deployment models plus one recipe. The models and
 recipe lead; the rationale that justifies each step is annotated at the end.
 
-For project-wide design principles see [CLAUDE.md](../CLAUDE.md) (especially *Service registry*,
-*Security principal*, and *Hooks*).
+For project-wide design principles see [CLAUDE.md](../CLAUDE.md), and especially the design docs
+[services](design/services.md) (*Service registry*), [principal](design/principal.md) (*Security principal*)
+and [hooks and triggers](design/hooks-and-triggers.md) (*Hooks*).
 
 ---
 
@@ -87,7 +88,7 @@ single hook that covers them all — by design (see *Why gating is per-entry-poi
 
 **Runner path (model-driven turns) — a central `toolcall` hook.** It fires for *every* tool call
 regardless of which plugin owns the tool, including plugins an admin loads later
-([hooks.ts](../plugin-api/src/hooks.ts) `runToolCall`, dispatched from the tool loop in
+([hooks.ts](../core/src/hooks.ts) `runToolCall`, dispatched from the tool loop in
 [runner.ts](../core/src/runner.ts)), so one hook in the bootstrap plugin is
 the whole-system chokepoint *for this path*:
 
@@ -164,17 +165,18 @@ another tenant's tools exist), that is the line at which you move to **process-p
 
 ### The loader is not the security seam
 
-`loadPlugin`/`unloadPlugin` are hardcoded **core members** of `MatbotServices`, not
-`register()`-swappable — `unifyServices` throws on `services.loadPlugin = …`, and `register` won't
+`loadPlugin`/`unloadPlugin` are hardcoded **core members** of `MatbotRuntime`, not
+`register()`-swappable — `unifyServices` throws on `services.loadPlugin = …`
+([core/src/machine/host-machine.ts](../core/src/machine/host-machine.ts)), and `register` won't
 accept them ([plugin-api/src/plugin.ts](../plugin-api/src/plugin.ts)). A plugin cannot
-override them. Their *implementation* lives in the app entry, not core
-([apps/cli/src/boot.ts](../apps/cli/src/boot.ts);
-[apps/web-bundle/src/bootstrap.ts](../apps/web-bundle/src/bootstrap.ts)).
+override them. Their *implementation* is the host's, not core's: `createHost`
+([host-node/src/host.ts](../host-node/src/host.ts); [host-web/src/host.ts](../host-web/src/host.ts)),
+which an app may wrap ([apps/cli/src/boot.ts](../apps/cli/src/boot.ts)).
 
 But that openness is not a hole, because **`services.loadPlugin` is not reachable by the model** — it
 is plugin-code-facing. The model reaches it only *through a registered tool*
 ([runner.ts](../core/src/runner.ts) wraps it onto `ToolContext`; the built-in `plugin`
-tool calls `ctx.loadPlugin` in [apps/cli/src/plugins/tools/plugin.ts](../apps/cli/src/plugins/tools/plugin.ts)).
+tool calls `ctx.loadPlugin` in [core/src/plugin-tool.ts](../core/src/plugin-tool.ts)).
 So the real question is not "is the seam open?" but **"which registered tools reach it?"** In a stock
 config that is the always-present built-in `plugin` tool — which is exactly why Step 1 shadows it. The
 closure rests on one auditable assumption you now control: no manifest-listed plugin re-exposes
@@ -211,8 +213,9 @@ plugin-visibility ceiling is structural.
   nested load from inside `setup()` goes through `loadPlugins → registerPlugin → setupPlugin`
   sequentially; `registerPlugin` throws on duplicate names and the global `state` mutations don't
   interleave.
-- **Shadow, not omit.** The built-in `plugin` and `provider` tools are hardcoded into the CLI's
-  `builtinTools` ([apps/cli/src/boot.ts](../apps/cli/src/boot.ts)) and seeded before any config
+- **Shadow, not omit.** The built-in `plugin` and `provider` tools (core's `createPluginTool` and
+  `createProviderTool`) are passed by the host as `assembleMachine`'s `builtinTools`
+  ([apps/cli/src/boot.ts](../apps/cli/src/boot.ts)) and seeded before any config
   plugin loads — you cannot exclude them, only register a same-named tool over one, capturing the
   built-in in `setup()` if you delegate to it. (`provider`'s description lists the adapters loaded
   when it is read, so what you captured describes the adapters that load after you. Before 0.5.0
@@ -222,7 +225,7 @@ plugin-visibility ceiling is structural.
   `prompt`) → overwrites, your tool wins; **interactive** → the installation's permission policy asks
   (the default one: Deny / Allow / Always-this-subject / Always-every). The registry holds one tool
   per name, so the later `register()` replaces the earlier entry. An install can skip the prompt for
-  exactly the names it means to shadow by listing them under the policy plugin's own settings —
+  exactly the names it means to shadow by listing them under the policy's own settings —
   `default_settings.'@matatbread/matbot-default-gate'.'tools.overwrite'.'*'` (see
   [GETTING-STARTED](GETTING-STARTED.md)) — the same resolution as not being asked, i.e. your tool
   wins, without blanket-overwriting collisions you would rather hear about.
@@ -279,8 +282,9 @@ model (it would read as "tool not found"), so it is a weaker fit than per-entry-
 
 In the browser the question is largely moot: a realm is single-principal by construction
 (`createConstantPrincipalCarrier`), so there is one user per tab and the global registry *is* that
-user's. `loadPlugin` fetches + type-strips into an ephemeral `blob:` URL with `bustCache: false`, and
-a true reload is a realm reload ([apps/web-bundle/src/bootstrap.ts](../apps/web-bundle/src/bootstrap.ts)).
+user's. `host-web`'s `loadPlugin` fetches + type-strips a remote plugin into an ephemeral `blob:` URL with
+`bustCache: false` (a reload fetches it again), and a true reload of one the page bundled is a realm reload
+([host-web/src/host.ts](../host-web/src/host.ts)).
 Per-tenant differentiation is per-bundle/per-`BrowserConfig` at build time, not a runtime bootstrap.
 The in-process `browser.js` `callTool` shares the same direct-execution / hook-bypass shape as the
 HTTP `/tools` path, so the Step 2 re-enforcement rule applies there too.

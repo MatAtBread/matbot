@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { loadPlugins, promptCancelledError } from '@matatbread/matbot-core';
-import type { PromptFn } from '@matatbread/matbot-core';
+import { loadPlugins } from '@matatbread/matbot-core';
+import { promptCancelledError, type PromptFn } from '@matatbread/matbot-plugin-api';
 import { collider, machine } from './fixtures/collision-harness.ts';
 
 // `ToolRegistry.register` returns `void` because the no-collision path completes in the calling tick,

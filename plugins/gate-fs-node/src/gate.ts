@@ -13,19 +13,6 @@ declare module '@matatbread/matbot-plugin-api' {
   }
 }
 
-/** The gates whose stored answers this plugin rewrites from the strings they were before subjects had parts:
- *  `<function> <path>`, where `*` was any function and `#execute` a one-off body, kept as they are. A function
- *  was named `<name>@<digest>` of one version's text, and which version's grants today's function should keep
- *  is function-tools' to know, not this plugin's — so those are dropped, and asked about again. */
-export const LEGACY_SUBJECTS: Readonly<Record<string, (legacy: string) => GateParts | undefined>> = Object.fromEntries(
-  (['read', 'write', 'access'] as const).map(a => [`tool_function.fs-${a}`, (legacy: string): GateParts | undefined => {
-    const space = legacy.indexOf(' ');
-    if (space <= 0) return undefined;
-    const fn = legacy.slice(0, space), real = legacy.slice(space + 1);
-    return fn === '*' ? { path: real } : fn.includes('@') ? undefined : { function: fn, path: real };
-  }]),
-);
-
 /**
  * The question a path is put as. Gate `tool_function.fs-read`, `-write` or `-access` (function-tools' gates,
  * asked through its caller), subject `{ function, path }` — the same shape as the import gate's, so one

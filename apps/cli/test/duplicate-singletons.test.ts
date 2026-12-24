@@ -1,12 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, rm, writeFile, symlink, realpath } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, writeFile, symlink, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { findDuplicateSingletons, describeDuplicateSingleton } from '../src/plugins/singletons.js';
+import { findDuplicateSingletons, describeDuplicateSingleton } from '@matatbread/matbot-host-node';
 import { DIR_LINK } from './fixtures/dir-link.ts';
 
 // `plugin-api` and `core` are shared across the plugin/host boundary, and a second copy is a different
@@ -159,6 +159,54 @@ test('this workspace reports no duplication', async () => {
   assert.deepEqual(found, [], `a source checkout must be silent; got ${JSON.stringify(found)}`);
 });
 
+// The application's own install is probed through what it depends on: a copy nested under a bundled adapter is
+// reached by no plugin anyone configured.
+test('a copy nested under one of the application\'s dependencies is reported, naming it', async () => {
+  const { dir, cleanup } = await scratch();
+  try {
+    await writeFile(join(dir, 'package.json'), JSON.stringify({ name: 'app', dependencies: { 'bundled-adapter': '*', [API]: '*' } }));
+    const adapter = join(dir, 'node_modules', 'bundled-adapter');
+    await mkdir(adapter, { recursive: true });
+    await writeFile(join(adapter, 'package.json'), JSON.stringify({ name: 'bundled-adapter', version: '1.0.0', main: 'index.js' }));
+    await writeFile(join(adapter, 'index.js'), '');
+    await install(adapter, { version: '0.3.1' });
+    const found = findDuplicateSingletons({ appDir: dir, plugins: [] });
+    assert.deepEqual(found.map(d => [d.version, d.reachedFrom]), [['0.3.1', ['bundled-adapter']]]);
+  } finally {
+    await cleanup();
+  }
+});
+
+// This suite runs under host-node's hooks, so a copy of the host's major is never loaded (singleton-hooks.js).
+test('a copy the hooks replace is reported only when it is a newer minor than the host\'s', async () => {
+  const hostVersion = (JSON.parse(await readFile(join(hostApiDir, 'package.json'), 'utf8')) as { version: string }).version;
+  const [major, minor] = hostVersion.split('.').map(Number) as [number, number];
+  const { dir, cleanup } = await scratch();
+  try {
+    await install(dir, { version: `${major}.${minor}.999` });
+    assert.deepEqual(findDuplicateSingletons({ configDir: dir, plugins: [] }), []);
+
+    await install(dir, { version: `${major}.${minor + 1}.0` });
+    const [dup, ...rest] = findDuplicateSingletons({ configDir: dir, plugins: [] });
+    assert.deepEqual(rest, []);
+    assert.equal(dup?.redirected, true);
+    assert.match(describeDuplicateSingleton(dup!), /newer than this host's .* given the host's instead/);
+  } finally {
+    await cleanup();
+  }
+});
+
+test('a query error and a marker\'s call frames cross from one copy of plugin-api to another', async () => {
+  const src = new URL('./src/', pathToFileURL(join(hostApiDir, '/')));
+  const load = (file: string) => Promise.all(['a', 'b'].map(c => import(new URL(`${file}?copy=${c}`, src).href)));
+  const [errA, errB] = await load('errors.ts');
+  assert.notEqual(errA, errB, 'two module objects, or this proves nothing');
+  assert.ok(errB.isStoreQueryError(errA.storeQueryError('bad', '/where', 'MALFORMED')));
+  const [framesA, framesB] = await load('call-frames.ts');
+  const ev = framesA.withCallFrames({ type: 'marker', creator: 'x', data: {} }, [{ tool: 't' }]);
+  assert.deepEqual(framesB.callFramesOf(ev), [{ tool: 't' }]);
+});
+
 // The case the duplicate is the CAUSE of: a plugin importing what its own older copy of plugin-api does not
 // export fails to load, boot carries on past it, and only loaded plugins used to be probed, so the one directory
 // holding the diagnosis was the one nobody looked in. It is a real boot, because that is the seam: boot is what
@@ -169,10 +217,10 @@ test('a plugin that failed to load is probed too, so its nested copy is named be
     const pluginDir = join(dir, 'skew');
     await mkdir(pluginDir, { recursive: true });
     await writeFile(join(pluginDir, 'package.json'), JSON.stringify({
-      name: 'skew-plugin', version: '1.0.0', type: 'module', exports: { '.': './index.js' }, matbotRuntime: ['node'],
+      name: 'skew-plugin', version: '1.0.0', type: 'module', exports: { '.': './index.js' }, keywords: ['matbot-plugin-node'],
     }));
     await writeFile(join(pluginDir, 'index.js'),
-      `import { notInTheOldCopy } from '${API}';\nexport const plugin = { apiVersion: '0.5', async setup() {} };\n`);
+      `import { notInTheOldCopy } from '${API}';\nexport const plugin = { apiVersion: '1.0', async setup() {} };\n`);
     await install(pluginDir, { version: '0.3.1' });
     await writeFile(join(pluginDir, 'node_modules', API, 'package.json'), JSON.stringify({ name: API, version: '0.3.1', type: 'module', main: 'index.js' }));
     const config = join(dir, 'matbot.yaml');

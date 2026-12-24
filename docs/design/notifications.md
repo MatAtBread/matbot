@@ -1,6 +1,6 @@
 # Notifications
 
-Moved unchanged from `CLAUDE.md`, which keeps the short form of these rules.
+Why every "something changed" fact goes through one channel, and why a notification carries identity rather than the new value. For using it, see [Notifications](../SERVICES.md#notifications). [CLAUDE.md](../../CLAUDE.md) states these rules in short; this page explains them.
 
 ## Notifications
 

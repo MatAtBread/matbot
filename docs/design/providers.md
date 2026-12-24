@@ -1,6 +1,6 @@
 # Providers
 
-Moved unchanged from `CLAUDE.md`, which keeps the short form of these rules.
+How provider profiles and aliases are modelled, and why Anthropic thinking blocks are stored exactly as they arrive. For writing an adapter, see [PROVIDERS.md](../PROVIDERS.md). [CLAUDE.md](../../CLAUDE.md) states these rules in short; this page explains them.
 
 ## Provider model
 
@@ -38,7 +38,7 @@ alias's name, and a per-call override is `req.parameters`.
   `revert` does not, since a plugin's unload must complete, so an alias can still be left without its
   target; `resolve` then fails the call naming it.
 - **Resolved at the bottom, persisted as chosen.** `providers.resolve` is called where a provider is
-  called — `complete()` and the session runner's per-turn `resolveProvider` — and nowhere above. A
+  called — `singleTurn()` and the session runner's per-turn `resolveProvider` — and nowhere above. A
   message's `providerName`, a turn's `RunConfig.provider`, `ToolContext.provider` and every pinned setting
   keep the name that was chosen, so they follow the alias when it moves. What is a fact about the CALL
   records the profile: a usage entry (rates are the model's), and the config an adapter is handed.
@@ -61,5 +61,5 @@ alias's name, and a per-call override is `req.parameters`.
 
 ## Thinking blocks (Anthropic)
 
-When `parameters.thinking` is set, complete `{ type: 'thinking', thinking, signature }` blocks are stored and round-tripped verbatim. Never strip them.
+When `parameters.thinking` is set, complete `{ type: 'thinking', thinking, signature }` blocks are stored in the session verbatim, signature included. Never strip them from a session. The adapter does not send earlier thinking or redacted-thinking blocks back (`plugins/providers/anthropic/src/convert.ts`): a signature verifies only for the exact request it was made for, and the neutral message format cannot prove that the next request is that one, so it elides them rather than send possibly-invalid input.
 

@@ -1,13 +1,13 @@
 {
   "name": "@matatbread/matbot-host-node",
-  "version": "0.6.0",
+  "version": "1.0.0",
   "engines": {
     "node": ">=24.0.0"
   },
   "files": [
     "src"
   ],
-  "description": "What a Node application needs to embed matbot that core cannot hold, being Node-only: AsyncLocalStorage principal and usage carriers, the module hooks that load matbot's TypeScript-source packages, plugin loading from disk, and a .env-file vault.",
+  "description": "What a Node application needs to embed matbot that core cannot hold, being Node-only: AsyncLocalStorage carriers, the host members for plugin loading from disk, and the module hooks that load matbot's TypeScript-source packages and reload a plugin whole.",
   "keywords": [
     "matbot",
     "llm",
@@ -19,7 +19,11 @@
   "exports": {
     ".": "./src/index.ts",
     "./register": "./src/register.js",
-    "./typescript-hooks": "./src/typescript-hooks.js"
+    "./typescript-hooks": "./src/typescript-hooks.js",
+    "./singleton-hooks": "./src/singleton-hooks.js",
+    "./freshness-hooks": "./src/freshness-hooks.js",
+    "./fetch": "./src/fetch/index.ts",
+    "./fetch-hooks": "./src/fetch/fetch-hooks.js"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
@@ -34,7 +38,8 @@
     "access": "public"
   },
   "peerDependencies": {
-    "@matatbread/matbot-core": "workspace:^"
+    "@matatbread/matbot-core": "workspace:^",
+    "@matatbread/matbot-plugin-api": "workspace:^"
   },
   "devDependencies": {
     "@types/node": "catalog:",

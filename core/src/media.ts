@@ -1,9 +1,7 @@
-import type { FileStore, Message, MessageContent, MimeType, UserContent } from './types.js';
-import { ItemChangeKind, attachmentId, collectBytes, decodeBase64, encodeBase64, mediaRejectedError, textOf, tryCurrentPrincipal } from '@matatbread/matbot-plugin-api';
-import type { Notifier } from '@matatbread/matbot-plugin-api';
-import { humanBytes } from './providers-base/text-document.js';
-
-export { attachmentId, findAttachment, listAttachments } from '@matatbread/matbot-plugin-api';
+import {
+  type FileStore, type Filter, type Message, type MessageContent, type MimeType, type UserContent, ItemChangeKind, attachmentId,
+  collectBytes, decodeBase64, encodeBase64, humanBytes, mediaRejectedError, textOf, tryCurrentPrincipal, type Notifier,
+} from '@matatbread/matbot-plugin-api';
 
 /**
  * User-supplied session media: the two ends of the one path. Bytes arrive by value at the submission
@@ -169,7 +167,16 @@ export async function ingestMedia(
   // charged to the media quota. The quota is over what THIS path stored, which is what the namespace
   // names — and it is the same pair the per-ref ownership check below tests against.
   let sessionBytes = 0;
-  for await (const held of store.list({ sessionId, namespace: MEDIA_NAMESPACE })) sessionBytes += held.size;
+  const where: Filter = { op: 'and', clauses: [
+    { op: 'eq', field: 'sessionId', value: sessionId },
+    { op: 'eq', field: 'namespace', value: MEDIA_NAMESPACE },
+  ] };
+  let cursor: string | undefined;
+  do {
+    const page = await store.query({ where, cursor, immutable: true });
+    for (const held of page.items) sessionBytes += held.size;
+    cursor = page.cursor;
+  } while (cursor !== undefined);
 
   const out: MessageContent[] = [];
   for (const c of content) {

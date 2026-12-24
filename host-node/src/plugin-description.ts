@@ -3,7 +3,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { loadPlugins } from '@matatbread/matbot-core';
-import type { MatbotPlugin, PluginManifest, MatbotMachine, PromptFn, Runtime } from '@matatbread/matbot-core';
+import { runtimesOf, withoutSearchText, type MatbotPlugin, type PluginManifest, type MatbotMachine, type PromptFn, type Runtime } from '@matatbread/matbot-plugin-api';
 
 /**
  * A fully host-resolved plugin load request. The CLI resolves a config/human specifier (`spec`) to
@@ -44,7 +44,7 @@ async function descriptionFromPackageJson(specifier: string, baseDir: string): P
   while (true) {
     try {
       const pkg = JSON.parse(await readFile(path.join(dir, 'package.json'), 'utf8')) as { description?: string };
-      if (pkg.description) return pkg.description;
+      if (pkg.description) return withoutSearchText(pkg.description);
     } catch { /* no package.json here, keep walking up */ }
     const parent = path.dirname(dir);
     if (parent === dir) return undefined;
@@ -53,7 +53,7 @@ async function descriptionFromPackageJson(specifier: string, baseDir: string): P
 }
 
 /**
- * Read the canonical name (+ optional version and matbotRuntime) from the package.json governing a
+ * Read the canonical name (+ optional version and declared runtimes) from the package.json governing a
  * resolved import URL — the node analogue of the web assembler's specNames. Walks up to the first
  * package.json carrying a `name` (a nameless intermediate is not the plugin's manifest), so the CLI can
  * hand the loader a precomputed identity and `plugin.specifier` can stay the human/config specifier.
@@ -61,16 +61,14 @@ async function descriptionFromPackageJson(specifier: string, baseDir: string): P
  * The version comes from here for the same reason the name does: the resolver's own lookup starts from
  * the config specifier, which for a bare name, a URL or a version range reaches no manifest.
  */
-export async function readPluginMeta(specifier: string, baseDir: string): Promise<{ name?: string; version?: string; runtimes?: Runtime[] }> {
+export async function readPluginMeta(specifier: string, baseDir: string): Promise<{ name?: string; version?: string; runtimes?: readonly Runtime[] }> {
   let dir = startDir(specifier, baseDir);
   if (dir === undefined) return {};
   while (true) {
     try {
-      const pkg = JSON.parse(await readFile(path.join(dir, 'package.json'), 'utf8')) as { name?: string; version?: unknown; matbotRuntime?: unknown };
+      const pkg = JSON.parse(await readFile(path.join(dir, 'package.json'), 'utf8')) as { name?: string; version?: unknown };
       if (typeof pkg.name === 'string') {
-        const runtimes = Array.isArray(pkg.matbotRuntime)
-          ? pkg.matbotRuntime.filter((r): r is Runtime => typeof r === 'string')
-          : undefined;
+        const runtimes = runtimesOf(pkg);
         return {
           name: pkg.name,
           ...(typeof pkg.version === 'string' ? { version: pkg.version } : {}),
@@ -88,7 +86,7 @@ export async function readPluginMeta(specifier: string, baseDir: string): Promis
 // already declares a description. Presence is checked with `in` so a getter (a description
 // computed at read time from some condition) counts as declared and is left untouched —
 // we never read it, only observe that it exists.
-export async function backfillPluginDescription(
+async function backfillPluginDescription(
   plugin:    MatbotPlugin,
   specifier: string,
   baseDir:   string,
@@ -111,7 +109,7 @@ export async function loadPluginsWithDescriptions(
   requests:   readonly PluginLoadRequest[],
   services:   MatbotMachine,
   baseDir:    string,
-  bustCache = false,
+  bustCache: boolean | 'reimported' = false,
   prompt?:    PromptFn,
   onLoadError: 'skip' | 'throw' = 'skip',
 ): Promise<MatbotPlugin[]> {

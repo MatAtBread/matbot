@@ -1,5 +1,7 @@
-import type { Tool, ToolEvent, ToolContract, ToolResultOf, ToolContext, MatbotPluginSpec, MatbotMachine, PluginSettings } from '@matatbread/matbot-plugin-api';
-import { PLUGIN_API_VERSION, migrateGateSubjects, refusalMessage } from '@matatbread/matbot-plugin-api';
+import {
+  type Tool, type ToolEvent, type ToolContract, type ToolResultOf, type ToolContext, type MatbotPluginSpec,
+  type MatbotMachine, type PluginSettings, PLUGIN_API_VERSION, refusalMessage,
+} from '@matatbread/matbot-plugin-api';
 
 declare module '@matatbread/matbot-plugin-api' {
   interface ToolContracts {
@@ -9,8 +11,10 @@ declare module '@matatbread/matbot-plugin-api' {
       | ToolContract<{ message: string },                                          { action: 'remove'; name: string }>;
   }
 }
-import type { MCPClient, MCPToolDef, MCPRemoteConfig } from '@matatbread/matbot-mcp-http';
-import { MCP_LEGACY_SUBJECTS, gateRemoteHeaders, makeProxyTool, proxyToolName, RemoteMcpManager, type RemoteHeaders } from '@matatbread/matbot-mcp-http';
+import {
+  type MCPClient, type MCPToolDef, type MCPRemoteConfig, gateRemoteHeaders, makeProxyTool, proxyToolName,
+  RemoteMcpManager, type RemoteHeaders,
+} from '@matatbread/matbot-mcp-http';
 import { headersSchema } from '@matatbread/matbot-tool-http';
 import process from 'node:process';
 import type { MCPServerConfigLocal, MCPPersistedLocal } from './types.js';
@@ -283,7 +287,6 @@ ACTIONS
       registry = services.tools;
       vault    = services.Vault;
       settings = services.settings();
-      await migrateGateSubjects(services.PermissionGate, settings, MCP_LEGACY_SUBJECTS);
 
       // Embed the remote client directly (hard dependency, satisfied by this package's node_modules).
       // We own it outright — its connect, reconnect, and teardown all run here.

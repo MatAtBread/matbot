@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import {
   compareVersions, highestVersion, nextFreePatch, planRelease, renameTopSection, addGuard, PUBLISH_GUARD, PUBLISH_GUARD_ENV, readTree, diffTrees, classifyManifestChange,
-  parseChangeset, classifyChangeset, isPublishConflict, mapLimit,
+  parseChangeset, classifyChangeset, isPublishConflict, mapLimit, admits, NPMJS, parseRegistry, registryEnv, skippedTests,
 } from '../../../scripts/publish-lib.mjs';
 
 async function fixture(files: Record<string, string>) {
@@ -24,6 +24,13 @@ async function diffFixtures(local: Record<string, string>, npm: Record<string, s
   const [l, n] = [await fixture(local), await fixture(npm)];
   try { return diffTrees(readTree(l), readTree(n)); } finally { await rm(l, { recursive: true }); await rm(n, { recursive: true }); }
 }
+
+test('skipped tests are counted by the reason they gave', () => {
+  assert.deepEqual(skippedTests([
+    '✔ a (1.5ms)', '﹣ b (0.1ms) # needs docker', '  ﹣ c # d (0.25ms) # needs docker', '﹣ e (1ms) # SKIP', 'ℹ skipped 3',
+  ].join('\n')), ['2: needs docker', '1: no reason given']);
+  assert.deepEqual(skippedTests('✔ a (1.5ms)\nℹ skipped 0'), []);
+});
 
 test('identical trees are the same, whatever the manifest key order', async () => {
   const d = await diffFixtures(
@@ -49,6 +56,30 @@ test('only dependency ranges moving is advisory, with the ranges listed', async 
   );
   assert.equal(d.status, 'ranges');
   assert.deepEqual(d.ranges, ['@x/b ^0.4.12 → ^0.4.14']);
+});
+
+// A sibling's minor on 0.x: the copy on npm still says `^0.6.0`, which refuses 0.7.0, so installing the release
+// beside it fails however identical the code is. 0.7.0 nearly shipped 33 packages like that.
+test('a range npm holds that refuses the version this release depends on is stale, naming it', async () => {
+  const d = await diffFixtures(
+    { 'package.json': manifest({ peerDependencies: { '@x/api': '^0.7.0' } }), 'src/index.ts': 'x' },
+    { 'package.json': manifest({ peerDependencies: { '@x/api': '^0.6.0' } }), 'src/index.ts': 'x' },
+  );
+  assert.equal(d.status, 'stale');
+  assert.deepEqual(d.changed, ['package.json']);
+  assert.deepEqual(d.manifestKeys, ['peerDependencies.@x/api ^0.6.0 refuses 0.7.0']);
+});
+
+test('caret, tilde and exact ranges admit what semver says they do', () => {
+  assert.equal(admits('^0.6.0', '0.6.9'), true);
+  assert.equal(admits('^0.6.0', '0.7.0'), false);
+  assert.equal(admits('^0.0.3', '0.0.4'), false);
+  assert.equal(admits('^1.2.0', '1.9.0'), true);
+  assert.equal(admits('^1.2.0', '2.0.0'), false);
+  assert.equal(admits('~1.2.0', '1.3.0'), false);
+  assert.equal(admits('1.2.0', '1.2.0'), true);
+  assert.equal(admits('^0.6.2', '0.6.1'), false);
+  assert.equal(admits('>=0.6 <2', '0.7.0'), true, 'a range it cannot read is not known to refuse');
 });
 
 test('adding a dependency is a real change, not a range move', () => {
@@ -237,4 +268,15 @@ test('installing the guard does not make a package differ from npm, but another 
   const own = manifest({ scripts: { prepublishOnly: 'tsc' } });
   assert.equal(addGuard(own), own, 'a package\'s own prepublishOnly is never replaced');
   assert.equal(classifyManifestChange(own, manifest()), 'changed');
+});
+
+test('a registry is an http(s) URL, kept without its trailing slash', () => {
+  assert.equal(parseRegistry('http://localhost:4873/'), 'http://localhost:4873');
+  assert.equal(parseRegistry(`${NPMJS}/`), NPMJS);
+  for (const bad of [undefined, '--check', 'localhost:4873']) assert.throws(() => parseRegistry(bad), /--registry needs/);
+});
+
+test('npm and pnpm are always sent to the same registry, whatever the caller had set', () => {
+  const env = registryEnv({ PATH: '/bin', PNPM_CONFIG_REGISTRY: 'http://other/', npm_config_registry: 'http://other/' }, NPMJS);
+  assert.deepEqual(env, { PATH: '/bin', npm_config_registry: `${NPMJS}/`, pnpm_config_registry: `${NPMJS}/` });
 });

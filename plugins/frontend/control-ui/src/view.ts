@@ -1,10 +1,11 @@
 import { CURRENT_RUNTIME, invokeTool, toolResult } from '@matatbread/matbot-plugin-api';
+import { compileFilter } from '@matatbread/matbot-plugin-api/storage-base';
 import type { MatbotMachine, ToolContext } from '@matatbread/matbot-plugin-api';
-import { bindParams, bindPrompt, holds, resolve, scan, type Bindings } from './syntax.js';
+import { bindCond, bindParams, bindPrompt, holds, resolve, scan, type Bindings } from './syntax.js';
 import type {
-  Call, FieldKind, FieldStyle, FieldView, Group, GroupBy, GroupByKeys, GroupView, InputView, Item, LinkView, Panel, PanelView,
-  RowView, RunOutcome, SectionVerb, StoreVerbs, VerbView, ViewContext, Verb,
-} from './types.js';
+  Call, Cond, FieldKind, FieldStyle, FieldView, Group, GroupBy, GroupByKeys, GroupView, InputView, Item, LinkView, Panel,
+  PanelView, RowView, RunOutcome, SectionVerb, StoreVerbs, VerbView, ViewContext, Verb,
+} from '@matatbread/matbot-control-ui-types';
 
 // A panel resolved where its tools are: every list call made once, conditions and placeholders settled, and
 // each row reduced to what is shown. A frontend draws a view; it parses no part of a description.
@@ -20,8 +21,8 @@ const text = (v: unknown): string =>
   Array.isArray(v) && v.every(e => typeof e !== 'object') ? v.join(', ') : typeof v === 'object' ? JSON.stringify(v) : String(v);
 const present = (v: unknown): boolean => v !== undefined && v !== null && v !== '';
 const idOf = (row: unknown, item: Item): string => { const v = resolve(row, item.id); return v == null ? '' : String(v); };
-const matches = (row: unknown, where: Record<string, string>): boolean =>
-  Object.entries(where).every(([p, v]) => String(resolve(row, p) ?? '') === String(v ?? ''));
+// A resolved filter: its values are values, so none is read as a placeholder.
+const matches = (row: unknown, where: Cond): boolean => compileFilter(where)(row);
 const isKeys = (b: string | GroupBy | GroupByKeys): b is GroupByKeys => typeof b === 'object' && 'keys' in b;
 // A key a path can name: one segment.
 const isKey = (k: string): boolean => k !== '' && !/[.[\]\s$]/.test(k);
@@ -121,7 +122,7 @@ export class Resolver {
 
   // `group`: the path to section rows by, `''` for none. Absent, or one no shown group offers (the panel
   // changed since it was chosen), the first offered: the view always comes back, saying which it used.
-  async view(panel: Panel, where?: Record<string, string>, group?: string): Promise<PanelView> {
+  async view(panel: Panel, where?: Cond, group?: string): Promise<PanelView> {
     const groups = panel.groups.map((g, i) => ({ g, i })).filter(({ g }) => this.groupShown(g));
     // A `keys` grouping is offered per key the rows have, so those groups are listed first (once: calls are kept).
     const offered = new Map<Group, Offer[]>(await Promise.all(groups.map(async ({ g }) =>
@@ -223,7 +224,9 @@ export class Resolver {
       if (!target || !target.groups.some(g => this.groupShown(g))) continue;
       const shownText = l.text ?? target.title ?? l.panel;
       if (l.where) {
-        const where = Object.fromEntries(Object.entries(l.where).map(([p, v]) => [p, String(bindParams(v, b) ?? '')]));
+        // A placeholder this row has no value for leaves nothing to filter by, and so no link.
+        const where = bindCond(l.where, b);
+        if (where === undefined) continue;
         const count = (await this.panelRows(l.panel)).filter(r => matches(r.row, where)).length;
         links.push({ panel: l.panel, text: shownText, where, count });
       } else {
@@ -294,7 +297,7 @@ export class Resolver {
   /** Run the verb at `ref` in `panel`. A row's `$row` is read afresh, by listing the verb's group; so are a
    *  section's rows, those with `key` among the rows the view's `where` showed. */
   async run(panel: Panel, ref: string, req: {
-    selected?: string; input?: Record<string, string>; visible?: string[]; key?: string | null; where?: Record<string, string>;
+    selected?: string; input?: Record<string, string>; visible?: string[]; key?: string | null; where?: Cond;
   }): Promise<RunOutcome> {
     const section = /^groups\.(\d+)\.by\.(\d+)(?:\.key\.([^.]+))?\.verbs\.(\d+)$/.exec(ref);
     const stored = section ? null : STORE_REF.exec(ref);

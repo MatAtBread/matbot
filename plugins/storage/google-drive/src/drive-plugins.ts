@@ -1,6 +1,4 @@
-import type { Store, Tool, ToolEvent, ToolContext } from '@matatbread/matbot-plugin-api';
-import { getSpecifierForPlugin } from '@matatbread/matbot-core';
-import { createBrowserPluginTool } from '@matatbread/matbot-browser';
+import type { MatbotMachine, Store, Tool, ToolEvent, ToolContext } from '@matatbread/matbot-plugin-api';
 
 const DOC_ID = 'manifest';
 
@@ -58,35 +56,39 @@ export class DrivePluginSet {
 /**
  * The `plugin` tool, **shadowing** the browser build's built-in one (same name, so the model and the
  * frontend `/tools` path can't tell the difference — there is exactly one `plugin` tool, no ambiguous
- * second). It reuses the browser plugin tool factory verbatim but backs persistence with the
+ * second). It reuses core's plugin tool factory verbatim but backs persistence with the
  * Drive-synced set, so `add` now syncs the install across machines.
  *
  * Routing is by *which set a plugin belongs to*, derived from the live Drive set (no stored
  * provenance needed while there are just two managers):
  *  - `add` → always the Drive set (that's the sync behaviour).
- *  - `remove`/`reload` → if the target is Drive-synced, act on Drive; **otherwise delegate to the
+ *  - `remove`/`reload`/`refresh` → if the target is Drive-synced, act on Drive; **otherwise delegate to the
  *    original (local) tool**. That covers plugins installed locally before Drive was connected *and*
  *    this Google Drive plugin itself (it lives in the local extras, not the Drive set — a Drive
  *    remove couldn't uninstall it, it'd just reload next boot). Delegation, not a silent no-op.
+ *  - `discover_local`/`discover_remote` → the original's: what could be added is the host's to say.
  *  - `list` → annotates each loaded plugin with whether it's Drive-synced or local-only.
  */
-export function createSyncedPluginTool(driveSet: DrivePluginSet, original: Tool | null): Tool {
-  const driveTool = createBrowserPluginTool(driveSet);
+export function createSyncedPluginTool(services: MatbotMachine, driveSet: DrivePluginSet, original: Tool | null): Tool {
+  const driveTool = services.createPluginTool(driveSet);
   return {
     ...driveTool,
     description:
       driveTool.description +
       '\n\nIn this install, `add` saves the plugin to your Google Drive, so it appears on every ' +
-      'browser where Drive is connected. `remove`/`reload` of a plugin that is NOT Drive-synced ' +
+      'browser where Drive is connected. `remove`/`reload`/`refresh` of a plugin that is NOT Drive-synced ' +
       '(including the Google Drive plugin itself) is handled locally, on this browser only. `list` ' +
       'marks each plugin as Drive-synced or local-only.',
     executor: {
       async *execute(input: unknown, ctx: ToolContext): AsyncIterable<ToolEvent> {
         const { action, specifier } = input as { action?: string; specifier?: string };
 
-        if ((action === 'remove' || action === 'reload') && specifier && original) {
+        // What there is to add is the host's to say, not Drive's.
+        if ((action === 'discover_local' || action === 'discover_remote') && original) { yield* original.executor.execute(input, ctx); return; }
+
+        if ((action === 'remove' || action === 'reload' || action === 'refresh') && specifier && original) {
           const drive = await driveSet.list();
-          const entry = getSpecifierForPlugin(specifier) ?? specifier;
+          const entry = services.plugins().find(p => p.name === specifier)?.specifier ?? specifier;
           const inDrive = drive.includes(specifier) || drive.includes(entry);
           if (!inDrive) { yield* original.executor.execute(input, ctx); return; }
         }

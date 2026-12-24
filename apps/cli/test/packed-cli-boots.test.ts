@@ -9,7 +9,7 @@ import { npm } from './fixtures/npm.ts';
 
 // What npm installs is what `files` lists, not this checkout. A module the loader imports but `files`
 // leaves out works here and fails for every npm user at boot, which is how 0.4.9–0.4.16 shipped: their
-// ts-hooks.js imports remote-loader.js, and the tarball has no remote-loader.js. So this boots the PACKED
+// ts-hooks.js imported remote-loader.js, and the tarball has no remote-loader.js. So this boots the PACKED
 // package — packed by npm itself, unpacked, and given this checkout's dependencies, which a tarball
 // carries none of.
 const cli = join(import.meta.dirname, '..');

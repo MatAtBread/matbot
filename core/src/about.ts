@@ -3,23 +3,6 @@ import type {
 } from '@matatbread/matbot-plugin-api';
 import { joinSystemContext } from './system-context.js';
 
-declare module '@matatbread/matbot-plugin-api' {
-  interface ToolContracts {
-    about_matbot: ToolContract<{
-      version:         string;
-      about:           string;
-      currentProvider: string | undefined;
-      /** The system prompt in force, exactly as the model receives it — the joined `systemContext`
-       *  texts. `null` when no contributor produced anything (there is then no system message at all). */
-      systemPrompt:    string | null;
-      /** The same text kept apart and attributed, so a contribution can be traced to its plugin. */
-      systemContext:   SystemContextPart[];
-      /** Each service in force (`StorageBackend`, `Vault`, …) and the plugin providing it, by package
-       *  name; `(host)` for the host's own. Absent when the tool was built with no way to enumerate them. */
-      services?:       Record<string, string>;
-    }, NoParams>;
-  }
-}
 
 const ABOUT = 'Matbot composable LLM harness';
 

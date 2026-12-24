@@ -19,7 +19,7 @@
 // in `ToolContracts` here. This list is load-bearing: a tool whose package is missing is not *unknown*
 // but *unregistered*, and `ToolResultFor` degrades an unregistered key to `unknown` — which type-checks
 // and catches nothing. A panel calling a new tool needs its package added here to be covered.
-import '@matatbread/matbot-core';                     // about_matbot, gate_action (plugin, provider: plugin-api)
+// core's own tools (plugin, provider, about_matbot, gate_action, single_turn) are declared by plugin-api.
 import '@matatbread/matbot-sessions';                 // session_action
 import '@matatbread/matbot-edit-session';             // session_edit
 import '@matatbread/matbot-skills';                   // skill_action
@@ -57,7 +57,7 @@ declare global {
     hostRuntime: 'node' | 'browser';
     /** Run a tool and resolve its result, narrowed by the params passed. Throws on a tool error. */
     callTool<K extends ToolName, P extends ToolArgs<K>>(name: K, input?: P): Promise<ToolResult<K, P>>;
-    createSession(opts?: { status?: 'active' | 'archived' | 'pinned' }): Promise<{ id: string }>;
+    createSession(opts?: { status?: 'active' | 'archived' | 'pinned'; read?: boolean }): Promise<{ id: string }>;
     submit(sessionId: string, body: { content: unknown; provider?: string; concatQueue?: boolean; mode?: string }): Promise<{ queued: boolean; traceId?: string }>;
     sessionEvents(sessionId: string, signal?: AbortSignal): AsyncIterable<any>;
     /** One turn on a session nobody else holds, made for it and gone when it ends: its events, its questions

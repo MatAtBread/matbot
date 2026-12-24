@@ -1,5 +1,16 @@
 # @matatbread/matbot-core
 
+## 1.0.0
+
+### Major Changes
+
+- 1.0.0: no plugin depends on core, `plugin-api/host` is gone, and core's and host-node's roots export only
+  what a host uses. See CHANGELOG.md and docs/UPGRADING.md.
+
+### Patch Changes
+
+- @matatbread/matbot-plugin-api@1.0.0
+
 ## 0.6.2
 
 ### Patch Changes

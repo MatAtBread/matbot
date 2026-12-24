@@ -1,9 +1,10 @@
-import { mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, open, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { checkedFileId, withFailure } from '@matatbread/matbot-plugin-api';
-import type { FileFilter, FileHandle, FileMetaData, FilePutOptions, ImplementationOf, MimeType } from '@matatbread/matbot-plugin-api';
+import { replaceFile } from './contention.js';
+import type { FileHandle, FileMetaData, FilePutOptions, ImplementationOf, MimeType } from '@matatbread/matbot-plugin-api';
 
 // Only what the filesystem cannot derive: semantic metadata.
 interface FileMeta {
@@ -85,7 +86,7 @@ export class FilesystemFileStore implements ImplementationOf<'FileStore'> {
       await rm(tmpPath, { force: true }).catch(() => {});
       throw err;
     }
-    await rename(tmpPath, targetPath);
+    await replaceFile(tmpPath, targetPath);
   }
 
   private async getRawMeta(id: string): Promise<FileMeta | null> {
@@ -155,8 +156,8 @@ export class FilesystemFileStore implements ImplementationOf<'FileStore'> {
     const direct = await this.get(name);
     if (direct !== null && (namespace === undefined || direct.namespace === namespace)) return direct;
     // An anonymous entry's id is a UUID, not its name, so only a scan finds it.
-    for await (const handle of this.list(namespace !== undefined ? { namespace } : {})) {
-      if (handle.name === name) return handle;
+    for await (const handle of this.list()) {
+      if (handle.name === name && (!namespace || handle.namespace === namespace)) return handle;
     }
     return null;
   }
@@ -170,7 +171,7 @@ export class FilesystemFileStore implements ImplementationOf<'FileStore'> {
     ]);
   }
 
-  async *list(filter?: FileFilter): AsyncIterable<FileHandle> {
+  async *list(): AsyncIterable<FileHandle> {
     await this.ensureDir();
     for await (const mfp of this.findMetaFiles(this.dir)) {
       // An id is written with `/` whatever the platform, so it reads back as written on Windows too.
@@ -178,11 +179,6 @@ export class FilesystemFileStore implements ImplementationOf<'FileStore'> {
       const id  = rel.slice(0, -'.meta.json'.length);
       const fh  = await this.get(id);
       if (!fh) continue;
-      if (filter?.namespace     && fh.namespace  !== filter.namespace)                   continue;
-      if (filter?.sessionId     && fh.sessionId  !== filter.sessionId)                   continue;
-      if (filter?.mimeType      && !fh.mimeType.startsWith(filter.mimeType))             continue;
-      if (filter?.createdAfter  && fh.createdAt  <  filter.createdAfter)                 continue;
-      if (filter?.createdBefore && fh.createdAt  >  filter.createdBefore)                continue;
       yield fh;
     }
   }

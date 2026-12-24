@@ -133,5 +133,5 @@
     <text x="430" y="28" text-anchor="middle" class="boxText">Lifecycle: matbot.yaml / plugin tool → resolve specifier → import module → validate plugin object → register factories → setup(scopedServices) → hot unload removes owned tools/hooks/services</text>
   </g>
 
-  <text x="650" y="875" text-anchor="middle" class="tiny">Runtime gates package.json matbotRuntime: node, browser, or both. Node can load npm/local/GitHub/CDN; browser uses baked import maps and remote type-stripped modules.</text>
+  <text x="650" y="875" text-anchor="middle" class="tiny">Runtime gates package.json keywords: matbot-plugin-node, matbot-plugin-browser, or both. Node can load npm/local/GitHub/CDN; browser uses baked import maps and remote type-stripped modules.</text>
 </svg>

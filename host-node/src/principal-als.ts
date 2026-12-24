@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import type { Principal, PrincipalCarrier } from '@matatbread/matbot-core';
+import type { Principal, PrincipalCarrier } from '@matatbread/matbot-plugin-api';
 
 /**
  * Node `PrincipalCarrier` backed by `AsyncLocalStorage`. Each `run`/`enter` scope is isolated per

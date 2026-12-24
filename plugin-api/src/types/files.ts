@@ -27,14 +27,6 @@ export interface FileHandle extends FileMetaData {
   stream(signal?: AbortSignal): AsyncIterable<Uint8Array>;
 }
 
-export interface FileFilter {
-  sessionId?:     string;
-  mimeType?:      string;
-  namespace?:     string;
-  createdAfter?:  ISODate;
-  createdBefore?: ISODate;
-}
-
 /** What a {@link FileStore.put} may say about a file besides its name, type and bytes. */
 export interface FilePutOptions {
   sessionId?: string;
@@ -93,7 +85,8 @@ export interface FileStore {
   get(id: string): Promise<FileHandle | null>;
   getByName(name: string, namespace?: string): Promise<FileHandle | null>;
   delete(id: string): Promise<void>;
-  list(filter?: FileFilter): AsyncIterable<FileHandle>;
+  /** Every file, in no stated order. To pick some out, {@link query}. */
+  list(): AsyncIterable<FileHandle>;
   /**
    * The files' metadata, by the grammar every `Store` answers (a file's metadata is a document: it has an id
    * and a version). Always present to a consumer; a store need not implement it, since core answers it from

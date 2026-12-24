@@ -4,6 +4,9 @@ import { fileURLToPath }              from 'node:url';
 import path                           from 'node:path';
 import { isBackground }               from './terminal.js';
 
+/** The CLI's own package directory. */
+export const APP_DIR = fileURLToPath(new URL('..', import.meta.url));
+
 // Walk up from a resolved module entry to the owning package.json (a package's `exports` may not
 // expose package.json), returning the `name`d package's real directory and version.
 function packageAt(entryPath: string, name: string): { root: string; version: string } | undefined {
@@ -21,7 +24,7 @@ function packageAt(entryPath: string, name: string): { root: string; version: st
 
 function selfPackage(): { version?: string } {
   try {
-    return JSON.parse(readFileSync(fileURLToPath(new URL('../package.json', import.meta.url)), 'utf8')) as { version?: string };
+    return JSON.parse(readFileSync(path.join(APP_DIR, 'package.json'), 'utf8')) as { version?: string };
   } catch { return {}; }
 }
 

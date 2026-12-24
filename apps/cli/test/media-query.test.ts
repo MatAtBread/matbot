@@ -1,8 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { MemoryFileStore, queryByListing } from '@matatbread/matbot-core/storage-base';
-import { ItemChangeKind, supplyingProxy } from '@matatbread/matbot-core';
-import type { ImplementationOf, MatbotMachine, MimeType, Tool, ToolContext, ToolEvent } from '@matatbread/matbot-core';
+import { MemoryFileStore } from '@matatbread/matbot-plugin-api/storage-base';
+import { queryByListing } from '../../../core/src/storage/query-by-listing.js';
+import {
+  ItemChangeKind, type ImplementationOf, type MatbotMachine, type MimeType, type Tool, type ToolContext,
+  type ToolEvent,
+} from '@matatbread/matbot-plugin-api';
+import { supplyingProxy } from '../../../core/src/machine/host-machine.js';
 import { createMediaActionTool } from '@matatbread/matbot-media-query';
 
 // What people attached is found by a session through its messages' file-refs, so a file no message names any

@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { HookRegistry, createSession } from '@matatbread/matbot-core';
+import { HookRegistry } from '../../../core/src/hooks.js';
+import { createSession } from '@matatbread/matbot-plugin-api';
 
 // A steer aborts the running turn with the reason 'steer', and anything awaiting the turn's signal — a
 // followup classifier, say — rejects with that bare string. The hook runner used to log it as a failure

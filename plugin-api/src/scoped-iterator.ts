@@ -5,7 +5,7 @@
  * pull, so an iterator returned out of a scope carries its whole extent OUT of it — the scope covered
  * the construction, and the work then runs in whatever flow happens to pull it. The tool ABI
  * (`executor.execute()`) returns exactly that shape, so both of matbot's ambient carriers need this, and
- * both had written it out: `runAs` for the principal, and the runner for the usage call site.
+ * both had written it out: `runAs` for the principal, and core's runner for the usage call site.
  *
  * The two copies did not agree. This one is the careful version: a **Proxy**, so the value crossing back
  * out still IS what it was — a class-based iterator keeps its own members, its prototype and
@@ -38,13 +38,4 @@ export function scopeIterator<T>(source: AsyncIterator<T>, inScope: ScopeFn): As
     },
   }) as AsyncIterableIterator<T>;
   return proxy;
-}
-
-/**
- * The iterable form: every iterator this hands out is scoped per pull. For a caller holding an
- * `AsyncIterable` that is not itself iterator-shaped — legal, and what a tool returning a bare
- * `{ [Symbol.asyncIterator]() {…} }` gives the runner.
- */
-export function scopeIterable<T>(source: AsyncIterable<T>, inScope: ScopeFn): AsyncIterable<T> {
-  return { [Symbol.asyncIterator]: () => scopeIterator(source[Symbol.asyncIterator](), inScope) };
 }

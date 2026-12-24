@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { exportsEntry } from '../src/plugins/package-exports.js';
+import { exportsEntry } from '../../../host-node/src/fetch/package-exports.js';
 
 // The CLI imports what this returns with Node, so the answer has to be the one Node's own resolver
 // gives for `import 'pkg'` — including matching conditions in the package's order, not ours.

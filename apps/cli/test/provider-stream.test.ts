@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { OpenAICompatAdapter } from '@matatbread/matbot-provider-openai-compat';
 import { AnthropicAdapter } from '@matatbread/matbot-provider-anthropic';
-import type { CompletionEvent, ProviderConfig, Message } from '@matatbread/matbot-core';
+import type { CompletionEvent, ProviderConfig, Message } from '@matatbread/matbot-plugin-api';
 
 // `done` is the terminal event of a provider stream: exactly one, always. openai-compat used to yield
 // it twice on every healthy completion — once at the finish_reason and once from the trailing fallback

@@ -5,10 +5,27 @@ the platform-neutral core plus the browser-safe plugins, type-stripped and wired
 Open it from a `file://` URL or any static host — once loaded, the page *is* matbot. It calls the
 LLM directly over `fetch`; there is no Node server in the loop.
 
-This document covers the **architecture and usage** of the web build. For the package-level build
-mechanics (the assembler, the in-page loader, try-it-live link, CORS/storage caveats) see
-[apps/web-bundle/README.md](../apps/web-bundle/README.md). For the project-wide design principles see
-[CLAUDE.md](../CLAUDE.md).
+This isn't a cut-down demo. It is the same core, the same plugins and the same web UI as the Node
+version, running in a different place. The browser's own security sandbox comes with it, so even a
+model that goes badly wrong can't touch your files.
+
+This page explains how to use the bundle, then how it works: how one UI serves both builds, how plugins
+are chosen and remembered, and how the single file is assembled. For the package-level build mechanics
+(the assembler, the in-page loader, the try-it-live link, CORS and storage caveats) see
+[apps/web-bundle/README.md](../apps/web-bundle/README.md).
+
+---
+
+## Using it
+
+1. **Open it.** Use the [hosted copy](https://matatbread.github.io/matbot/apps/web-bundle/dist/matbot.html),
+   or build your own (see [Building](#building)) and open it from disk or any static web host.
+2. **Choose a provider.** On first launch a setup wizard asks for an endpoint, a model and an API key.
+   Because the page calls the LLM directly, the provider has to allow requests from a browser (see
+   [Caveats](#caveats)). The `WebLLM` provider runs a model on your own GPU instead, with no key at all.
+3. **Chat, and add what you need.** Plugins baked into the bundle can be switched on from the plugin
+   panel, or by asking the model; others can be loaded from a URL or from npm. What you enable is
+   remembered across reloads, along with your sessions, skills, files and settings.
 
 ---
 
@@ -16,7 +33,7 @@ mechanics (the assembler, the in-page loader, try-it-live link, CORS/storage cav
 
 The headline: **the same client UI runs unchanged whether it's served from Node over HTTP+SSE or
 hosted entirely in the browser in-process.** There is one `index.html` + one `app.js`
-([plugins/frontend/web/src/](../plugins/frontend/web/src/)) — byte-identical in both
+([plugins/frontend/web/static/](../plugins/frontend/web/static/)) — byte-identical in both
 modes — and every server touch-point is routed through a single runtime global:
 
 ```js
@@ -33,8 +50,8 @@ satisfy one contract:
 | **`browser.js`** | baked into the bundle (`frontend/web` browser entry) | drives `services.run` / `services.tools` **in-process**, no wire |
 
 The contract (read it in [http-transport.js](../plugins/frontend/web/static/http-transport.js)):
-`hostRuntime`, `callTool`, `createSession`, `submit`, `sessionEvents`,
-`answerPrompt`, `answerEnv`, `abort`, `statusEvents`, `notifications`, `openFile`.
+`hostRuntime`, `callTool`, `createSession`, `submit`, `sessionEvents`, `ephemeral`,
+`answerPrompt`, `answerEnv`, `abort`, `stop`, `statusEvents`, `notifications`, `openFile`, `mediaUrl`.
 `statusEvents` and `notifications` are read-only `AsyncIterable` observation streams (session
 busy/idle; every "something changed" fact — files, skills, sessions, tool-registry CRUD, plugin
 load/unload — as one `Notification` sequence discriminated by `kind`). Over HTTP each is one SSE
@@ -47,8 +64,8 @@ coordination — the busy push, prompt parking, per-session subscribe, the buffe
 context — re-expressed without HTTP. Streaming is the same `AsyncIterable<PipelineEvent>` the runner
 emits natively; in-process is simply that iterable, HTTP demuxes it back out of one SSE stream.
 
-All SSE streams live under a dedicated `/events/` prefix — `GET /events/sessions` (busy/idle),
-`/events/sessions/:id` (per-session turns) and `/events` (one multiplexed global stream carrying
+All SSE streams live under a dedicated `/events` prefix — `GET /events/sessions/:id` (per-session
+turns) and `/events` (one multiplexed global stream carrying
 `session-busy` plus every `notification`, which replaced the per-kind `/events/files`,
 `/events/files/:ns/:name`, `/events/tools` and `/events/plugins` streams) — so no author-controlled
 path segment can shadow a route (a tool named `events` no longer collides with `POST /tools/:name`).
@@ -59,7 +76,7 @@ path segment can shadow a route (a tool named `events` no longer collides with `
 ([package.json](../plugins/frontend/web/package.json)):
 
 ```jsonc
-"exports": { ".": { "browser": "./src/browser.js", "import": "./src/index.ts", "default": "./src/index.ts" } }
+"exports": { ".": { "browser": "./static/browser.js", "import": "./src/index.ts", "default": "./src/index.ts" } }
 ```
 
 - **Node** resolves `["node","import"]` → `index.ts` → `server.ts` (the HTTP server). Unchanged.
@@ -87,17 +104,19 @@ The browser has no `matbot.yaml`. Its `matbot.web.json` is the analogue, and plu
 **three layers** — the same shape as Node, just sourced differently:
 
 1. **Auto-load core — `plugins[]`.** Loaded at boot, like `matbot.yaml`'s `plugins`. Kept minimal:
-   just **`browser`** (IndexedDB/OPFS storage + the `plugin` tool) and **`frontend/web`** (the UI).
-   Nothing else auto-loads.
+   just **`tool-types-browser`** (the browser's `ToolTypeIndex`) and **`frontend/web`** (the UI).
+   Nothing else auto-loads. The storage backend (`browser`'s IndexedDB/OPFS), the vault and core's
+   `plugin` and `provider` tools are the bootstrap's own, not plugins.
 
 2. **Baked-but-idle — `bundledPlugins[]`.** Baked into the artifact *and* the import map but **not**
    auto-loaded. They're the browser analogue of Node's on-disk `plugins` — present, ready,
-   and offered for on-demand activation. The browser `plugin` tool's **`discover_local`** action
+   and offered for on-demand activation. The `plugin` tool's **`discover_local`** action
    lists them (with `specifier` = their package name); the UI's plugin panel and "enable" banners
    surface them. Loading one is a single `plugin add`.
 
-3. **Remote — a URL.** `plugin add https://…` fetches raw `.ts`, type-strips it in-page (sucrase from
-   a CDN), and loads it. Requires http (not `file://`) and the network.
+3. **Remote — a URL or an npm name.** `plugin add https://…` fetches raw `.ts`, type-strips it in-page
+   (sucrase from a CDN), and loads it; a package name the bundle does not have is fetched the same way
+   from npm through jsDelivr, and the `plugin` tool's **`discover_remote`** lists what npm has. Requires http (not `file://`) and the network.
 
 ### Why baked-but-idle matters: persistence
 
@@ -111,10 +130,9 @@ layers differ sharply:
 - A `mbmod:` synthetic id or a `/plugins/…` HTTP path does *not* survive cleanly (ephemeral blob, or
   http-only re-fetch).
 
-So the browser `plugin` tool **canonicalizes what it persists**: after a successful load, if the
-plugin is baked (its name is a key in the bundle's `packageEntries`), it persists the **package
-name**; only genuinely remote plugins keep their URL
-([plugin-tool.ts](../plugins/browser/src/plugin-tool.ts)). The package name is also the one
+So the bundle **canonicalizes what it persists**: if the plugin is baked (the bundle knows its
+package name), it persists the **package name**; only genuinely remote plugins keep their URL
+([extra-plugins.ts](../apps/web-bundle/src/extra-plugins.ts)). The package name is also the one
 specifier common to Node and the browser. Net effect: enable a bundled plugin once, and it sticks
 across reloads.
 
@@ -122,8 +140,7 @@ across reloads.
 
 The auto-load `plugins[]` are baked into the artifact, so they can't be removed at runtime — the
 `plugin remove` action only manages the persisted user-added set (the mutable layer). To drop a
-core plugin, remove it from `matbot.web.json` and rebuild. (See the "disabled set" note below if you
-ever want runtime opt-out.)
+core plugin, remove it from `matbot.web.json` and rebuild.
 
 ### Adding / trimming plugins
 
@@ -138,23 +155,25 @@ Edit [matbot.web.json](../apps/web-bundle/matbot.web.json) and re-run `pnpm web-
 ## How it's assembled
 
 A single Node step, no bundler — every module stays a module, wired by an import map at runtime
-(the browser mirror of Node's `apps/cli/ts-hooks.js`):
+(the browser mirror of host-node's module hooks):
 
 1. **[assemble.mjs](../apps/web-bundle/assemble.mjs)** walks the static import graph from
    `bootstrap.ts` + the configured plugins, type-strips each `.ts` with **sucrase**, and inlines the
-   resulting JS modules + the loader into one HTML. It also:
+   resulting JS modules + the loader into one HTML — with host-web's build functions
+   ([host-web/build.mjs](../host-web/build.mjs)), which also build host-web's own page script. It also:
    - prefers each package's **`browser`** export condition (so `frontend/web` → `browser.js`);
    - bakes `bundledPlugins` as graph roots and adds their **package names to `packageEntries`** (so
      the import map carries them) without auto-loading them, emitting them as `config.availablePlugins`;
    - bakes raw **`assets`** (the `index.html` scaffold + `app.js`) verbatim for `browser.js` to inject.
-2. **[loader.js](../apps/web-bundle/src/loader.js)** runs first in the browser: rewrites relative
+2. **host-web's [page-loader.js](../host-web/src/page-loader.js)** runs first in the browser: rewrites relative
    imports to `mbmod:` ids, blob-ifies each module, and publishes one import map mapping **every
    package name and every synthetic id** to its blob. Bare `@matatbread/*` imports are left untouched
    so host and plugins share one module instance (the singleton boundary the principal carrier,
    registry state and module augmentation depend on — *not* error identity, which is branded).
-3. **[bootstrap.ts](../apps/web-bundle/src/bootstrap.ts)** is just another inlined module: it installs
-   the constant principal carrier, stands the machine up with core's `assembleMachine` — the same one
-   the CLI uses — and runs the real `loadPlugins` / resolver / `SessionRunner` unchanged.
+3. **[bootstrap.ts](../apps/web-bundle/src/bootstrap.ts)** is just another inlined module, imported by
+   [loader.js](../apps/web-bundle/src/loader.js): it installs host-web's carriers, stands the machine up
+   with core's `assembleMachine` and host-web's `createHost` — the same shape as the CLI's on host-node —
+   and runs the real `loadPlugins` / resolver / `SessionRunner` unchanged.
 
 Everything is in-memory (blobs + import map, no service worker, no `fetch`, no in-page stripping),
 so the baseline boots instantly and runs identically from `file://` or any static host. Sucrase is
@@ -170,6 +189,7 @@ A demonstrator, not a hardened product. The key ones (full list in
 - **CORS** — the browser calls the LLM endpoint directly; pick a provider that allows browser
   access (DeepSeek, Azure, a local/proxied endpoint) or front it with a CORS-enabled gateway.
 - **`file://`** — IndexedDB works; OPFS (workspace files) and runtime remote plugin loading need http.
-- **Secrets** persist in `localStorage`/the browser vault in plaintext — single-user local use only.
+- **Secrets** are held by the bundle's `LocalStorageVault` (core's `VaultImpl` mirrored to
+  `localStorage`), stored in plaintext. Single-user local use only.
 - **Interactive `plugin add`** confirms out-of-band (the same security break as Node), so it needs a
   human click — it can't be driven non-interactively.

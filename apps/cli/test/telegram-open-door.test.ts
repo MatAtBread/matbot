@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import type { PermissionDecision, PermissionRequest, ToolContext, ToolEvent } from '@matatbread/matbot-plugin-api';
-import { permitted, refused } from '@matatbread/matbot-core';
+import {
+  type PermissionDecision, type PermissionRequest, type ToolContext, type ToolEvent, permitted, refused,
+} from '@matatbread/matbot-plugin-api';
 import { plugin } from '../../../plugins/frontend/telegram/src/plugin.ts';
 
 // Whoever comes through the door gets the owner's access, so opening it is the user's decision (#111).

@@ -2,8 +2,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type IncomingHttpHeaders, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import type { Hook, PermissionDecision, PermissionRequest, Session, ToolContext, ToolEvent } from '@matatbread/matbot-core';
-import { VaultImpl, createSession, permitted, refused } from '@matatbread/matbot-core';
+import {
+  type Hook, type PermissionDecision, type PermissionRequest, type Session, type ToolContext, type ToolEvent,
+  permitted, refused, createSession,
+} from '@matatbread/matbot-plugin-api';
+import { VaultImpl } from '@matatbread/matbot-core';
 import { httpTool } from '../../../plugins/http/src/index.ts';
 import { plugin as jsonValidation } from '../../../plugins/json-validation/src/index.ts';
 

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { instantiateProvider } from '@matatbread/matbot-core';
-import type { MatbotRuntime, ProviderConfig, ProviderAdapter } from '@matatbread/matbot-core';
+import { instantiateProvider } from '../../../core/src/registry.js';
+import type { MatbotRuntime, ProviderConfig, ProviderAdapter } from '@matatbread/matbot-plugin-api';
 
 // A provider whose module `plugins:` does not list is loaded on first use. Boot is when first uses
 // arrive together — a skills reindex analyses every skill at once, through one provider — and each

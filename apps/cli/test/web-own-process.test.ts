@@ -2,11 +2,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { createSessionRunner, installPrincipalCarrier, installUsageCarrier, createNotifier } from '@matatbread/matbot-core';
-import type { Session, Store, ToolRegistry, Vault } from '@matatbread/matbot-core';
+import { installUsageCarrier } from '@matatbread/matbot-core';
+import { createSessionRunner } from '../../../core/src/session-runner.js';
+import {
+  installPrincipalCarrier, createNotifier, type Session, type Store, type ToolRegistry, type Vault,
+} from '@matatbread/matbot-plugin-api';
 import { createWebServer } from '../../../plugins/frontend/web/src/server.js';
-import { createAlsPrincipalCarrier } from '@matatbread/matbot-host-node';
-import { createAlsUsageCarrier } from '@matatbread/matbot-host-node';
+import { createAlsPrincipalCarrier } from '../../../host-node/src/principal-als.js';
+import { createAlsUsageCarrier } from '../../../host-node/src/usage-als.js';
 
 installPrincipalCarrier(createAlsPrincipalCarrier());
 installUsageCarrier(createAlsUsageCarrier());
@@ -41,7 +44,7 @@ async function withServer(refuseOwnProcess: boolean, fn: (base: string) => Promi
 }
 
 const fromChild = async (url: string): Promise<number> => {
-  const { stdout } = await promisify(execFile)(process.execPath, ['-e', `fetch(${JSON.stringify(url)}).then(r => console.log(r.status))`]);
+  const { stdout } = await promisify(execFile)(process.execPath, ['-e', `fetch(${JSON.stringify(url)}).then(r => console.log(String(r.status)))`]);
   return Number(stdout.trim());
 };
 

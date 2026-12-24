@@ -1,9 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { makePluginSettings, installSettingsDefaults, settingsDefaultNamespaces,
-         slugSettingsNamespace } from '@matatbread/matbot-core';
+import { makePluginSettings, type SettingsDoc } from '@matatbread/matbot-core';
+import {
+  installSettingsDefaults, settingsDefaultNamespaces, slugSettingsNamespace,
+} from '../../../core/src/settings.js';
+import type { Store, CASResult, QueryResult } from '@matatbread/matbot-plugin-api';
 import { parseConfig } from '../src/config-parse.js';
-import type { Store, CASResult, QueryResult, SettingsDoc } from '@matatbread/matbot-core';
 
 // `default_settings:` is a read-through FLOOR under the settings store, and the whole design rests on
 // two properties that are easy to state and easy to break:

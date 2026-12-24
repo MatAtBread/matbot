@@ -3,14 +3,11 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import {
-  assembleMachine, ProviderRegistryImpl, installPrincipalCarrier, createConstantPrincipalCarrier, installUsageCarrier,
-  loadPlugins,
-} from '@matatbread/matbot-core';
-import type { Vault } from '@matatbread/matbot-core';
+import { assembleMachine, ProviderRegistryImpl, installUsageCarrier, loadPlugins } from '@matatbread/matbot-core';
+import { defaultGate } from '../../../core/src/default-gate/index.js';
+import { installPrincipalCarrier, createConstantPrincipalCarrier, type Vault } from '@matatbread/matbot-plugin-api';
 import type { Triggers } from '@matatbread/matbot-triggers';
-import { createAlsUsageCarrier } from '@matatbread/matbot-host-node';
-import { defaultGate } from '@matatbread/matbot-core';
+import { createAlsUsageCarrier } from '../../../host-node/src/usage-als.js';
 import { FilesystemStorageBackend } from '@matatbread/matbot-storage-filesystem';
 
 // cognition seeds its skills and triggers once a SkillManager is present, and read `Triggers` only at

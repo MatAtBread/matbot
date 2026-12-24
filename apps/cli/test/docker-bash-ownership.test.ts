@@ -10,7 +10,10 @@ import type { MatbotMachine, Tool, ToolEvent } from '../../../plugin-api/src/ind
 // database, another project's shell — got it exec'd into or deleted with `rm -f`. A container is now used
 // or removed only if docker-bash made it for this project.
 //
-// Against a fake `docker` on PATH, which keeps its containers in a JSON file.
+// Against a fake `docker` on PATH, which keeps its containers in a JSON file. So docker need not be installed, but
+// Windows runs no script as `docker`: it would pass the fake over for the machine's real one, and these tests
+// create and remove containers.
+const skip = process.platform === 'win32' ? 'Windows would run the real docker, not the fake one' : false;
 
 interface Fake { running: boolean; labels: Record<string, string>; mounts: { Source: string; Destination: string }[] }
 const FAKE_DOCKER = `#!/usr/bin/env node
@@ -83,7 +86,7 @@ async function config(params: object): Promise<ToolEvent> {
 
 const foreign: Fake = { running: true, labels: { 'com.example': 'db' }, mounts: [{ Source: '/srv/db', Destination: '/var/lib/db' }] };
 
-test("a container of docker-bash's name that it did not make is neither used nor removed", async () => {
+test("a container of docker-bash's name that it did not make is neither used nor removed", { skip }, async () => {
   await reset({ 'matbot-bash': foreign });
   const ev = await config({ action: 'restart' });
   assert.equal(ev.type, 'error');
@@ -93,7 +96,7 @@ test("a container of docker-bash's name that it did not make is neither used nor
   assert.ok(!s.log.some(l => l.startsWith('rm') || l.startsWith('run')), s.log.join('\n'));
 });
 
-test('naming another container is refused before anything changes', async () => {
+test('naming another container is refused before anything changes', { skip }, async () => {
   await reset({ postgres: foreign });
   const ev = await config({ action: 'set', name: 'postgres' });
   assert.equal(ev.type, 'error');
@@ -102,13 +105,13 @@ test('naming another container is refused before anything changes', async () => 
   assert.deepEqual((await state()).containers['postgres'], foreign);
 });
 
-test('another project\'s docker-bash container is not this one\'s', async () => {
+test('another project\'s docker-bash container is not this one\'s', { skip }, async () => {
   await reset({ 'matbot-bash': { running: true, labels: { 'matbot.docker-bash.project': '/elsewhere' }, mounts: [] } });
   assert.equal((await config({ action: 'restart' })).type, 'error');
   assert.ok((await state()).containers['matbot-bash'], 'left alone');
 });
 
-test('its own container is recreated, and labelled with the project it belongs to', async () => {
+test('its own container is recreated, and labelled with the project it belongs to', { skip }, async () => {
   // One from before the project label: recognised by mounting this project where docker-bash mounts it.
   await reset({ 'matbot-bash': { running: true, labels: { 'matbot.readonly': 'ro:settings;hidden:' }, mounts: [{ Source: project, Destination: '/app' }] } });
   const ev = await config({ action: 'restart' });

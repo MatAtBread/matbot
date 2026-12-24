@@ -56,9 +56,9 @@ test('the gate still rejects what only the strict options reject', async () => {
     await writePluginScaffold({ buildDir, configDir, pkgName: '@local/compiled-demo', toolContractsDts: '' });
 
     for (const [why, src] of [
-      ['an enum (unloadable under strip-only)',  `enum Mode { A, B }\nexport const plugin = { apiVersion: '0.4', mode: Mode.A };\n`],
-      ['an unchecked index access',              `export function first(xs: string[]): string { const s: string = xs[0]; return s; }\nexport const plugin = { apiVersion: '0.4' };\n`],
-      ['an implicit any',                        `export function widen(rows): unknown { return rows; }\nexport const plugin = { apiVersion: '0.4' };\n`],
+      ['an enum (unloadable under strip-only)',  `enum Mode { A, B }\nexport const plugin = { apiVersion: '1.0', mode: Mode.A };\n`],
+      ['an unchecked index access',              `export function first(xs: string[]): string { const s: string = xs[0]; return s; }\nexport const plugin = { apiVersion: '1.0' };\n`],
+      ['an implicit any',                        `export function widen(rows): unknown { return rows; }\nexport const plugin = { apiVersion: '1.0' };\n`],
     ] as const) {
       await writeFile(join(buildDir, 'src', 'index.ts'), src);
       const res = await checkProjectDir(buildDir);
@@ -147,7 +147,7 @@ test('a generated tool may declare its own contract and no other', async () => {
     `import type { MatbotPluginSpec, ToolContract } from '@matatbread/matbot-plugin-api';\n` +
     `declare module '@matatbread/matbot-plugin-api' {\n  interface ToolContracts {\n` +
     `    ${name}: ToolContract<{ ok: boolean }, Record<string, never>>;\n  }\n}\n` +
-    `export const plugin: MatbotPluginSpec = { apiVersion: '0.4' };\n`;
+    `export const plugin: MatbotPluginSpec = { apiVersion: '1.0' };\n`;
   try {
     await writePluginScaffold({ buildDir, configDir, pkgName: '@local/compiled-demo', toolContractsDts: '' });
 

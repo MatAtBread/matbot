@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { TestContext } from 'node:test';
-import { PLUGIN_API_VERSION } from '@matatbread/matbot-core';
+import { PLUGIN_API_VERSION } from '@matatbread/matbot-plugin-api';
 import { bootMachine } from '../../src/boot.ts';
 import { parseConfig } from '../../src/config-parse.ts';
 
@@ -22,7 +22,7 @@ export async function bootWith(t: TestContext, plugins: Record<string, string>, 
     const pkg = path.join(dir, name);
     await mkdir(pkg);
     await writeFile(path.join(pkg, 'package.json'), JSON.stringify({
-      name, version: '1.0.0', type: 'module', matbotRuntime: ['node'], exports: './index.js',
+      name, version: '1.0.0', type: 'module', keywords: ['matbot-plugin-node'], exports: './index.js',
     }));
     await writeFile(path.join(pkg, 'index.js'), source.replace('API_VERSION', JSON.stringify(PLUGIN_API_VERSION)));
   }

@@ -4,8 +4,9 @@ import { OpenAICompatAdapter } from '@matatbread/matbot-provider-openai-compat';
 import { AnthropicAdapter } from '@matatbread/matbot-provider-anthropic';
 import { GoogleAdapter } from '@matatbread/matbot-provider-google';
 import { ChatJimmyAdapter } from '@matatbread/matbot-provider-chatjimmy';
-import { failureOf, failureForStatus } from '@matatbread/matbot-core';
-import type { CompletionEvent, ProviderAdapter, ProviderConfig, Message } from '@matatbread/matbot-core';
+import {
+  failureOf, failureForStatus, type CompletionEvent, type ProviderAdapter, type ProviderConfig, type Message,
+} from '@matatbread/matbot-plugin-api';
 
 // A provider's failure carries whether trying again could help. matbot does not retry on anyone's behalf;
 // whoever called decides, and an overloaded endpoint (try later) and a rejected key (it will never work)

@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { installPrincipalCarrier, runAs, isReadOnlyError } from '@matatbread/matbot-core';
+import { installPrincipalCarrier, runAs, isReadOnlyError } from '@matatbread/matbot-plugin-api';
 import { ProfilesStorageBackend } from '@matatbread/matbot-storage-profiles';
-import { createAlsPrincipalCarrier } from '@matatbread/matbot-host-node';
+import { createAlsPrincipalCarrier } from '../../../host-node/src/principal-als.js';
 import { NO_FILE_SYMLINKS } from './fixtures/file-symlinks.ts';
 
 // The base partition's id is the empty string (`BASE = ''`) — an internal routing sentinel, and the right

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mediumGuard } from '@matatbread/matbot-core/storage-base';
-import type { Store, CASResult, QueryResult } from '@matatbread/matbot-core';
+import { mediumGuard } from '../../../core/src/storage/medium-guard.js';
+import type { Store, CASResult, QueryResult } from '@matatbread/matbot-plugin-api';
 
 // Exactly one StorageBackend is active and nothing is migrated between them, so a read from one and a
 // write to another moves a document between media — silently, because compare-and-swap compares the

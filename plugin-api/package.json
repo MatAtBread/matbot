@@ -1,13 +1,13 @@
 {
   "name": "@matatbread/matbot-plugin-api",
-  "version": "0.6.2",
+  "version": "1.0.0",
   "engines": {
     "node": ">=24.0.0"
   },
   "files": [
     "src"
   ],
-  "description": "matbot plugin API: the singleton contract every matbot plugin builds against — MatbotPlugin, the service registry, hooks, principal carrier, and shared types.",
+  "description": "matbot plugin API: the singleton contract every matbot plugin builds against — MatbotPlugin, the service registry, hooks, principal carrier, and shared types — and the stateless helpers plugins call. Exposes ./providers-base and ./storage-base for provider and storage authors.",
   "keywords": [
     "matbot",
     "matbot-plugin-api",
@@ -19,7 +19,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./host": "./src/host.ts"
+    "./providers-base": "./src/providers-base/index.ts",
+    "./storage-base": "./src/storage-base/index.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

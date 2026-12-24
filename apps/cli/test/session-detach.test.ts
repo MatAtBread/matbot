@@ -1,13 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createSessionRunner, createSession, installPrincipalCarrier, installUsageCarrier, HookRegistry } from '@matatbread/matbot-core';
-import type {
-  Session, Store, Tool, ToolRegistry, ProviderAdapter, ProviderConfig, CompletionEvent,
-  Message, PipelineEvent, Principal, MessageContent, PromptFn, SessionRunner,
-} from '@matatbread/matbot-core';
-import { createAlsPrincipalCarrier, createAlsUsageCarrier } from '@matatbread/matbot-host-node';
+import { installUsageCarrier } from '@matatbread/matbot-core';
+import { createSessionRunner } from '../../../core/src/session-runner.js';
+import { HookRegistry } from '../../../core/src/hooks.js';
+import {
+  createSession, installPrincipalCarrier, type Session, type Store, type Tool, type ToolRegistry, type ProviderAdapter,
+  type ProviderConfig, type CompletionEvent, type Message, type PipelineEvent, type Principal, type MessageContent,
+  type PromptFn, type SessionRunner, type ToolContext, type SessionAppender,
+} from '@matatbread/matbot-plugin-api';
+import { createAlsPrincipalCarrier } from '../../../host-node/src/principal-als.js';
+import { createAlsUsageCarrier } from '../../../host-node/src/usage-als.js';
 import { makeSessionTools } from '@matatbread/matbot-sessions';
-import type { ToolContext, SessionAppender } from '@matatbread/matbot-core';
 
 installPrincipalCarrier(createAlsPrincipalCarrier());
 installUsageCarrier(createAlsUsageCarrier());
@@ -273,6 +276,22 @@ test('a round handed over mid-call finishes in the continuation: its later calls
   const tools = r.store.peek(r.sid)!.messages.filter(m => m.role === 'tool');
   assert.deepEqual(tools.map(m => m.content.map(c => c.type === 'tool-result' && c.id)), [['p1', 'p2']]);
   assert.equal(roles(r.store.peek(r.sid)).at(-1), 'assistant:pair done');
+});
+
+test('a detached turn\'s spend is pushed when it is placed, as all its message then carries', { timeout: 10000 }, async () => {
+  const r = rig();
+  const { traceId } = await ask(r, 'work');
+  await r.started.wait;
+  r.runner.detach(r.sid, { traceId });
+  await r.until(e => e.type === 'detach' && e.state === 'detached');
+  r.release.open(); r.workAnswer.open();
+  await r.until(e => e.type === 'merged');
+  await r.until(e => e.type === 'idle');
+  const stored = (await r.store.get(r.sid))!.messages.find(m => m.role === 'user' && m.traceId === traceId)!.activity;
+  const pushed = r.events.filter(e => e.type === 'accounting');
+  assert.ok(pushed.every(e => e.turns.every(t => t.traceId === traceId)), 'its own turn, never another\'s');
+  assert.deepEqual(pushed.at(-1)!.turns[0]!.activity, stored, 'the last says everything');
+  assert.ok(r.events.findIndex(e => e.type === 'done' && e.traceId === traceId) < r.events.indexOf(pushed.at(-1)!), 'after its terminal');
 });
 
 test('resultDetail conclusion places the head, its markers, the trail wrapped, and the final reply', { timeout: 10000 }, async () => {

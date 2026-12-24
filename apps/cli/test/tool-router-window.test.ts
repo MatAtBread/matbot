@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import type { MatbotMachine, Message, MessageContent, Tool, ToolPresenter } from '@matatbread/matbot-core';
-import { MemoryStore } from '@matatbread/matbot-core/storage-base';
+import type { MatbotMachine, Message, MessageContent, Tool, ToolPresenter } from '@matatbread/matbot-plugin-api';
+import { MemoryStore } from '@matatbread/matbot-plugin-api/storage-base';
 import { plugin } from '../../../plugins/tool-router/src/index.ts';
 
 const tool = (name: string): Tool => ({

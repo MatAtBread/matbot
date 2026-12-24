@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { textDocument } from '@matatbread/matbot-core/providers-base';
-import type { Message } from '@matatbread/matbot-core';
+import { textDocument } from '@matatbread/matbot-plugin-api/providers-base';
+import type { Message } from '@matatbread/matbot-plugin-api';
 import { toAnthropicMessages } from '../../../plugins/providers/anthropic/src/convert.ts';
 import { toOAIMessages } from '../../../plugins/providers/openai-compat/src/convert.ts';
 import { toGeminiContents } from '../../../plugins/providers/google/src/convert.ts';

@@ -27,6 +27,14 @@ declare module '@matatbread/matbot-plugin-api' {
            *  it finds in the range it is replacing, so there is never a chain to walk. */
           messages:     Message[];
           summarisedAt: string;
+        }
+      // What a `compact` hid from the model, beside the text it was taken from.
+      | {
+          relation:    'compacted';
+          /** The hidden work in order: whole messages, and for a message whose text stayed in the session,
+           *  the rest of it under the same `id`. */
+          messages:    Message[];
+          compactedAt: string;
         };
   }
 }

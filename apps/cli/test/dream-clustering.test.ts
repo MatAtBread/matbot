@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import type { MatbotMachine } from '@matatbread/matbot-core';
-import { MemoryStore } from '@matatbread/matbot-core/storage-base';
+import type { MatbotMachine } from '@matatbread/matbot-plugin-api';
+import { MemoryStore } from '@matatbread/matbot-plugin-api/storage-base';
 import { runOnce } from '../../../plugins/cognition/src/dream/runOnce.ts';
 import type { Clusterer, FactGroup, Merger, Ranker, SkillWriter } from '../../../plugins/cognition/src/dream/ranker.ts';
 import type { DreamRun, RememberedFact } from '../../../plugins/cognition/src/dream/types.ts';

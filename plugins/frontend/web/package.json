@@ -1,10 +1,7 @@
 {
   "name": "@matatbread/matbot-frontend-web",
-  "matbotRuntime": [
-    "node",
-    "browser"
-  ],
-  "version": "0.6.2",
+  "matbotDisposition": "optional",
+  "version": "1.0.0",
   "engines": {
     "node": ">=24.0.0"
   },
@@ -16,10 +13,11 @@
     "static/http-transport.js",
     "static/index.html"
   ],
-  "description": "Web UI with session management. Node entry serves it over HTTP+SSE; browser entry mounts the same UI in-process. Both share index.html + app.js.",
+  "description": "Web UI with session management: served over HTTP + SSE on Node, mounted in-process in the browser. keywords:matbot-plugin-node keywords:matbot-plugin-browser",
   "keywords": [
     "matbot",
-    "matbot-plugin",
+    "matbot-plugin-node",
+    "matbot-plugin-browser",
     "matbot-frontend",
     "llm",
     "ai",
@@ -37,6 +35,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit && node scripts/check-ui.mjs",
     "check:ui": "node scripts/check-ui.mjs",
+    "check:sanitise": "node scripts/check-sanitise.mjs",
     "prepublishOnly": "node -e \"process.env.MATBOT_PUBLISH_ALL || (console.error('Refused: publish with pnpm publish-all from the repo root. It checks versions, contents and the web bundle first.'), process.exit(1))\""
   },
   "repository": {
@@ -48,8 +47,7 @@
     "access": "public"
   },
   "peerDependencies": {
-    "@matatbread/matbot-plugin-api": "workspace:^",
-    "@matatbread/matbot-core": "workspace:^"
+    "@matatbread/matbot-plugin-api": "workspace:^"
   },
   "devDependencies": {
     "@types/node": "catalog:",

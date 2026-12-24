@@ -4,17 +4,19 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  assembleMachine, ProviderRegistryImpl, installPrincipalCarrier, createConstantPrincipalCarrier, installUsageCarrier,
-  createMessage, createSession, usageEntries, bindGate, failureOf, CONFIRM_YES, providerRows,
+  assembleMachine, ProviderRegistryImpl, installUsageCarrier, createProviderTool,
 } from '@matatbread/matbot-core';
-import type {
-  CompletionEvent, FormField, MatbotPlugin, Message, ProviderAdapter, ProviderConfig, PromptFn, ToolContext, ToolEvent,
-} from '@matatbread/matbot-core';
-import { createAlsUsageCarrier } from '@matatbread/matbot-host-node';
+import { usageEntries } from '../../../core/src/usage.js';
+import {
+  createSession, installPrincipalCarrier, createConstantPrincipalCarrier, createMessage, bindGate, failureOf,
+  CONFIRM_YES, providerRows, type CompletionEvent, type FormField, type MatbotPlugin, type Message,
+  type ProviderAdapter, type ProviderConfig, type PromptFn, type ToolContext, type ToolEvent,
+} from '@matatbread/matbot-plugin-api';
+import { createAlsUsageCarrier } from '../../../host-node/src/usage-als.js';
 import { FilesystemStorageBackend } from '@matatbread/matbot-storage-filesystem';
 import { parseConfig } from '../src/config-parse.js';
 import { parseYaml } from '../src/yaml.js';
-import { createProviderTool } from '../src/plugins/tools/provider.js';
+import { cliProviders } from '../src/plugins/cli-providers.js';
 import { toGeminiContents } from '../../../plugins/providers/google/src/convert.ts';
 import { toOAIMessages } from '../../../plugins/providers/openai-compat/src/convert.ts';
 
@@ -193,7 +195,7 @@ async function tool(t: { after(fn: () => Promise<void>): void }, input: Record<s
   } as unknown as ToolContext;
   const run = async (i: Record<string, unknown>) => {
     const events: ToolEvent<unknown>[] = [];
-    for await (const e of createProviderTool(file, reg).executor.execute(i, ctx)) events.push(e);
+    for await (const e of createProviderTool(cliProviders(file, reg)).executor.execute(i, ctx)) events.push(e);
     return events.find(e => e.type === 'result' || e.type === 'error');
   };
   const first = await run(input);

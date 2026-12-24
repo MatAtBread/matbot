@@ -9,9 +9,9 @@ export function credentialKeyName(profile: string): string {
 
 /**
  * The `provider update` policy, written once so every implementer of it behaves identically — the same
- * reasoning as `applyCreateSecret` in `vault.ts`. Two hosts apply this patch (the node `provider` tool
- * against matbot.yaml, the browser bootstrap against its persisted map) and the *semantics* of a patch
- * must not be one of the things they differ on: `null` clears a field, absent leaves it alone.
+ * reasoning as `applyCreateSecret` in `vault.ts`. Core's `provider` tool applies it, and a host that edits
+ * profiles some other way (a settings page) applies the same, so the *semantics* of a patch are not one of
+ * the things they differ on: `null` clears a field, absent leaves it alone.
  *
  * `parameters` is replaced wholesale rather than merged per key. Its values are forwarded to the
  * endpoint unmodified and so have no shape to merge against — and `provider list` reports them in full,

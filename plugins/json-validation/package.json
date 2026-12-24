@@ -1,20 +1,18 @@
 {
   "name": "@matatbread/matbot-tool-json-validation",
-  "matbotRuntime": [
-    "node",
-    "browser"
-  ],
-  "version": "0.6.0",
+  "matbotDisposition": "standard",
+  "version": "1.0.0",
   "engines": {
     "node": ">=24.0.0"
   },
   "files": [
     "src"
   ],
-  "description": "Validates tool-call inputs against each tool's JSON Schema, as a `validate` hook — which core dispatches at the executor, so EVERY invocation door (the runner, HTTP tool routes, invokeTool) is checked rather than only the model's path.",
+  "description": "`validate` hook: checks tool-call inputs against each tool's JSON Schema at the executor, so every door is checked, and the model self-corrects on a mismatch. keywords:matbot-plugin-node keywords:matbot-plugin-browser",
   "keywords": [
     "matbot",
-    "matbot-plugin",
+    "matbot-plugin-node",
+    "matbot-plugin-browser",
     "llm",
     "ai",
     "agent"
@@ -37,8 +35,7 @@
     "access": "public"
   },
   "peerDependencies": {
-    "@matatbread/matbot-plugin-api": "workspace:^",
-    "@matatbread/matbot-core": "workspace:^"
+    "@matatbread/matbot-plugin-api": "workspace:^"
   },
   "devDependencies": {
     "typescript": "catalog:",

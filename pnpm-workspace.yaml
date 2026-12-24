@@ -2,6 +2,7 @@ packages:
   - 'plugin-api'
   - 'core'
   - 'host-node'
+  - 'host-web'
   - 'plugins/*'
   - 'plugins/*/*'
   - 'apps/*'

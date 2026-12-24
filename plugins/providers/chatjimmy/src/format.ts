@@ -180,6 +180,9 @@ export function toChatMessages(messages: readonly Message[], options: RenderOpti
       case 'marker':
         return;
       case 'tool': {
+        // The turn's ephemeral context, which the runner folds onto the last message. Ahead of the results,
+        // so that what is read last is still what to do with them (see renderResults).
+        push('user', texts(msg.content).join('\n'));
         if (!options.offered) return;
         const max = i === latestTool ? options.latestResultChars : options.olderResultChars;
         const results = msg.content.flatMap(c => c.type === 'tool-result'

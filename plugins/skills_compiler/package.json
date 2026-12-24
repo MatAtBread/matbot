@@ -1,13 +1,18 @@
 {
   "name": "@matatbread/matbot-tool-skill-compiler",
-  "matbotRuntime": [
-    "node"
-  ],
-  "version": "0.6.1",
+  "matbotDisposition": "optional",
+  "version": "1.0.0",
   "engines": {
     "node": ">=24.0.0"
   },
-  "description": "Compiles procedural markdown skills into executable TypeScript plugins with tool bindings.",
+  "description": "Compiles a procedural markdown skill into a hot-loadable TypeScript tool plugin (`skill_compiler`). keywords:matbot-plugin-node",
+  "keywords": [
+    "matbot",
+    "matbot-plugin-node",
+    "llm",
+    "ai",
+    "agent"
+  ],
   "license": "Apache-2.0",
   "type": "module",
   "exports": {
@@ -24,8 +29,7 @@
     "access": "public"
   },
   "peerDependencies": {
-    "@matatbread/matbot-plugin-api": "workspace:^",
-    "@matatbread/matbot-core": "workspace:^"
+    "@matatbread/matbot-plugin-api": "workspace:^"
   },
   "dependencies": {
     "typescript": "catalog:",

@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { HookRegistry, createSession } from '@matatbread/matbot-core';
+import { HookRegistry } from '../../../core/src/hooks.js';
+import { createSession } from '@matatbread/matbot-plugin-api';
 
 // A run loop iterates the channel's array across each handler's await. `register` used to push onto and
 // sort THAT array in place, so a hook registered by a running handler joined the pass already under way

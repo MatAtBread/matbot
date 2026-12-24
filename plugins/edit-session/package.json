@@ -1,20 +1,18 @@
 {
   "name": "@matatbread/matbot-edit-session",
-  "matbotRuntime": [
-    "node",
-    "browser"
-  ],
-  "version": "0.6.1",
+  "matbotDisposition": "standard",
+  "version": "1.0.0",
   "engines": {
     "node": ">=24.0.0"
   },
   "files": [
     "src"
   ],
-  "description": "Session-editing tools: cut messages, fork a session into a branch, and compact history to reclaim context.",
+  "description": "Cut, fork, split and compact sessions, to manage the context window (`session_edit`). keywords:matbot-plugin-node keywords:matbot-plugin-browser",
   "keywords": [
     "matbot",
-    "matbot-plugin",
+    "matbot-plugin-node",
+    "matbot-plugin-browser",
     "llm",
     "ai",
     "agent"

@@ -1,9 +1,8 @@
-import { PLUGIN_API_VERSION, migrateGateSubjects } from '@matatbread/matbot-plugin-api';
+import { PLUGIN_API_VERSION, type MatbotMachine, type MatbotPluginSpec } from '@matatbread/matbot-plugin-api';
 import { FUNCTION_MEMORY_MB, FUNCTION_SYNC_LIMIT_MS, createVmFunctionRunner, type WorkerFunctionRunner } from './runner.js';
 import { createRunnerConfigTool, readRunnerConfig } from './config.js';
 import { sharedModuleWrapperRegistry } from './module-wrapper.js';
 import type { ImportedModuleWrapper, WrapperRef } from './module-wrapper.js';
-import type { MatbotMachine, MatbotPluginSpec } from '@matatbread/matbot-plugin-api';
 
 export {
   createVmFunctionRunner, FUNCTION_MEMORY_MB, FUNCTION_SYNC_LIMIT_MS,
@@ -85,9 +84,6 @@ export const plugin: MatbotPluginSpec = {
   apiVersion: PLUGIN_API_VERSION,
 
   async setup(services) {
-    await migrateGateSubjects(services.PermissionGate, services.settings(), {
-      'function_runner_config.set': legacy => legacy === '*' ? {} : { setting: legacy },
-    });
     const { runner, wrapper } = createRunner(services);
     current = runner;
     await services.register('FunctionRunner', runner);

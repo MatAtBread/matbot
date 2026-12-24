@@ -14,9 +14,11 @@
  * (`instanceof XError` → `isXError()`) change.
  */
 
+import type { StoreQueryErrorCode } from './store-query.js';
+
 const BRAND = 'matbot';
 
-export type MatbotErrorKind = 'MissingSecret' | 'InvalidSecretName' | 'IncompatibleRuntime' | 'NotAPlugin' | 'PromptCancelled' | 'ReadOnly' | 'MediaRejected';
+export type MatbotErrorKind = 'MissingSecret' | 'InvalidSecretName' | 'IncompatibleRuntime' | 'NotAPlugin' | 'PromptCancelled' | 'ReadOnly' | 'MediaRejected' | 'StoreQuery';
 
 function isKind(e: unknown, kind: MatbotErrorKind): boolean {
   return typeof e === 'object' && e !== null && (e as Record<string, unknown>)[BRAND] === kind;
@@ -78,6 +80,19 @@ export function failureForStatus(status: number): FailureClass | undefined {
   return undefined;
 }
 
+// A failure's class in words, for a reader that gets only the text — a model that delegated the work. It
+// says what happened and leaves the decision to that reader; unclassified is said too, since silence would
+// read as "nothing to add" rather than "nobody said".
+export function withFailureNote(text: string, failure: FailureClass | undefined): string {
+  switch (failure) {
+    case 'unavailable': return `${text} [temporary: the same request may work if tried again later]`;
+    case 'denied':      return `${text} [refused: trying again will not change this]`;
+    case 'invalid':     return `${text} [the request itself is wrong: trying it again unchanged will not help]`;
+    case undefined:     return `${text} [not classified: nothing said whether trying again could help]`;
+    default:            return text;
+  }
+}
+
 /**
  * Thrown by Vault.resolve() when one or more ${NAME} placeholders cannot be resolved.
  * `missingKeys` carries the unresolved key names (e.g. `ANTHROPIC_API_KEY`) so callers
@@ -125,7 +140,7 @@ export function isInvalidSecretNameError(e: unknown): e is InvalidSecretNameErro
 
 /**
  * Thrown by the loader when an explicit, single, user-initiated load (the `plugin`/`provider`
- * tools via `services.loadPlugin`) targets a plugin whose `matbotRuntime` excludes this host.
+ * tools via `services.loadPlugin`) targets a plugin whose declared runtimes exclude this host.
  * Unlike a setup() failure — which may be transient (a missing secret) and is left in config to
  * fix — this is permanent for the host, so the `add` flow catches it specifically and rolls the
  * specifier back out of matbot.yaml rather than persisting a plugin that can never activate here.
@@ -137,7 +152,7 @@ export interface IncompatibleRuntimeError extends Error {
   readonly hostRuntime: string;
 }
 export function incompatibleRuntimeError(specifier: string, declared: readonly string[], hostRuntime: string): IncompatibleRuntimeError {
-  const e = new Error(`Cannot load plugin "${specifier}": declares matbotRuntime [${declared.join(', ')}], host runtime is "${hostRuntime}".`);
+  const e = new Error(`Cannot load plugin "${specifier}": runs on [${declared.join(', ')}], host runtime is "${hostRuntime}".`);
   e.name = 'IncompatibleRuntimeError';
   return Object.assign(e, { matbot: 'IncompatibleRuntime' as const, specifier, declared, hostRuntime });
 }
@@ -242,4 +257,22 @@ export function mediaRejectedError(reason: MediaRejectedError['reason'], message
 }
 export function isMediaRejectedError(e: unknown): e is MediaRejectedError {
   return isKind(e, 'MediaRejected');
+}
+
+/**
+ * Thrown at the query boundary (before any backend touches data) with a JSON pointer into the offending
+ * node, so an LLM author can locate and fix the clause and retry.
+ */
+export interface StoreQueryError extends Error {
+  matbot: 'StoreQuery';
+  readonly pointer: string;
+  readonly code:    StoreQueryErrorCode;
+}
+export function storeQueryError(message: string, pointer: string, code: StoreQueryErrorCode): StoreQueryError {
+  const e = new Error(message);
+  e.name = 'StoreQueryError';
+  return Object.assign(e, { matbot: 'StoreQuery' as const, pointer, code });
+}
+export function isStoreQueryError(e: unknown): e is StoreQueryError {
+  return isKind(e, 'StoreQuery');
 }

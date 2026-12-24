@@ -4,8 +4,10 @@ import { stripTypeScriptTypes } from 'node:module';
 import { join } from 'node:path';
 import { parsePackage, buildPackageFn, exportFn, runFunction, createFunctionToolsPlugin } from '@matatbread/matbot-function-tools';
 import { createToolTypesPlugin } from '@matatbread/matbot-tool-types';
-import { refused } from '@matatbread/matbot-core';
-import type { FunctionRunner, MatbotMachine, Store, Tool, ToolContext, ToolEvent, ToolTypeIndex } from '@matatbread/matbot-plugin-api';
+import {
+  refused, type FunctionRunner, type MatbotMachine, type Store, type Tool, type ToolContext, type ToolEvent,
+  type ToolTypeIndex,
+} from '@matatbread/matbot-plugin-api';
 
 // A tool_function PACKAGE (#63): one TypeScript module whose exported functions become tools named
 // `<package>__<function>`, and whose other declarations are private — never registered, so never in the
@@ -72,6 +74,7 @@ test('malformed packages are refused with the reason', () => {
 function fakeMachine(tools: Tool[] = []): MatbotMachine {
   const reg = new Map(tools.map(t => [t.name, t]));
   return {
+    plugins: () => [],
     tools: {
       list: () => [...reg.values()],
       resolve: (n: string) => reg.get(n) ?? null,
@@ -190,6 +193,7 @@ function memoryStore<T extends { id: string; version: string }>(docs: Map<string
 
 async function boot(tools: Tool[], data: Map<string, Map<string, never>>): Promise<{ machine: MatbotMachine; teardown: () => Promise<void> }> {
   const machine = Object.assign(fakeMachine(tools), {
+    plugins: () => [],
     TypeScriptStripper: stripper,
     Notifier: { notify() {} },
     mounted: { observe() {} },
@@ -258,6 +262,7 @@ test('define, call, redefine, collide, remove and reload a package through tool_
 test('a package is type-checked as a whole, so a private helper is checked against its callers', async () => {
   let index: ToolTypeIndex | undefined;
   const machine = {
+    plugins: () => [],
     projectDir: join(import.meta.dirname, '..', '..', '..'),
     Notifier: { consume: () => {}, notify: () => {}, subscribe: () => (async function* () {})() },
     tools: { list: () => [], resolve: () => null, register() {}, remove() {}, removeByPlugin() {} },

@@ -1,0 +1,21 @@
+body { font: 15px system-ui, sans-serif; margin: 0; color: #1f2937; }
+header { display: flex; gap: 24px; align-items: center; padding: 12px 20px; background: #111827; color: #fff; }
+header nav a { color: #d1d5db; margin-right: 14px; text-decoration: none; }
+main section { padding: 24px 20px; display: none; }
+main section.shown { display: block; }
+#mb-open { position: fixed; right: 18px; bottom: 18px; width: 48px; height: 48px; border-radius: 50%; border: 0;
+           background: #2563eb; color: #fff; font-size: 22px; cursor: pointer; }
+#mb { position: fixed; right: 18px; bottom: 76px; width: min(360px, calc(100vw - 36px)); max-height: 60vh; display: flex;
+      flex-direction: column; gap: 8px; padding: 12px; background: #fff; border: 1px solid #e5e7eb;
+      border-radius: 12px; box-shadow: 0 10px 30px rgba(0,0,0,.15); }
+#mb[hidden] { display: none; }
+#mb form { display: flex; flex-direction: column; gap: 6px; }
+#mb-setup label { font-size: 13px; line-height: 1.4; }
+#mb-setup fieldset { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+#mb [hidden] { display: none !important; }
+#mb-ask { flex-direction: row !important; }
+#mb-ask input { flex: 1; }
+#mb-log { overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
+#mb-log .user { align-self: flex-end; background: #dbeafe; padding: 6px 10px; border-radius: 10px; }
+#mb-log .bot { white-space: pre-wrap; }
+#mb-log .moved { color: #6b7280; font-size: 13px; }

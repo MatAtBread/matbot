@@ -35,26 +35,27 @@ DeepSeek, Azure, a local server, or anything compatible. The header's provider d
 
 There is a single node assemble step and no bundler: every module stays a separate module, wired
 together by an import map at runtime. The mechanism is the browser mirror of the node app's
-`apps/cli/ts-hooks.js`:
+host-node's module hooks (`host-node/src/register.js`):
 
 1. **`assemble.mjs`** (the only node step) walks the static import graph from `src/bootstrap.ts` and
    every configured plugin, type-strips each `.ts` file with **sucrase** (a pure-JS stripper — no
    native binary, no postinstall; it transforms `.ts`→`.js` per-module and rewrites nothing else),
-   and inlines the resulting JS modules — plus the in-page loader — into one HTML file. The
-   TypeScript compiler is **not** inlined.
-2. **`src/loader.js`** runs first in the browser. The modules arrive already type-stripped, so it
+   and inlines the resulting JS modules — plus the in-page loader — into one HTML file, with
+   `@matatbread/matbot-host-web/build`'s functions. The TypeScript compiler is **not** inlined.
+2. **host-web's page loader** (`host-web/src/page-loader.js`) runs first in the browser. The modules arrive already type-stripped, so it
    does **no** compiling at boot: it rewrites each module's **relative** imports to synthetic
    `mbmod:<id>` specifiers, turns each into a `blob:` URL, and publishes one **import map** mapping
    every package name and synthetic id to its blob. Bare `@matatbread/*` imports are left untouched
    so the host and every plugin resolve to the **same module instance** — the singleton boundary that
    the ambient principal carrier, the shared registry state and `declare module` augmentation all
-   depend on, exactly as `ts-hooks.js` protects in node. (Error identity deliberately does *not*
+   depend on, exactly as host-node's freshness hook protects in node. (Error identity deliberately does *not*
    depend on it: plugin-api's errors are branded, not classes, so they survive a split tree — see
    [duplicate-singletons.md](../../docs/duplicate-singletons.md).) (Sucrase is lazy-loaded from a CDN
    only for *runtime* remote `.ts` plugin loading — see the caveat below — never for the baseline
    boot.)
-3. **`src/bootstrap.ts`** is just another inlined module. It builds `MatbotServices` (the browser
-   analogue of `apps/cli/src/boot.ts`), installs the constant principal carrier, and runs the real
+3. **`src/bootstrap.ts`** is just another inlined module, imported by `src/loader.js`. It builds the
+   machine (the browser analogue of `apps/cli/src/boot.ts`) with host-web's `installCarriers` and
+   `createHost`, and runs the real
    `loadPlugins` / resolver / `SessionRunner` unchanged. The whole architecture runs as-is.
 
 Because everything is in-memory (blobs + an injected import map, no service worker, no `fetch`, no
@@ -63,20 +64,24 @@ host.
 
 ## What's a plugin here (not core)
 
-The **auto-load core** (`matbot.web.json` → `plugins`) is kept minimal — just one:
+The **auto-load core** (`matbot.web.json` → `plugins`) is kept minimal — just two:
 
+- **`@matatbread/matbot-tool-types-browser`** — the browser's `ToolTypeIndex`, from the tool contracts
+  baked into each plugin's entry.
 - **`@matatbread/matbot-frontend-web`** (browser entry) — the full-featured in-process UI: the same
   `index.html` + `app.js` the Node server serves, mounted with no wire.
 
 What every browser install needs is the host's, not a plugin's: `bootstrap.ts` builds the storage
-backend (IndexedDB `Store`s + OPFS `FileStore`), the `LocalStorageVault`, and the `plugin` and
-`provider` tools from **`@matatbread/matbot-browser`**'s exports, and keeps the list of plugins a user
-adds and loads them again on reload — the same shape as the CLI, which builds its own from the
-filesystem. The `browser` plugin itself is bundled, and only makes that backend nameable.
+backend (IndexedDB `Store`s + OPFS `FileStore`, from **`@matatbread/matbot-browser`**), its own
+`LocalStorageVault`, core's `plugin` and `provider` tools over its own storage, and the host members
+from **`@matatbread/matbot-host-web`**; it keeps the list of plugins a user adds and loads them again on
+reload — the same shape as the CLI, which builds its own from the filesystem. The `browser` plugin
+itself is bundled, and only makes that backend nameable.
 
-Everything else browser-safe — `browser`, `http`, `ask-user`, `sessions`, `edit-session`, `workspace`,
-`rumsfeld`, `triggers`, `skills`, `mcp-http`, `whoami`, `hook-logger`, `persist-ki-bge`,
-`json-validation`, `tool-store`, `function-tools`, `tool-router`, `cognition`, and the
+Everything else browser-safe — `browser`, `http`, `ask-user`, `sessions`, `session-data`, `edit-session`,
+`detach-hook`, `parallel-map-reduce`, `workspace`, `frontend/control-ui`, `media-query`, `rumsfeld`,
+`triggers`, `background-jobs`, `skills`, `mcp-http`, `whoami`, `hook-logger`, `persist-ki-bge`,
+`json-validation`, `tool-store`, `function-tools`, `tool-router`, `cognition`, `provenance`, and the
 `storage/google-drive` backend — is **baked-but-idle** (`bundledPlugins`): in the artifact and the
 import map but not auto-loaded, offered via the `plugin` tool's `discover_local` and loaded on demand
 by package name (which persists across reloads). The provider adapters (anthropic / openai-compat /
@@ -90,11 +95,10 @@ Note the MCP split: the stdio `@matatbread/matbot-tool-mcp` is Node-only, but th
 plugin is cross-runtime and bundled; only its `background-jobs-node` specialization is Node-only. See
 [WEB-BUNDLE.md](../../docs/WEB-BUNDLE.md) for the three-layer plugin model.
 
-Built-in tools `plugin` (list/add/remove/reload/discover_local/store-key) and `provider` (list/add/remove) are present too,
-so the model can manage plugins and provider profiles at runtime. These are browser-native
-reimplementations: the node versions edit `matbot.yaml` via `node:fs`, so they couldn't be reused —
-the browser ones drive the same store/vault/localStorage persistence instead (the *capability* is
-portable; the node tools' file I/O was the only thing that wasn't).
+Built-in tools `plugin` (list/add/remove/reload/refresh/discover_local/discover_remote/store-key) and `provider`
+(list/add/update/remove/alias) are present too, so the model can manage plugins and provider profiles at
+runtime. They are core's, the same tools the CLI has: each host supplies only where it keeps what they
+change — the CLI `matbot.yaml`, this bundle its own storage and vault.
 
 Edit `matbot.web.json` to change the plugin set or the adapter types the wizard offers
 (`providerModules`), then re-assemble. You can also pre-bake providers there (the `providers` map) if
@@ -110,6 +114,6 @@ you don't want the wizard.
 - **Runtime remote plugin loading** (`plugin add <url>`) requires http (not `file://`) and a recent
   browser; it fetches raw `.ts` and type-strips it in-page, lazy-loading sucrase from a CDN on first
   use (so that one path needs network). The inlined baseline has neither requirement.
-- **Size**: ~530 KB —
-  the build-time-stripped JS modules and the loader, nothing else. No compiler is inlined.
+- **Size**: ~2.4 MB (~700 KB gzipped) —
+  the build-time-stripped JS modules, the loader and the UI's assets. No compiler is inlined.
 - Secrets persist in `localStorage` in plaintext — single-user local use only.

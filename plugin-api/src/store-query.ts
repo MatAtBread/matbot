@@ -1,6 +1,7 @@
 // The matbot store query grammar: a minimal, closed filter AST designed to be translated to a
 // real backend (SQL WHERE, Elasticsearch bool, Mongo find, IndexedDB cursor) — not interpreted by
-// an embedded engine. The in-memory reference evaluator lives in @matatbread/matbot-core/storage-base.
+// an embedded engine. The in-memory reference evaluator is ./storage-base
+// (@matatbread/matbot-plugin-api/storage-base).
 //
 // Design rules (see CLAUDE.md / the store-query design notes):
 //   - LHS is always a field, RHS is always a constant. No field-vs-field, no computed values.
@@ -78,17 +79,3 @@ export type StoreQueryErrorCode =
   | 'EMPTY_FIELD'     // empty field path or empty path segment
   | 'EMPTY_CLAUSES'   // and/or with no clauses
   | 'MALFORMED';      // structurally invalid node (or unreadable cursor)
-
-// Thrown at the query boundary (before any backend touches data) with a JSON pointer into the
-// offending node, so an LLM author can locate and fix the clause and retry. Lives in plugin-api
-// (a host-shared package) so cross-plugin `instanceof` works — see the plugin hot-reload notes.
-export class StoreQueryError extends Error {
-  readonly pointer: string;
-  readonly code:    StoreQueryErrorCode;
-  constructor(message: string, pointer: string, code: StoreQueryErrorCode) {
-    super(message);
-    this.name    = 'StoreQueryError';
-    this.pointer = pointer;
-    this.code    = code;
-  }
-}

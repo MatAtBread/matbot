@@ -1,8 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { setupPlugin, ingestMedia, ItemChangeKind, PLUGIN_API_VERSION } from '@matatbread/matbot-core';
-import { MemoryFileStore, executeQuery } from '@matatbread/matbot-core/storage-base';
-import type { MatbotMachine, MatbotPlugin, Notification, Notifier, Store } from '@matatbread/matbot-core';
+import { setupPlugin } from '../../../core/src/registry.js';
+import { ingestMedia } from '../../../core/src/media.js';
+import {
+  ItemChangeKind, PLUGIN_API_VERSION, type MatbotMachine, type MatbotPlugin, type Notification, type Notifier,
+  type Store, type StoreQuery,
+} from '@matatbread/matbot-plugin-api';
+import { MemoryFileStore, executeQuery } from '@matatbread/matbot-plugin-api/storage-base';
+import { queryByListing } from '../../../core/src/storage/query-by-listing.js';
 
 // A panel or watcher learns that a document changed from an ItemChange. Core announces every write a plugin
 // makes through a store it opened, so no plugin can leave its store silent (the triggers and tool-store
@@ -81,7 +86,8 @@ test('two handles on one namespace each announce their own writes, once', async 
 
 test('an attached file is announced under files, where the media it is lives in detail', async () => {
   const { notifier, seen } = recorder();
-  const files = new MemoryFileStore();
+  const memory = new MemoryFileStore();
+  const files = Object.assign(memory, { query: (q: StoreQuery) => queryByListing(memory, q) });
   const [ref] = await ingestMedia([{ type: 'document', data: btoa('id,name\n1,ada\n'), mimeType: 'text/csv', name: 'rows.csv' } as never], 's1', files, notifier);
   assert.equal(ref?.type, 'file-ref');
   const fileId = (ref as { fileId: string }).fileId;

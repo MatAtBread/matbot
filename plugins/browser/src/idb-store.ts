@@ -1,5 +1,5 @@
-import type { CASResult, QueryResult, Store, StoreQuery } from '@matatbread/matbot-core';
-import { executeQuery } from '@matatbread/matbot-core/storage-base';
+import type { CASResult, QueryResult, Store, StoreQuery } from '@matatbread/matbot-plugin-api';
+import { executeQuery } from '@matatbread/matbot-plugin-api/storage-base';
 
 /** Promisify an IDBRequest. */
 function idbPromise<T>(req: IDBRequest<T>): Promise<T> {

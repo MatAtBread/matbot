@@ -1,5 +1,11 @@
 # @matatbread/matbot-tool-bash
 
+## 1.0.0
+
+### Patch Changes
+
+- @matatbread/matbot-plugin-api@1.0.0
+
 ## 0.4.9
 
 ### Patch Changes

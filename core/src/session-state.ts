@@ -1,4 +1,6 @@
-import type { Message, MessageContent, Principal, PromptFn, PipelineEvent, ResultDetail } from './types.js';
+import type {
+  Message, MessageContent, Principal, PromptFn, PipelineEvent, ResultDetail,
+} from '@matatbread/matbot-plugin-api';
 import type { TurnCarry } from './runner.js';
 
 // What the session runner keeps per session, and the channel a subscriber reads it through. Plain data and

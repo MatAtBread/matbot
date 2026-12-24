@@ -1,7 +1,5 @@
 import type { Problem } from '@matatbread/matbot-control-ui-types';
 
-// The grammar's types are control-ui-types', so a plugin can describe its own panels without loading this one.
-export type * from '@matatbread/matbot-control-ui-types';
 
 export class PanelError extends Error {
   readonly problems: Problem[];

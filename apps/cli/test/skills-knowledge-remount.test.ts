@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createMountTable, unifyServices, LookupKnowledgeIndex } from '@matatbread/matbot-core';
-import type { MatbotMachine, KnowledgeIndex } from '@matatbread/matbot-core';
+import { createMountTable, unifyServices } from '../../../core/src/machine/host-machine.js';
+import { LookupKnowledgeIndex } from '../../../core/src/knowledge/lookup-knowledge-index.js';
+import type { MatbotMachine, KnowledgeIndex } from '@matatbread/matbot-plugin-api';
 import { setupSkills } from '../../../plugins/skills/src/index.ts';
 import type { SkillDoc } from '../../../plugins/skills/src/index.ts';
 
@@ -28,9 +29,8 @@ test('skills are re-indexed into a KnowledgeIndex that replaces the active one',
     tools:         { register() {} },
     systemContext: { register() {} },
     register:      async (k: string, v: unknown) => { registry.set(k, v); },
-    get:           (k: string) => registry.get(k),
     Notifier:      { notify() {} },
-  } as unknown as MatbotMachine);
+  } as unknown as MatbotMachine, k => registry.get(k));
 
   await setupSkills(services);
   await new Promise(r => setImmediate(r));

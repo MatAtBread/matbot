@@ -1,5 +1,4 @@
-import type { FormField, PromptFn }    from '@matatbread/matbot-core';
-import { CONFIRM_YES, CONFIRM_NO }      from '@matatbread/matbot-core';
+import { type FormField, type PromptFn, CONFIRM_YES, CONFIRM_NO } from '@matatbread/matbot-plugin-api';
 import type { Interface }               from 'node:readline/promises';
 import process                          from 'node:process';
 import { answerSelect, renderSelect }   from './select.js';

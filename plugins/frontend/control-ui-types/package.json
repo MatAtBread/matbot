@@ -1,6 +1,6 @@
 {
   "name": "@matatbread/matbot-control-ui-types",
-  "version": "0.6.2",
+  "version": "1.0.0",
   "engines": {
     "node": ">=24.0.0"
   },

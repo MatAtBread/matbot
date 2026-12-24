@@ -4,8 +4,9 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { stripTypeScriptTypes } from 'node:module';
 import { buildAsyncFn, runFunction, type CompileHost } from '@matatbread/matbot-function-tools';
-import type { MatbotMachine, PermissionRequest, Tool, ToolContext, ToolEvent } from '@matatbread/matbot-plugin-api';
-import { permitted, refused } from '@matatbread/matbot-core';
+import {
+  type MatbotMachine, type PermissionRequest, type Tool, type ToolContext, type ToolEvent, permitted, refused,
+} from '@matatbread/matbot-plugin-api';
 import { createVmFunctionRunner } from '@matatbread/matbot-function-runner-node';
 
 // A body that can reach the network can send anything it has read to anywhere, so its `fetch` and

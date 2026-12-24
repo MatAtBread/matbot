@@ -1,9 +1,7 @@
 {
   "name": "@matatbread/matbot-tool-types",
-  "matbotRuntime": [
-    "node"
-  ],
-  "version": "0.6.1",
+  "matbotDisposition": "standard",
+  "version": "1.0.0",
   "engines": {
     "node": ">=24.0.0"
   },
@@ -11,10 +9,10 @@
     "src",
     "src/parameters.cts"
   ],
-  "description": "Node-only ToolTypeIndex service: derives a self-contained .d.ts of the loaded tools' result/service types (by compiling their `declare module` augmentations) so tool-call code generators and composers can type what `tool` calls resolve to.",
+  "description": "`ToolTypeIndex`: derives a self-contained .d.ts of the loaded tools' contracts by compiling their `declare module` augmentations, so tool-composing codegen (function-tools, skills_compiler) is type-checked. keywords:matbot-plugin-node",
   "keywords": [
     "matbot",
-    "matbot-plugin",
+    "matbot-plugin-node",
     "llm",
     "ai",
     "agent",
@@ -42,8 +40,7 @@
     "typescript": "catalog:"
   },
   "peerDependencies": {
-    "@matatbread/matbot-plugin-api": "workspace:^",
-    "@matatbread/matbot-core": "workspace:^"
+    "@matatbread/matbot-plugin-api": "workspace:^"
   },
   "devDependencies": {
     "typescript": "catalog:",

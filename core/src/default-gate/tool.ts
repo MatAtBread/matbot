@@ -1,92 +1,5 @@
-import { HTTP_TOOL_SESSION, describeSubject, refusalMessage, type GateId, type GateParts, type PermissionGates, type PluginSettings, type Tool, type ToolContext, type ToolContract, type ToolResultOf } from '@matatbread/matbot-plugin-api';
-import { DEFAULT_GATE_SETTINGS_NS, EVERYWHERE, SESSION_STORE_KEY, answersFor, denyKey, isParts, isPolicyOption, migratedFor, persistSessionMemory, rememberStanding, serialised, sessionMemory, subjectKey, toScopedAnswers, type ScopedAnswers, type StandingAnswer } from './gate.js';
-
-/** The standing answers in force for one gate in one scope: the subjects they cover, each the parts it names —
- *  `{}` is every subject. There is no row for "no answer" — a gate with none simply is not reported, because
- *  an absent key says nothing about the behaviour. It is not "this will ask": what happens then is the call
- *  site's `fallback` when nobody is reachable, and whatever policy is registered when someone is. Reporting a
- *  row there would be inventing a fact.
- *
- *  `session` absent means everywhere; present, the answer holds only in that session (or at that door, for a
- *  `#` sentinel such as `#http`). `inMemory` marks a session answer kept in this process, which a restart
- *  forgets.
- *
- *  What is *in effect*, never what is pinned — a stored answer and an installation's
- *  `default_settings:` floor read identically, because the question a caller has is "will this prompt
- *  appear?" and the two are the same answer to it. */
-export interface GateAnswer {
-  gate:      string;
-  subjects:  readonly GateParts[];
-  session?:  string;
-  inMemory?: true;
-}
-
-/** One standing answer, addressable on its own: what `list` reports and `clear` takes back by `id`.
- *  `subject` is the parts it names (`{}`: every subject of the gate), `label` the same as one line of prose;
- *  `session` and `inMemory` as for {@link GateAnswer}.
- *
- *  The id is a digest of what the entry IS (allow or deny, gate, scope, subject, where it is kept), not a
- *  position or a handle this tool keeps: so it needs no state between the two calls, the same entry has the
- *  same id on every listing, and an id that no longer matches anything is an entry that has since gone —
- *  never a different one that took its place. */
-export interface GateEntry {
-  id:        string;
-  gate:      string;
-  effect:    'allow' | 'deny';
-  subject:   GateParts;
-  label:     string;
-  session?:  string;
-  inMemory?: true;
-}
-
-/** A declared gate's parts, and the `caller` every gate has (CALLER_PART) — any of them left out for "any". */
-type SubjectOf<G extends GateId> = Partial<PermissionGates[G] & { caller: string }>;
-
-/** An arm per declared gate, so the subject a call names is that gate's parts. */
-type PerGate<A extends string, Required extends boolean, Extra> = {
-  [G in GateId]: { action: A; gate: G } & (Required extends true ? { subject: SubjectOf<G> } : { subject?: SubjectOf<G> }) & Extra
-}[GateId];
-
-declare module '@matatbread/matbot-plugin-api' {
-  interface ToolContracts {
-    gate_action:
-      // `denials` is the same shape for what is refused unasked: present only when there is one.
-      | ToolContract<{ answers: GateAnswer[]; denials?: GateAnswer[] }, { action: 'get'; gate?: string }>
-      | ToolContract<{ entries: GateEntry[] }, { action: 'list'; gate?: string; match?: string }>
-      | ToolContract<{ cleared: string[]; message: string }, { action: 'clear'; ids: string[] }>
-      // Every gate, or one gate whole.
-      | ToolContract<{ cleared: string[]; message: string }, { action: 'clear'; gate?: string }>
-      | ToolContract<{ cleared: string[]; message: string }, PerGate<'clear', true, {}>>
-      // A standing denial, everywhere, once the user confirms it. `subject` absent denies every subject of the
-      // gate. `denied` is the entry as "list" reports it, absent when nothing was stored.
-      | ToolContract<{ denied?: GateEntry; message: string }, PerGate<'deny', false, {}>>
-      // A standing allow at a DOOR nobody stands behind (`#http`, the default), once the user confirms it.
-      // `allowed` is the entry as "list" reports it, absent when nothing was stored.
-      | ToolContract<{ allowed?: GateEntry; message: string }, PerGate<'allow', true, { door?: string }>>
-      // Where a "for this session" answer is kept. `store` absent reports it; `null` reverts to the
-      // installation's configured default (memory, unless configured otherwise).
-      | ToolContract<SessionStoreReport, { action: 'session-store'; store?: SessionStore | null }>;
-  }
-
-  interface PermissionGates {
-    /** Forget a standing denial: `gate` the gate it refuses, `answer` what it refuses, as prose. Asked every time. */
-    'gate_action.forget-denial': { gate: string; answer: string };
-    /** Store a standing denial. Asked every time. */
-    'gate_action.deny':          { gate: string; answer: string };
-    /** Store a standing allow at a door. Asked every time. */
-    'gate_action.allow':         { gate: string; door: string; answer: string };
-  }
-}
-
-/** Where the default policy keeps an answer given "for this session". */
-export type SessionStore = 'memory' | 'settings';
-
-export interface SessionStoreReport {
-  store:   SessionStore;
-  /** Answers moved from memory into settings by switching to `settings` — present only when some were. */
-  moved?:  number;
-  message: string;
-}
+import { HTTP_TOOL_SESSION, describeSubject, refusalMessage, type GateAnswer, type GateEntry, type GateParts, type PluginSettings, type SessionStore, type Tool, type ToolContext, type ToolResultOf } from '@matatbread/matbot-plugin-api';
+import { DEFAULT_GATE_SETTINGS_NS, EVERYWHERE, SESSION_STORE_KEY, answersFor, denyKey, isParts, isPolicyOption, persistSessionMemory, rememberStanding, serialised, sessionMemory, subjectKey, toScopedAnswers, type ScopedAnswers, type StandingAnswer } from './gate.js';
 
 const STORES: readonly SessionStore[] = ['memory', 'settings'];
 
@@ -123,8 +36,8 @@ const scoped = (scope: string, memory: boolean): Pick<GateEntry, 'session' | 'in
   ...(memory ? { inMemory: true as const } : {}),
 });
 
-// A subject still a string predates subjects having parts: it matches nothing, its owner rewrites it when it
-// loads, and it is not reported as an answer meanwhile.
+// A subject still a string predates subjects having parts: it matches nothing until its owner rewrites it
+// (0.6.2 did, for matbot's own gates), so it is not reported as an answer.
 const partsOf = (answer: StandingAnswer): GateParts[] => answer.filter(isParts);
 
 // An empty stored list is still an ANSWER — "ask about every subject of this gate" — and is reported
@@ -238,7 +151,7 @@ export function makeGateActionTool(settings: PluginSettings): Tool<ToolResultOf<
       'A gate is "<tool>.<gate>" ("tool_function.connect"), and what it is asked about — its SUBJECT — is the ' +
       'gate\'s own named parts: { "function": "probe", "origin": "https://api.example.com" }. A standing answer ' +
       'may leave a part out, meaning ANY value of it ({ "origin": … } is any function connecting there), and ' +
-      '{} is every subject of the gate. Each gate\'s parts are in this tool\'s typed contract.\n\n' +
+      '{} is every subject of the gate. Each gate has its own parts: use the names a refusal or "list" gives.\n\n' +
       '"list" reports every standing answer as a separate entry with an "id": effect (allow or deny), ' +
       'gate, subject, "label" (the subject as prose) and, for one held in a single session, "session" ' +
       '(and "inMemory" when matbot keeps it only until it restarts). "match" keeps only entries whose gate, ' +
@@ -286,8 +199,6 @@ export function makeGateActionTool(settings: PluginSettings): Tool<ToolResultOf<
     executor: {
       async *execute(input, ctx: ToolContext) {
         const act = input as GateInput;
-        await migratedFor(settings);
-
         if (act.action === 'get') {
           const rows = rowsOf(await stored()).filter(r => act.gate === undefined || gateOf(r.key) === act.gate);
           const answers = rows.filter(r => !r.key.startsWith(DENY)).map(describe);

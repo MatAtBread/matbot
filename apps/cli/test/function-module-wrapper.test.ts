@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { permitted, refused } from '@matatbread/matbot-core';
+import {
+  permitted, refused, type FunctionRunner, type MatbotMachine, type ImportCaller, type PermissionRequest,
+} from '@matatbread/matbot-plugin-api';
 import { createVmFunctionRunner, createModuleWrapperRegistry, plugin as runnerPlugin } from '@matatbread/matbot-function-runner-node';
 import type { ImportedModuleWrapper, WorkerFunctionRunner } from '@matatbread/matbot-function-runner-node';
-import type { FunctionRunner, MatbotMachine } from '@matatbread/matbot-core';
-import type { ImportCaller, PermissionRequest } from '@matatbread/matbot-core';
 
 // The ImportedModuleWrapper seam: function-runner-node owns a registry of per-module wrappers and applies
 // them where the body runs — in its worker — before the body sees a granted module. A wrapper is named by

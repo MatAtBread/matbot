@@ -2,8 +2,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { stripTypeScriptTypes } from 'node:module';
 import { buildAsyncFn, runFunction, type CompileHost } from '@matatbread/matbot-function-tools';
-import type { MatbotMachine, Message, PermissionRequest, Tool, ToolContext, ToolEvent } from '@matatbread/matbot-plugin-api';
-import { VaultImpl, permitted, refused } from '@matatbread/matbot-core';
+import {
+  type MatbotMachine, type Message, type PermissionRequest, type Tool, type ToolContext, type ToolEvent, permitted,
+  refused,
+} from '@matatbread/matbot-plugin-api';
+import { VaultImpl } from '@matatbread/matbot-core';
 import { createVmFunctionRunner } from '@matatbread/matbot-function-runner-node';
 
 // A server may ISSUE a credential, and the body that received it is where it can be stored without the value
