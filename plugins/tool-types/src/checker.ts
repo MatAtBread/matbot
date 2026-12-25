@@ -179,6 +179,7 @@ type CheckParameters = NonNullable<ToolCheckReport['parameters']>;
 
 // Handed to the worker as stripped text, never as a path to require: installed, this file is under
 // node_modules, where node refuses to strip types (#118), and the worker loads no hooks to do it instead.
+// plugin-state: a cache of this package's own source.
 let parametersJs: string | undefined;
 async function parametersSource(): Promise<string> {
   if (parametersJs === undefined) {

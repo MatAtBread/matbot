@@ -188,7 +188,7 @@ async function setupJob(services: MatbotMachine, signal: AbortSignal): Promise<v
   );
 }
 
-export const plugin: MatbotPluginSpec = createBackgroundJobsPlugin({
+const { tools: jobTools = [], ...jobs } = createBackgroundJobsPlugin({
   description: 'Background jobs — now, at a time, or on an interval — that report into a conversation by appending to it. '
     + 'Each job runs in its own process: it can be killed and shares no heap with the server, at the cost of a full boot per run.',
   runner:   spawnRunner,
@@ -199,3 +199,32 @@ export const plugin: MatbotPluginSpec = createBackgroundJobsPlugin({
     parentLink = undefined;
   },
 });
+
+const IN_PROCESS = '@matatbread/matbot-background-jobs';
+
+// Whether this package's own setup() got as far as starting: the state its teardown() clears is in the
+// module it shares with `matbot-background-jobs`, so clearing it after refusing would stop that one's jobs.
+let started = false;
+
+export const plugin: MatbotPluginSpec = {
+  ...jobs,
+
+  async setup(services) {
+    if (services.plugins().some(p => p.name === IN_PROCESS)) {
+      throw new Error(
+        `${IN_PROCESS} is already loaded, and does the same job: this plugin offers the same tools over the same stored jobs, ` +
+        `and runs each job in its own process instead. Load one or the other. To use this one, remove ${IN_PROCESS} first.`,
+      );
+    }
+    started = true;
+    // Registered here and not as `tools`, which would replace the other plugin's before setup() could refuse.
+    for (const tool of jobTools) services.tools.register(tool);
+    await jobs.setup?.(services);
+  },
+
+  async teardown() {
+    if (!started) return;
+    started = false;
+    await jobs.teardown?.();
+  },
+};

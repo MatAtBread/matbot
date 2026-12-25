@@ -303,12 +303,14 @@ export async function localProvision(dir: string): Promise<{ provision: boolean 
     if (missing.length === 0) return { provision: false };
     return { refuse:
       `its node_modules does not have ${missing.join(', ')}. Its install is the author's, so install its ` +
-      `dependencies in "${dir}" (\`npm install --omit=peer\` — peers are the host's), then add it again` };
+      `dependencies in "${dir}" (\`npm install --omit=peer --omit=dev\`: peers are the host's. If you develop this plugin, leave out ` +
+      `\`--omit=dev\`, which also removes devDependencies already installed), then add it again` };
   }
   if (await exists(path.join(dir, LOCKFILE))) {
     return { refuse:
       `it has a ${LOCKFILE} but no node_modules. Install from that lockfile in "${dir}" ` +
-      `(\`npm ci --omit=peer\` — peers are the host's), then add it again` };
+      `(\`npm ci --omit=peer --omit=dev\`: peers are the host's. If you develop this plugin, leave out ` +
+      `\`--omit=dev\`, which would leave its devDependencies out), then add it again` };
   }
   return { provision: true };
 }

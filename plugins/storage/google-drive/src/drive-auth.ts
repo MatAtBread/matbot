@@ -40,11 +40,13 @@ interface GisOAuth2 {
 
 type GisGlobal = { google?: { accounts?: { oauth2?: GisOAuth2 } } };
 
+// plugin-state: Google's script, loaded once for the page whoever asks.
 let gsiLoad: Promise<GisOAuth2> | undefined;
 
 // The resolved GIS API, kept module-level so a click handler can reach it *synchronously*
 // (initTokenClient + requestAccessToken are both sync; only the script load is async, and that is
 // done ahead of the gesture via preloadGsi()).
+// plugin-state: what that script provides, the same for every caller.
 let gsiReady: GisOAuth2 | undefined;
 
 /** Inject the GIS client script once and resolve when `google.accounts.oauth2` is available. */

@@ -57,6 +57,7 @@ const SETTINGS_NAMESPACE = 'settings';
  * method rather than a class.
  */
 let installed: { spec: MatbotPluginSpec; index: ToolValidatorSupplier } | undefined;
+// plugin-state: clears itself when the install it holds settles, which teardown() waits for.
 let installing: Promise<ToolValidatorSupplier> | undefined;
 
 /**
@@ -195,6 +196,8 @@ export const plugin: MatbotPluginSpec = {
     // here — otherwise an unload leaves a handler writing into a torn-down closure once per reload.
     invalidation?.abort();
     invalidation = undefined;
+    // One still being stood up would otherwise land after this, and be the next setup()'s to find.
+    await installing?.catch(() => {});
     const own = installed;
     installed = undefined;
     await own?.spec.teardown?.();

@@ -212,6 +212,7 @@ interface Invocation {
   settle?: { resolve(v: unknown): void; reject(e: unknown): void };
 }
 
+// plugin-state: a counter; only uniqueness matters.
 let nextInv = 0;
 
 /** The main thread's half of one worker. */
@@ -498,6 +499,7 @@ function coded(code: string, message: string): Error {
 
 // TypeScript a worker loads, stripped here once rather than in every worker: matbot's packages are published
 // as source. Keyed by what the file is now, so an edited plugin reloads stripped afresh.
+// plugin-state: a cache, checked against the file's size and time.
 const strippedCache = new Map<string, { key: string; js: string }>();
 function stripped(url: string): string {
   const path = fileURLToPath(url.replace(/[?#].*$/, ''));

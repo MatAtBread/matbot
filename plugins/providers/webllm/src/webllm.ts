@@ -82,6 +82,7 @@ export function appConfig(lib: WebLLM, cache: CacheBackend | undefined): AppConf
 // install, and not the first to try a fresh one. `parameters.library` points elsewhere.
 export const DEFAULT_LIBRARY = 'https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.85/+esm';
 
+// plugin-state: a cache of modules by URL, as the engine keeps one.
 const libraries = new Map<string, Promise<WebLLM>>();
 
 export function library(url: string): Promise<WebLLM> {
@@ -126,6 +127,7 @@ export async function loadEngine(
   }
 }
 
+// plugin-state: a fact about this page's GPU.
 let features: Promise<ReadonlySet<string> | undefined> | undefined;
 
 // What this page's GPU offers, asked once: the one capability WebLLM's records name is `shader-f16`, which

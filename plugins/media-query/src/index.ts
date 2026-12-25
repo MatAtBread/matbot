@@ -151,5 +151,6 @@ export const plugin: MatbotPluginSpec = {
   },
   async teardown() {
     withdrawPanel?.();
+    withdrawPanel = undefined;
   },
 };

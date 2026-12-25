@@ -658,7 +658,17 @@ export interface MatbotPluginSpec {
     open?(dotData: string): Promise<StorageBackend>;
     openAt?(at: StorageLocation): Promise<StorageBackend>;
   };
+  /**
+   * Starts the plugin's one active run. May be called again after `teardown()`, on this module instance or on a
+   * new one, so state belongs in here rather than in module variables. Plugins are set up one at a time, in the
+   * order they load. The whole contract is docs/DEVELOPING.md, "The lifecycle contract".
+   */
   setup?(services: MatbotMachine): Promise<void>;
+  /**
+   * Ends the run: on unload, reload and shutdown, and after a load that failed, when `setup()` may not have
+   * finished or started. Resets whatever another `setup()` would create or depend on (timers, connections, module
+   * variables); what was registered with the machine is removed for it. Abandoned after 10 seconds.
+   */
   teardown?(): Promise<void>;
   installationMessage?(): Promise<string>;
 }

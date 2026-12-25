@@ -5,6 +5,7 @@ import { appendFor, filterJobTriggers, jobContext, jobInfo, REPLY_TAIL, type Job
 
 // The job turns in flight here that withhold triggers, by their ephemeral session's id: a job's turn runs on
 // this machine beside every conversation, so the filter has to tell them apart, and the id is minted here.
+// plugin-state: an entry lasts as long as its run, which removes it.
 const withheld = new Map<string, JobTriggers>();
 
 /**

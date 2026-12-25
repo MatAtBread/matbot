@@ -47,6 +47,7 @@ const sha256 = (bytes: string | Buffer): string => createHash('sha256').update(b
 
 // The code that turns inputs into a build: tool-types' source, and this file's (which decides what a
 // snapshot holds). Fixed for the life of the process, so hashed once.
+// plugin-state: a cache of a hash of source files this process has already loaded.
 let generator: string | undefined;
 function generatorHash(): string {
   if (generator !== undefined) return generator;

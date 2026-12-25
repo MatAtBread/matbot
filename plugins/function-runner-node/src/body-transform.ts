@@ -85,6 +85,7 @@ const FILE = '/tool_function.js';
 
 // Lazily, and not at module load: an install that never defines a tool_function should not pay for the
 // compiler, and nothing else in this process needs it.
+// plugin-state: the compiler, loaded once; it holds nothing between calls.
 let loaded: { api: Sync.API; ast: typeof Ast; fs: typeof Fs } | undefined;
 function load(): { api: Sync.API; ast: typeof Ast; fs: typeof Fs } {
   if (loaded === undefined) {

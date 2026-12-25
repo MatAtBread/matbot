@@ -184,6 +184,8 @@ export const plugin: MatbotPluginSpec = {
     toolRegistry?.remove('url_for_resource');
     toolRegistry?.remove('web_user_environment');
     toolRegistry = undefined;
-    if (webServer) await webServer.close();
+    const server = webServer;
+    webServer = undefined;
+    await server?.close();
   },
 };

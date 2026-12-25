@@ -2,7 +2,7 @@ import {
   type MatbotPlugin, type MatbotPluginSpec, type MatbotMachine, type PluginSource, type Runtime, type PromptFn,
   CURRENT_RUNTIME, UNDECLARED_PLUGIN, incompatibleRuntimeError, notAPluginError,
 } from '@matatbread/matbot-plugin-api';
-import { registerPlugin, setupPlugin, unloadPlugin, recordFailedPlugin, clearFailedPlugin, announcePluginLoaded } from './registry.js';
+import { registerPlugin, recordSpec, setupPlugin, unloadPlugin, recordFailedPlugin, clearFailedPlugin, announcePluginLoaded } from './registry.js';
 
 
 /**
@@ -311,6 +311,7 @@ export async function loadPlugins(
     // tear down that innocent bystander.
     let registered = false;
     try {
+      recordSpec(plugin, spec_obj);
       registerPlugin(plugin);
       registered = true;
       // Announced at registration, not after setup: a setup throw rolls back through unloadPlugin, which

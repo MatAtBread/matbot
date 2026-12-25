@@ -211,6 +211,10 @@ changing the subsystem a rule governs.
 - The open registries (`MatbotServices`, `ToolContracts`, `Notifications`, `MarkerData`, `ProviderMeta`,
   `SessionTypes`, `PermissionGates`) are extended by `declare module` augmentation, and the key is the type's identity.
   Always `default` a `switch` over them: exhaustiveness is unsound there.
+- A plugin has one run between `setup()` and `teardown()`, and may be set up again on the same module
+  instance: `teardown()` resets what the next `setup()` would depend on (`pnpm check:plugin-state`). Another
+  plugin's package is a library: importing it does not run it
+  ([contract](docs/DEVELOPING.md#the-lifecycle-contract)).
 - No plugin imports `core`, `host-node` or `host-web`; those are for embedders. What a plugin needs of the
   machine is on what `setup()` is handed.
 - All shared state goes through `services`, never a shared module import (plugin hot-reload,

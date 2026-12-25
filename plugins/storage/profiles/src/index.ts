@@ -16,7 +16,8 @@ export { createProfileTool, createShareTool, type SkillCopier } from './tool.js'
 
 // Per-module-instance flag, set when THIS module's storageBackend.open() runs — i.e. the boot pre-scan.
 // A hot reload gives the plugin a fresh module (cache-busted URL) whose open() is NOT called (the
-// pre-scan only runs at boot), so the flag stays false and setup() re-installs the backend.
+// pre-scan only runs at boot), so the flag stays false and setup() re-installs the backend. A setup() run
+// again on this instance is in the same position, so teardown() clears it.
 let openedByPreScan = false;
 let uninstall: (() => void) | undefined;
 
@@ -83,5 +84,6 @@ export const plugin: MatbotPluginSpec = {
   async teardown() {
     uninstall?.();
     uninstall = undefined;
+    openedByPreScan = false;
   },
 };

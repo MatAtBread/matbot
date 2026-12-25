@@ -598,6 +598,7 @@ function checkSuite(problems, advisories) {
     ['TESTS',     'pnpm test',            ['pnpm', ['test']]],
     ['PLACEMENT', 'pnpm check:placement', ['pnpm', ['check:placement']]],
     ['REFERENCE', 'pnpm check:reference', ['pnpm', ['check:reference']]],
+    ['PLUGIN-STATE', 'pnpm check:plugin-state', ['pnpm', ['check:plugin-state']]],
   ];
   for (const [label, command, [cmd, args]] of checks) {
     if (label === 'TYPECHECK' && skipTypecheck) {

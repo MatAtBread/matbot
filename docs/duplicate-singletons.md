@@ -1,5 +1,9 @@
 # Duplicate singletons & version skew
 
+`plugin-api` is the **only** package shared between plugins. Anything else a plugin imports, another plugin's
+package included, is a library of its own, at whatever version it asks for: a second copy of one is expected
+and is not reported. See [the lifecycle contract](DEVELOPING.md#the-lifecycle-contract).
+
 ## The hazard
 
 `@matatbread/matbot-plugin-api` and `@matatbread/matbot-core` are **host-shared singletons**: the
@@ -39,6 +43,11 @@ with the host's copy, so the second one is never loaded.
   `PLUGIN_API_VERSION` and the loader refuses it by version.
 - **A newer minor is still reported**, by `findDuplicateSingletons` as `redirected`: the plugin may import
   something the host's copy does not export, and then fails to load. The answer is to update matbot.
+- **A copy passed over is logged once**, with `console.debug`, naming both directories. It is not in `plugin list`.
+- **What is reported is what was imported.** The hook records the copy each importer of plugin-api or core
+  was given, so a copy that only sits on disk (`core` as a plugin's devDependency, for its tests) is not
+  mentioned. A host without the hooks has no such record: there `findDuplicateSingletons` asks what each
+  place would resolve, and does not ask about `core` from a plugin's directory.
 - **Everything below still matters.** An application need not register the hooks, `require()` is untouched,
   and `function-runner-node`'s worker threads do not have this hook.
 

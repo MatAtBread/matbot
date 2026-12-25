@@ -189,7 +189,7 @@ async function registry(p: { dir: string }, manifest: Record<string, unknown>, o
   const name = manifest['name'] as string;
   const src = join(p.dir, `src-${name}`);
   await mkdir(src, { recursive: true });
-  const pkg = { version: '1.0.0', main: 'index.js', ...manifest };
+  const pkg = { main: 'index.js', ...manifest, version: (manifest['version'] as string | undefined) ?? '1.0.0' };
   await writeFile(join(src, 'package.json'), JSON.stringify(pkg));
   await writeFile(join(src, 'index.js'), 'export const plugin = {};\n');
   const { stdout } = await execFileP(...npm(['pack', '--pack-destination', p.dir]), { cwd: src });
@@ -208,7 +208,7 @@ async function registry(p: { dir: string }, manifest: Record<string, unknown>, o
         integrity: `sha512-${createHash('sha512').update(digested).digest('base64')}`,
       } };
       res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ name, 'dist-tags': { latest: '1.0.0' }, versions: { '1.0.0': version } }));
+      res.end(JSON.stringify({ name, 'dist-tags': { latest: pkg.version }, versions: { [pkg.version]: version } }));
     } else if (req.url === `/${name}.tgz` && opts.tarball404 !== true) {
       res.writeHead(200, { 'content-type': 'application/octet-stream' });
       res.end(bytes);
@@ -595,4 +595,69 @@ test('discover_local lists a declared plugin and never imports an undeclared pac
     assert.doesNotMatch(out, /@fixture\/helper/);
     assert.equal((globalThis as Record<string, unknown>)['__helperImported'], undefined, 'the undeclared package must not be imported');
   } finally { await p.cleanup(); }
+});
+
+// A package manager picks the version itself, and one published too recently for its minimum release age is
+// passed over for an older. Stood in for by a `pnpm` that installs 1.0.0 whatever is latest, and whose `remove`
+// loses part of the lockfile, as pnpm 11.20's does.
+async function withPnpm<T>(p: { dir: string }, installs: Record<string, unknown>, fn: () => Promise<T>): Promise<T> {
+  const bin = join(p.dir, 'bin');
+  await mkdir(bin);
+  await writeFile(join(bin, 'pnpm'), `#!${process.execPath}
+const fs = require('node:fs'), path = require('node:path');
+const [action, ...rest] = process.argv.slice(2), name = rest.at(-1), at = path.join('node_modules', name);
+const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+if (action === 'add') {
+  pkg.dependencies = { ...pkg.dependencies, [name]: '^1.0.0' };
+  fs.mkdirSync(at, { recursive: true });
+  fs.writeFileSync(path.join(at, 'package.json'), ${JSON.stringify(JSON.stringify(installs))});
+} else { delete pkg.dependencies[name]; fs.rmSync(at, { recursive: true }); }
+fs.writeFileSync('package.json', JSON.stringify(pkg));
+fs.writeFileSync('pnpm-lock.yaml', 'lost\\n');
+`, { mode: 0o755 });
+  await writeFile(join(p.dir, 'pnpm-lock.yaml'), LOCK);
+  const PATH = process.env['PATH'];
+  process.env['PATH'] = `${bin}:${PATH}`;
+  try { return await fn(); } finally { process.env['PATH'] = PATH; }
+}
+const LOCK = 'catalogs: {}\n';
+const posixOnly = { timeout: 60_000, skip: process.platform === 'win32' };
+
+test('a version other than the one checked that is no plugin is refused by both versions, and nothing is kept', posixOnly, async () => {
+  const p = await project();
+  const reg = await registry(p, { name: 'fixture-aged', version: '2.0.0', keywords: ['matbot-plugin-node'] });
+  try {
+    await withPnpm(p, { name: 'fixture-aged', version: '1.0.0', matbotRuntime: ['node'] }, async () => {
+      let activated = false;
+      const { call } = run(p.configPath, async () => { activated = true; return {}; });
+      const out = await call({ action: 'add', specifier: 'fixture-aged' });
+      assert.match(out, /pnpm installed "fixture-aged" 1\.0\.0, not the 2\.0\.0 that was checked/);
+      assert.match(out, /minimumReleaseAgeExclude/);
+      assert.doesNotMatch(out, /is not a matbot plugin/);
+      assert.equal(activated, false);
+    });
+    assert.deepEqual(await configured(p.configPath), []);
+    assert.equal((await declared(p.dir))['dependencies']?.['fixture-aged'], undefined);
+    assert.equal(await readFile(join(p.dir, 'pnpm-lock.yaml'), 'utf8'), LOCK, 'the lockfile is as it was found');
+  } finally {
+    await reg.stop();
+    await p.cleanup();
+  }
+});
+
+test('a version other than the one checked that is a plugin is said, and still loads', posixOnly, async () => {
+  const p = await project();
+  const reg = await registry(p, { name: 'fixture-aged-ok', version: '2.0.0', keywords: ['matbot-plugin-node'] });
+  try {
+    await withPnpm(p, { name: 'fixture-aged-ok', version: '1.0.0', keywords: ['matbot-plugin-node'] }, async () => {
+      const { call } = run(p.configPath, async () => ({}));
+      const out = await call({ action: 'add', specifier: 'fixture-aged-ok' });
+      assert.match(out, /installed "fixture-aged-ok" 1\.0\.0, not the 2\.0\.0 .*Continuing with 1\.0\.0/);
+      assert.match(out, /installed and is now active/);
+    });
+    assert.deepEqual(await configured(p.configPath), ['  - fixture-aged-ok']);
+  } finally {
+    await reg.stop();
+    await p.cleanup();
+  }
 });
