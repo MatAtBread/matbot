@@ -148,6 +148,7 @@ async function prepareInstall(specifier: string, configPath: string): Promise<Pl
   // carries is its own decision, made with its own package manager.
   let packageManager: string | undefined;
   let needsManifest = false;
+  let checkedVersion: string | undefined;
   if (classified.kind === 'npm') {
     const pkg = classified.spec;
     if (!isPackageName(pkg)) return { refused: notAPackageName(specifier, pkg) };
@@ -185,6 +186,7 @@ async function prepareInstall(specifier: string, configPath: string): Promise<Pl
       }
       try {
         manifest = await registryManifest(pkg, projectDir);
+        if (typeof manifest['version'] === 'string') checkedVersion = manifest['version'];
       } catch (e) {
         return { refused: `Could not install "${pkg}": ${e instanceof Error ? e.message : String(e)}. Nothing was changed.` };
       }
@@ -250,11 +252,33 @@ async function prepareInstall(specifier: string, configPath: string): Promise<Pl
   const created: Omit<InstallRecord, 'entry'> = {};
   const isHttp = classified.kind === 'http';
   let madeProject: MadeProject | undefined;
+  let before: ProjectFiles | undefined;
 
   const discard = async (): Promise<void> => {
     if (plan !== undefined) await discardProvision(plan);
     if (remotePlan !== undefined) await discardRemoteProvision(remotePlan);
   };
+
+  // Unasked: it aborts an install approved moments ago, rather than acting on something the user may still
+  // want. Only what the install was seen to create — never a dependency the project already declared.
+  async function* undo(): AsyncGenerator<string> {
+    if (created.dependency !== undefined) {
+      try {
+        const out = await runCommand(await detectPackageManager(projectDir), ['remove', created.dependency], projectDir);
+        yield out || `Removed the "${created.dependency}" package again.`;
+        if (before !== undefined) await restoreLockfile(before);
+      } catch (e) {
+        yield `Could not remove the "${created.dependency}" package again (${String(e)}) — it is still in package.json, so remove it by hand.`;
+      }
+    }
+    if (madeProject !== undefined && await unmakeProject(madeProject)) yield 'Removed the package.json its install created.';
+    if (created.provisioned !== undefined) {
+      const removed = await removeProvisioned(created.provisioned);
+      if (removed.length > 0) yield `Removed the ${removed.join(' and ')} its install created.`;
+    }
+    await dropInstallRecord(dotPlugins, entry);
+    if (isHttp) await releaseRemote(entry, dotPlugins, await otherRemotes(configPath, projectDir, entry));
+  }
 
   return {
     specifier: entry,
@@ -302,6 +326,7 @@ async function prepareInstall(specifier: string, configPath: string): Promise<Pl
       if (packageManager !== undefined) {
         if (needsManifest) madeProject = await makeProject(projectDir);
         yield `Installing "${entry}" with ${packageManager}...`;
+        before = await projectFiles(projectDir);
         try {
           const out = await runCommand(packageManager, ['add', ...await addFlags(packageManager, projectDir), entry], projectDir);
           if (out) yield out;
@@ -311,29 +336,25 @@ async function prepareInstall(specifier: string, configPath: string): Promise<Pl
         }
         // Not declared before (checked above), so declared now means this install put it there.
         if ((await declaredDependencies(projectDir))?.has(entry) === true) created.dependency = entry;
+        // The package manager chose the version, and need not have chosen the one checked: one published too
+        // recently for its minimum release age is passed over for an older, without failing.
+        const got = await installedManifest(entry, projectDir);
+        const installedVersion = got?.['version'];
+        if (got !== undefined && checkedVersion !== undefined && typeof installedVersion === 'string' && installedVersion !== checkedVersion) {
+          const what = `${packageManager} installed "${entry}" ${installedVersion}, not the ${checkedVersion} that was checked, probably ` +
+                       `because ${checkedVersion} is newer than its minimum release age allows.`;
+          const advice = `Try again later${packageManager === 'pnpm' ? ', or add the package to `minimumReleaseAgeExclude` in pnpm-workspace.yaml' : ''}.`;
+          if (runtimesOf(got)?.includes('node') !== true) {
+            yield* undo();
+            throw new Error(`${what} ${installedVersion} does not declare itself a plugin this host can run, so nothing was kept. ${advice}`);
+          }
+          yield `${what} Continuing with ${installedVersion}. For ${checkedVersion}: ${advice}`;
+        }
       }
       await writeInstallRecord(dotPlugins, { entry, ...created });
     },
 
-    // Unasked: it aborts an install approved moments ago, rather than acting on something the user may still
-    // want. Only what the install was seen to create — never a dependency the project already declared.
-    async *undo() {
-      if (created.dependency !== undefined) {
-        try {
-          const out = await runCommand(await detectPackageManager(projectDir), ['remove', created.dependency], projectDir);
-          yield out || `Removed the "${created.dependency}" package again.`;
-        } catch (e) {
-          yield `Could not remove the "${created.dependency}" package again (${String(e)}) — it is still in package.json, so remove it by hand.`;
-        }
-      }
-      if (madeProject !== undefined && await unmakeProject(madeProject)) yield 'Removed the package.json its install created.';
-      if (created.provisioned !== undefined) {
-        const removed = await removeProvisioned(created.provisioned);
-        if (removed.length > 0) yield `Removed the ${removed.join(' and ')} its install created.`;
-      }
-      await dropInstallRecord(dotPlugins, entry);
-      if (isHttp) await releaseRemote(entry, dotPlugins, await otherRemotes(configPath, projectDir, entry));
-    },
+    undo,
   };
 }
 
@@ -518,6 +539,39 @@ async function installedPackageDir(name: string, projectDir: string): Promise<st
     if (await exists(path.join(candidate, 'package.json'))) return candidate;
     if (path.dirname(dir) === dir) return undefined;
   }
+}
+
+// A project's manifest and lockfile as an install found them.
+interface ProjectFiles { manifestPath: string; manifest: string; lockfilePath: string; lockfile: Buffer }
+
+async function projectFiles(dir: string): Promise<ProjectFiles | undefined> {
+  const manifestPath = path.join(dir, 'package.json');
+  for (const name of ['pnpm-lock.yaml', 'yarn.lock', 'bun.lockb', 'package-lock.json']) {
+    const lockfilePath = path.join(dir, name);
+    try { return { manifestPath, manifest: await readFile(manifestPath, 'utf8'), lockfilePath, lockfile: await readFile(lockfilePath) }; }
+    catch { /* not this one */ }
+  }
+  return undefined;
+}
+
+// Removing a package need not give back the lockfile there was before it was added: pnpm 11.20's `remove` drops
+// the `catalogs:` block. Put back only over a manifest declaring what it did then, which it is the lockfile of.
+async function restoreLockfile(before: ProjectFiles): Promise<void> {
+  const deps = (json: string): string => {
+    const { dependencies = {}, devDependencies = {}, optionalDependencies = {}, peerDependencies = {} } =
+      JSON.parse(json) as Record<string, Record<string, string> | undefined>;
+    return JSON.stringify([dependencies, devDependencies, optionalDependencies, peerDependencies].map(d => Object.entries(d).sort()));
+  };
+  try {
+    if (deps(await readFile(before.manifestPath, 'utf8')) === deps(before.manifest)) await writeFile(before.lockfilePath, before.lockfile);
+  } catch { /* unreadable now: leave what the package manager wrote */ }
+}
+
+async function installedManifest(name: string, projectDir: string): Promise<Record<string, unknown> | undefined> {
+  const dir = await installedPackageDir(name, projectDir);
+  if (dir === undefined) return undefined;
+  try { return JSON.parse(await readFile(path.join(dir, 'package.json'), 'utf8')) as Record<string, unknown>; }
+  catch { return undefined; }
 }
 
 // `name@version` a package manager reports as unresolvable, when it names a package OTHER than the one being
