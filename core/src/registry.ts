@@ -1,6 +1,6 @@
 import {
   type Tool, type ToolRegistry, type Hook, type PromptFn, type FrontendInfo, type ProviderAdapter, type ProviderConfig,
-  type FailedPlugin, scopedNotifier, askPermissionGate, type MatbotPlugin, type MatbotMachine, type MatbotRuntime,
+  type FailedPlugin, scopedNotifier, askPermissionGate, type MatbotPlugin, type MatbotPluginSpec, type MatbotMachine, type MatbotRuntime,
   type MatbotServices, type Mounted, type Notifier, type ProviderAdapterFactory, PLUGIN_API_VERSION, ItemChangeKind, RegistryChangeKind, failureOf,
   notifyingStore, withFailure, type ServiceOrigin, type Store,
 } from '@matatbread/matbot-plugin-api';
@@ -547,7 +547,42 @@ export async function setupPlugin(plugin: MatbotPlugin, services: MatbotMachine,
   for (const tool of plugin.tools ?? []) {
     await registerTool(tool);
   }
-  await plugin.setup?.(scoped);
+  if (plugin.setup === undefined) return;
+  noteSetup(plugin);
+  await plugin.setup(scoped);
+}
+
+// The runs of each plugin module instance, keyed on the `plugin` object its author exports, which is that
+// instance's own: a reload that re-evaluates the module exports a new one, and starts with no history.
+interface Runs { active: Set<string>; unclean?: string }
+const runs   = new WeakMap<object, Runs>();
+const specOf = new WeakMap<MatbotPlugin, MatbotPluginSpec>();
+
+/** Records which module instance a loaded plugin came from, since what is registered is a copy of its export. */
+export function recordSpec(plugin: MatbotPlugin, spec: MatbotPluginSpec): void { specOf.set(plugin, spec); }
+
+function runsOf(plugin: MatbotPlugin): Runs {
+  const key = specOf.get(plugin) ?? plugin;
+  let r = runs.get(key);
+  if (r === undefined) runs.set(key, r = { active: new Set() });
+  return r;
+}
+
+// The two ways out of the lifecycle contract (docs/DEVELOPING.md) that show for certain. Warned of, never
+// refused: either may be harmless, and both load today.
+function noteSetup(plugin: MatbotPlugin): void {
+  const r = runsOf(plugin);
+  const others = [...r.active].filter(name => name !== plugin.name);
+  if (others.length > 0) {
+    console.warn(`[matbot] Plugin "${plugin.name}" exports the same \`plugin\` object as ${others.map(n => `"${n}"`).join(', ')}, which ` +
+                 `is still set up. A plugin supports one run at a time, so they may overwrite each other's state. Remove one of them.`);
+  }
+  if (r.unclean !== undefined) {
+    console.warn(`[matbot] Plugin "${plugin.name}" is being set up again in a module whose last teardown() failed (${r.unclean}), so ` +
+                 `state from that run may remain. Restart matbot to clear it.`);
+    delete r.unclean;
+  }
+  r.active.add(plugin.name);
 }
 
 /** A host's `unloadPlugin`: by the specifier a plugin was loaded with, or by its canonical name. */
@@ -603,6 +638,8 @@ const TEARDOWN_TIMEOUT_MS = 10_000;
 // holding the event loop open for the rest of its budget — so `plugin unload` followed by exit sat there
 // with nothing to wait for.
 async function boundedTeardown(plugin: MatbotPlugin): Promise<void> {
+  const r = runsOf(plugin);
+  r.active.delete(plugin.name);
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     await Promise.race([
@@ -611,6 +648,9 @@ async function boundedTeardown(plugin: MatbotPlugin): Promise<void> {
         timer = setTimeout(() => reject(new Error(`Teardown timeout for plugin ${plugin.name}`)), TEARDOWN_TIMEOUT_MS);
       }),
     ]);
+  } catch (e) {
+    r.unclean = e instanceof Error ? e.message : String(e);
+    throw e;
   } finally {
     if (timer !== undefined) clearTimeout(timer);
   }
