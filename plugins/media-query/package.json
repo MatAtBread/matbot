@@ -1,7 +1,7 @@
 {
   "name": "@matatbread/matbot-media-query",
   "matbotDisposition": "optional",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "engines": {
     "node": ">=24.0.0"
   },
