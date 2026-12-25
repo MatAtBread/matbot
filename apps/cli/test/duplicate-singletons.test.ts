@@ -7,8 +7,12 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { findDuplicateSingletons, describeDuplicateSingleton } from '@matatbread/matbot-host-node';
+import { probeSingletons } from '../../../host-node/src/singletons.js';
 import { DIR_LINK } from './fixtures/dir-link.ts';
 
+// Under the module hooks, which this suite runs with, what is reported is what was imported; a host without them
+// asks what each place would resolve (`probeSingletons`), which most of these drive with fixtures nothing imports.
+//
 // `plugin-api` and `core` are shared across the plugin/host boundary, and a second copy is a different
 // module object. matbot is hardened against that (state on `globalThis`, brand-checked errors), so the
 // duplication is survivable — which is exactly why nothing would otherwise ever mention it.
@@ -42,13 +46,13 @@ test('nothing is reported when every path leads to the host copy', async () => {
   try {
     // a link, which is what the symlink farm and the compiled-plugin scaffold both write
     await install(dir, { link: true });
-    assert.deepEqual(findDuplicateSingletons({ configDir: dir, plugins: [] }), []);
+    assert.deepEqual(probeSingletons({ configDir: dir, plugins: [] }), []);
 
     // …and a plugin dir carrying the same link
     const pluginDir = join(dir, 'my-plugin');
     await mkdir(pluginDir, { recursive: true });
     await install(pluginDir, { link: true });
-    const found = findDuplicateSingletons({
+    const found = probeSingletons({
       configDir: dir,
       plugins: [{ name: 'my-plugin', resolvedUrl: pathToFileURL(join(pluginDir, 'index.ts')).href }],
     });
@@ -68,7 +72,7 @@ test('the singleton link the remote cache writes is not a duplicate', async () =
     const fetched = join(dir, '.plugins', 'raw.githubusercontent.com', 'o', 'r', 'plugins', 'thing');
     await mkdir(fetched, { recursive: true });
     await install(join(dir, '.plugins'), { link: true });        // linkHostSingletons' output
-    const found = findDuplicateSingletons({
+    const found = probeSingletons({
       configDir: dir,
       plugins: [{ name: '@fixture/matbot-thing', resolvedUrl: pathToFileURL(join(fetched, 'index.ts')).href }],
     });
@@ -82,7 +86,7 @@ test('a real second copy is reported, naming both versions and where it is', asy
   const { dir, cleanup } = await scratch();
   try {
     const at = await install(dir, { version: '0.4.4' });
-    const found = findDuplicateSingletons({ configDir: dir, plugins: [] });
+    const found = probeSingletons({ configDir: dir, plugins: [] });
     assert.equal(found.length, 1, `expected one duplicate, got ${JSON.stringify(found)}`);
     const dup = found[0]!;
     assert.equal(dup.package, API);
@@ -104,7 +108,7 @@ test('a plugin resolving to the second copy is named as reaching it', async () =
     const pluginDir = join(dir, 'npm-installed-plugin');
     await mkdir(pluginDir, { recursive: true });
     await install(pluginDir, { version: '0.3.1' });
-    const found = findDuplicateSingletons({
+    const found = probeSingletons({
       configDir: dir,
       plugins: [{ name: '@vendor/matbot-thing', resolvedUrl: pathToFileURL(join(pluginDir, 'src', 'index.ts')).href }],
     });
@@ -123,7 +127,7 @@ test('one copy reached from several places is one finding, not several', async (
     await install(dir, { version: '0.4.4' });          // at the config dir, so everything below inherits it
     const a = join(dir, 'plugin-a'), b = join(dir, 'plugin-b');
     await mkdir(a, { recursive: true }); await mkdir(b, { recursive: true });
-    const found = findDuplicateSingletons({
+    const found = probeSingletons({
       configDir: dir,
       plugins: [
         { name: 'plugin-a', resolvedUrl: pathToFileURL(join(a, 'index.ts')).href },
@@ -141,7 +145,7 @@ test('one copy reached from several places is one finding, not several', async (
 test('a plugin with no local location is skipped, not guessed at', async () => {
   const { dir, cleanup } = await scratch();
   try {
-    const found = findDuplicateSingletons({
+    const found = probeSingletons({
       configDir: dir,
       plugins: [{ name: 'built-by-hand' }, { name: 'fetched', resolvedUrl: 'https://esm.sh/x/index.ts' }],
     });
@@ -184,10 +188,10 @@ test('a copy the hooks replace is reported only when it is a newer minor than th
   const { dir, cleanup } = await scratch();
   try {
     await install(dir, { version: `${major}.${minor}.999` });
-    assert.deepEqual(findDuplicateSingletons({ configDir: dir, plugins: [] }), []);
+    assert.deepEqual(probeSingletons({ configDir: dir, plugins: [] }), []);
 
     await install(dir, { version: `${major}.${minor + 1}.0` });
-    const [dup, ...rest] = findDuplicateSingletons({ configDir: dir, plugins: [] });
+    const [dup, ...rest] = probeSingletons({ configDir: dir, plugins: [] });
     assert.deepEqual(rest, []);
     assert.equal(dup?.redirected, true);
     assert.match(describeDuplicateSingleton(dup!), /newer than this host's .* given the host's instead/);
@@ -205,6 +209,55 @@ test('a query error and a marker\'s call frames cross from one copy of plugin-ap
   const [framesA, framesB] = await load('call-frames.ts');
   const ev = framesA.withCallFrames({ type: 'marker', creator: 'x', data: {} }, [{ tool: 't' }]);
   assert.deepEqual(framesB.callFramesOf(ev), [{ tool: 't' }]);
+});
+
+/** A plugin directory whose entry imports `imports`, each a package of its own under its node_modules. */
+async function pluginImporting(dir: string, name: string, copies: Record<string, string>, imports: readonly string[]): Promise<string> {
+  const at = join(dir, name);
+  for (const [pkg, version] of Object.entries(copies)) {
+    const copy = join(at, 'node_modules', pkg);
+    await mkdir(copy, { recursive: true });
+    await writeFile(join(copy, 'package.json'), JSON.stringify({ name: pkg, version, type: 'module', exports: './index.js' }));
+    await writeFile(join(copy, 'index.js'), 'export const copy = true;\n');
+  }
+  await writeFile(join(at, 'package.json'), JSON.stringify({ name, version: '1.0.0', type: 'module' }));
+  await writeFile(join(at, 'index.js'), imports.map(i => `import '${i}';\n`).join(''));
+  return pathToFileURL(join(at, 'index.js')).href;
+}
+
+const CORE = '@matatbread/matbot-core';
+
+test('a copy of core a plugin has and does not import is not reported', async () => {
+  const { dir, cleanup } = await scratch();
+  try {
+    const url = await pluginImporting(dir, 'tested-plugin', { [CORE]: '0.9.0' }, []);
+    await import(url);
+    const plugins = [{ name: 'tested-plugin', resolvedUrl: url }];
+    assert.deepEqual(findDuplicateSingletons({ plugins }), []);
+    assert.deepEqual(probeSingletons({ plugins }), [], 'nor without the hooks: no plugin imports core');
+  } finally {
+    await cleanup();
+  }
+});
+
+test('a copy that was imported is reported, naming the plugin, until the plugin is given the host\'s', async () => {
+  const { dir, cleanup } = await scratch();
+  try {
+    const url = await pluginImporting(dir, 'nested', { [CORE]: '0.9.0', [API]: '0.3.1' }, [CORE, API]);
+    await import(url);
+    const report = (name: string) => findDuplicateSingletons({ plugins: [{ name, resolvedUrl: url }] })
+      .filter(d => d.dir.includes('nested')).map(d => [d.package, d.version, d.reachedFrom]);
+    assert.deepEqual(report('as-configured'), [[CORE, '0.9.0', ['as-configured']], [API, '0.3.1', ['as-configured']]]);
+
+    // Its own copies gone, and a link to the host's found above it: a reload records what it is given now.
+    await rm(join(dir, 'nested', 'node_modules'), { recursive: true });
+    await install(dir, { link: true });
+    await writeFile(join(dir, 'nested', 'index.js'), `import '${API}';\n`);
+    await import(`${url}?again`);
+    assert.deepEqual(report('as-configured').map(d => d[0]), [CORE], 'core is no longer imported there, but its copy did load');
+  } finally {
+    await cleanup();
+  }
 });
 
 // The case the duplicate is the CAUSE of: a plugin importing what its own older copy of plugin-api does not

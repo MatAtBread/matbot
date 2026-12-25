@@ -34,7 +34,8 @@ freshness on top.
   load imports a plugin as it is; loading it again after unloading it re-evaluates it.
 - `loadPluginsWithDescriptions`, `readPluginMeta` — load plugins with their package descriptions, and read
   a package's matbot metadata, for a host loading plugins its own way.
-- `findDuplicateSingletons`, `describeDuplicateSingleton` — find a second copy of a matbot singleton package,
+- `findDuplicateSingletons`, `describeDuplicateSingleton` — find a second copy of a matbot singleton package that was
+  imported (with the module hooks; without them, one that would be resolved),
   from the plugins, the config directory and, given `appDir`, the application's own dependencies.
 
 **`@matatbread/matbot-host-node/fetch`** — acquiring plugins, for a host that adds them at run time:

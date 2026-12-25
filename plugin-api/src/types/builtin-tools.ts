@@ -80,13 +80,14 @@ export interface PluginListResult {
   failed?:       FailedPlugin[] | undefined;
   /** Tools registered by the host rather than by any plugin. */
   builtinTools?: ToolSummary[] | undefined;
-  /** Second copies of a host singleton that something would resolve to. Absent ⇒ none, or a host that
+  /** Second copies of a host singleton that something imported. Absent ⇒ none, or a host that
    *  cannot tell (the browser resolves every specifier through one import map, so it cannot have two). */
   duplicateSingletons?: DuplicateSingleton[] | undefined;
 }
 
 /**
- * A second physical copy of `plugin-api` or `core`, found where something would actually resolve it.
+ * A second physical copy of `plugin-api` or `core` that something imported, or, on a host that does not record
+ * imports, would resolve.
  *
  * Reported rather than repaired: duplication is survivable by design (singleton state lives on
  * `globalThis`, errors are brand-checked rather than `instanceof`'d — see docs/duplicate-singletons.md),
@@ -101,7 +102,7 @@ export interface DuplicateSingleton {
   version:     string;
   /** The other copy's real directory — symlinks resolved, which is how a link to the host is excluded. */
   dir:         string;
-  /** What resolves to it: plugin names, the config directory, the application or its dependencies. */
+  /** What was given it: plugins and other packages by name, the config directory, the application. */
   reachedFrom: string[];
   /** The host gives those importers its own copy instead, so this one is not loaded. Reported only when it is
    *  a newer minor than the host's, and so may export what the host's does not. */

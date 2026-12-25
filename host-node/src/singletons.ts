@@ -22,9 +22,11 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { hostPackageDirFrom, hostOwnPackageDir } from './fetch/remote-cache.js';
 import { redirectsCopy, minorOf } from './singleton-hooks.js';
+import { importedCopies, packageOf } from './import-record.js';
 import type { DuplicateSingleton } from '@matatbread/matbot-plugin-api';
 
-const SINGLETONS = ['@matatbread/matbot-plugin-api', '@matatbread/matbot-core'];
+const API = '@matatbread/matbot-plugin-api';
+const SINGLETONS = [API, '@matatbread/matbot-core'];
 
 function versionOf(dir: string): string {
   try {
@@ -53,58 +55,87 @@ function dirOfPlugin(resolvedUrl: string | undefined): string | undefined {
   try { return path.dirname(fileURLToPath(resolvedUrl.split('?')[0]!)); } catch { return undefined; }
 }
 
-/**
- * Report every second copy of a host singleton that something here would actually resolve to.
- *
- * Resolution is probed from where each loaded plugin lives, from the config dir when there is one, and from
- * the application at `appDir` (the directory of its package.json) and each of its dependencies — not by
- * walking the filesystem for candidate directories. The question worth answering is "what would this plugin get?",
- * which is what a resolver answers and a directory listing only guesses at. A plugin whose imports the
- * module hook serves (one fetched over http) resolves nothing here and is skipped: absence is not
- * duplication.
- */
-export function findDuplicateSingletons(opts: {
+interface DuplicateOptions {
   configDir?: string;
   appDir?:    string;
   plugins:    readonly { name: string; resolvedUrl?: string | undefined }[];
-}): DuplicateSingleton[] {
-  const bases: { label: string; dir: string }[] = [
-    ...(opts.configDir !== undefined ? [{ label: `${path.basename(opts.configDir)}/`, dir: opts.configDir }] : []),
-    ...(opts.appDir !== undefined ? [{ label: 'the application', dir: opts.appDir }, ...appDependencyDirs(opts.appDir)] : []),
-  ];
-  for (const p of opts.plugins) {
-    const dir = dirOfPlugin(p.resolvedUrl);
-    if (dir !== undefined) bases.push({ label: p.name, dir });
-  }
+}
 
-  const found = new Map<string, DuplicateSingleton & { reachedFrom: string[] }>();
-  for (const pkg of SINGLETONS) {
+interface Base { label: string; dir: string }
+type Found = Map<string, DuplicateSingleton & { reachedFrom: string[] }>;
+
+function add(found: Found, d: Omit<DuplicateSingleton, 'reachedFrom'>, from: string): void {
+  const key = `${d.package}\0${d.dir}`;
+  const existing = found.get(key);
+  if (existing === undefined) found.set(key, { ...d, reachedFrom: [from] });
+  else if (!existing.reachedFrom.includes(from)) existing.reachedFrom.push(from);
+}
+
+// Asks what each base WOULD resolve, not by walking the filesystem for candidate directories. A plugin whose
+// imports the module hook serves (one fetched over http) resolves nothing here and is skipped: absence is not
+// duplication.
+function probe(found: Found, bases: readonly Base[], singletons: readonly string[]): void {
+  for (const pkg of singletons) {
     const hostDir = hostOwnPackageDir(pkg);
     if (hostDir === undefined) continue;              // this host does not have it: nothing to duplicate
     const hostReal = realOrSelf(hostDir);
-
     for (const base of bases) {
       const dir = hostPackageDirFrom(pkg, base.dir);
       if (dir === undefined) continue;
       const real = realOrSelf(dir);
       if (real === hostReal) continue;               // a link to the host's copy, which is the point of it
-
       const hostVersion = versionOf(hostReal), version = versionOf(real);
-      const redirected = pkg === SINGLETONS[0] && redirectsCopy(real);
+      const redirected = pkg === API && redirectsCopy(real);
       if (redirected && minorOf(version) <= minorOf(hostVersion)) continue;
-
-      const key = `${pkg}\0${real}`;
-      const existing = found.get(key);
-      if (existing !== undefined) { existing.reachedFrom.push(base.label); continue; }
-      found.set(key, {
-        package:     pkg,
-        hostVersion,
-        version,
-        dir:         real,
-        reachedFrom: [base.label],
-        ...(redirected ? { redirected } : {}),
-      });
+      add(found, { package: pkg, hostVersion, version, dir: real, ...(redirected ? { redirected } : {}) }, base.label);
     }
+  }
+}
+
+/** What a host that registers no module hooks can say: nothing there records an import, so it asks what each
+ *  place would resolve. Not of `core` from a plugin, which never imports it: a copy there is its tests'. */
+export function probeSingletons(opts: DuplicateOptions): DuplicateSingleton[] {
+  const found: Found = new Map();
+  probe(found, opts.configDir !== undefined ? [{ label: `${path.basename(opts.configDir)}/`, dir: opts.configDir }] : [], SINGLETONS);
+  probe(found, appBases(opts.appDir), SINGLETONS);
+  probe(found, opts.plugins.flatMap(p => {
+    const dir = dirOfPlugin(p.resolvedUrl);
+    return dir === undefined ? [] : [{ label: p.name, dir }];
+  }), [API]);
+  return [...found.values()];
+}
+
+const appBases = (appDir: string | undefined): Base[] =>
+  appDir === undefined ? [] : [{ label: 'the application', dir: appDir }, ...appDependencyDirs(appDir)];
+
+/**
+ * Report every second copy of a host singleton that something here imported, naming what imported it.
+ *
+ * The application at `appDir` (the directory of its package.json) and its dependencies are asked what they
+ * would resolve as well, since `--version` reports them before anything of theirs is loaded. Where the module
+ * hooks are not registered nothing records an import, and everything is asked (`probeSingletons`).
+ */
+export function findDuplicateSingletons(opts: DuplicateOptions): DuplicateSingleton[] {
+  const imported = importedCopies();
+  if (imported === undefined) return probeSingletons(opts);
+
+  const found: Found = new Map();
+  probe(found, appBases(opts.appDir), SINGLETONS);
+  const pluginAt = new Map(opts.plugins.flatMap(p => {
+    const dir = dirOfPlugin(p.resolvedUrl);
+    const pkg = dir === undefined ? undefined : packageOf(path.join(dir, '_'));
+    return pkg === undefined ? [] : [[realOrSelf(pkg.dir), p.name] as const];
+  }));
+  for (const copy of imported) {
+    const hostDir = hostOwnPackageDir(copy.package);
+    if (hostDir === undefined) continue;
+    const hostReal = realOrSelf(hostDir), dir = realOrSelf(copy.dir);
+    if (dir === hostReal) continue;
+    const hostVersion = versionOf(hostReal);
+    if (copy.redirected && minorOf(copy.version) <= minorOf(hostVersion)) continue;
+    const importer = packageOf(copy.importer);
+    add(found, { package: copy.package, hostVersion, version: copy.version, dir, ...(copy.redirected ? { redirected: true } : {}) },
+      importer === undefined ? copy.importer : pluginAt.get(realOrSelf(importer.dir)) ?? importer.name);
   }
   return [...found.values()];
 }

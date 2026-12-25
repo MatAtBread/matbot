@@ -75,7 +75,7 @@ declaration, which is the full reference. Which package a reader imports is set 
 | [`DetachRequest`](../plugin-api/src/types/session-runner.ts) | type | The answer to {@link SessionRunner.detach}, given at once: what the detach itself did is reported on the session's events (`detach`: `pending`, then `detached` or `dropped`), because it lands later. |
 | [`DiscoveredPlugin`](../plugin-api/src/types/builtin-tools.ts) | interface | One installable plugin found by `plugin discover_local`. |
 | [`drainEphemeralTurn`](../plugin-api/src/ephemeral-turn.ts) | function | `(ephemeral: EphemeralRun, opts: { content: UserContent[]; provider: string; principal: Principal; signal: AbortSignal; prompt?: PromptFn; sessionId?: string; traceId?: string; initialMessages?: ...; }): Promise<...>` — {@link runEphemeralTurn} for a caller with no use for its events: runs it to the end, and reports how it ended. |
-| [`DuplicateSingleton`](../plugin-api/src/types/builtin-tools.ts) | interface | A second physical copy of `plugin-api` or `core`, found where something would actually resolve it. |
+| [`DuplicateSingleton`](../plugin-api/src/types/builtin-tools.ts) | interface | A second physical copy of `plugin-api` or `core` that something imported, or, on a host that does not record imports, would resolve. |
 | [`encodeBase64`](../plugin-api/src/base64.ts) | function | `(bytes: Uint8Array<ArrayBufferLike>): string` |
 | [`enterPrincipal`](../plugin-api/src/principal-context.ts) | function | `(principal: Principal): void` — Imperatively establish `principal` for the current flow (entry points only). |
 | [`EphemeralRun`](../plugin-api/src/types/session-runner.ts) | interface | A runner and the store it alone reads and writes — see {@link MatbotRuntime.ephemeral}. |
@@ -461,7 +461,7 @@ declaration, which is the full reference. Which package a reader imports is set 
 |---|---|---|
 | [`createHost`](../host-node/src/host.ts) | function | `(opts: HostOptions): (machine: () => MatbotMachine) => HostMembers` — The members of a machine only a Node host can supply, for `assembleMachine`'s `host`. |
 | [`describeDuplicateSingleton`](../host-node/src/singletons.ts) | function | `(d: DuplicateSingleton): string` — One line per duplicate, for a host that has somewhere to print it. |
-| [`findDuplicateSingletons`](../host-node/src/singletons.ts) | function | `(opts: { configDir?: string; appDir?: string; plugins: readonly { name: string; resolvedUrl?: string \| undefined; }[]; }): DuplicateSingleton[]` — Report every second copy of a host singleton that something here would actually resolve to. |
+| [`findDuplicateSingletons`](../host-node/src/singletons.ts) | function | `(opts: DuplicateOptions): DuplicateSingleton[]` — Report every second copy of a host singleton that something here imported, naming what imported it. |
 | [`HostOptions`](../host-node/src/host.ts) | interface |  |
 | [`installCarriers`](../host-node/src/host.ts) | function | `(principal?: Principal \| undefined): void` — AsyncLocalStorage carriers, so concurrent requests and turns each keep their own principal and token accounting, and the process's own identity when one is given. |
 | [`loadPluginsWithDescriptions`](../host-node/src/plugin-description.ts) | function | `(requests: readonly PluginLoadRequest[], services: MatbotMachine, baseDir: string, bustCache?: "reimported" \| boolean, prompt?: PromptFn \| undefined, onLoadError?: "skip" \| "throw"): Promise<...>` — loadPlugins lives in the platform-neutral runner and so cannot read package.json itself. |
