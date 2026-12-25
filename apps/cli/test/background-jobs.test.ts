@@ -96,6 +96,7 @@ test('it reports to the conversation it was made from', { timeout: 20000 }, asyn
   const tools = new Map<string, Tool>();
   const services = {
     isSubAgent:  () => false,
+    plugins:     () => [],
     sessions:    sessions.store,
     createStore: () => jobs.store,
     tools:       { register: (t: Tool) => { tools.set(t.name, t); } },
@@ -112,7 +113,6 @@ test('it reports to the conversation it was made from', { timeout: 20000 }, asyn
     console.warn = warn;
     if (config === undefined) delete process.env['MATBOT_CONFIG']; else process.env['MATBOT_CONFIG'] = config;
   }
-  for (const t of jobsPlugin.tools ?? []) tools.set(t.name, t as Tool);
 
   try {
 

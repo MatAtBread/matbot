@@ -52,13 +52,15 @@ async function until(what: string, holds: () => boolean): Promise<void> {
 }
 
 async function standUp(plugin: MatbotPluginSpec, store: Store<Row> = partitionedStore(), isSubAgent = false) {
+  const tools = new Map((plugin.tools ?? []).map((t: Tool) => [t.name, t]));
   const services = {
     isSubAgent:  () => isSubAgent,
+    plugins:     () => [],
+    tools:       { register: (t: Tool) => { tools.set(t.name, t); } },
     createStore: (ns: string) => (ns === 'jobs' ? store : new MemoryStore()),
   } as unknown as MatbotMachine;
   await runAs(ALICE, () => plugin.setup!(services));
 
-  const tools = new Map((plugin.tools ?? []).map((t: Tool) => [t.name, t]));
   const ctx   = { callId: 'c1', signal: new AbortController().signal, provider: 'test-provider' } as unknown as ToolContext;
   const call = (who: Principal, name: string, input: unknown) => runAs(who, async () => {
     const events: Event[] = [];
@@ -77,7 +79,7 @@ async function standUp(plugin: MatbotPluginSpec, store: Store<Row> = partitioned
     return events.find(e => e.type === 'error')?.message ?? '';
   };
   const list = async (who: Principal) => await result(who, 'background_job_action', { action: 'list' }) as unknown as Array<Record<string, unknown>>;
-  return { call, result, refusal, list, done: async () => { await plugin.teardown?.(); } };
+  return { tools, call, result, refusal, list, done: async () => { await plugin.teardown?.(); } };
 }
 
 /** A runner of each kind, with what each scenario needs to see of a run: that it started, and that it stopped. */
@@ -211,10 +213,15 @@ for (const [name, flavour] of [['in this process', inProcess], ['in its own proc
   });
 }
 
-test('the two plugins offer the model the same tools', () => {
-  const surface = (p: MatbotPluginSpec) => (p.tools ?? []).map((t: Tool) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema }));
-  assert.deepEqual(surface(ownProcessPlugin), surface(inProcessPlugin));
-  assert.deepEqual(surface(inProcessPlugin).map(t => t.name), ['background_job', 'background_job_action']);
+test('the two plugins offer the model the same tools', async () => {
+  const surface = async (p: MatbotPluginSpec) => {
+    const m = await standUp(p, partitionedStore(), true);
+    await m.done();
+    return [...m.tools.values()].map(t => ({ name: t.name, description: t.description, inputSchema: t.inputSchema }));
+  };
+  const inProcessTools = await surface(inProcessPlugin);
+  assert.deepEqual(await surface(ownProcessPlugin), inProcessTools);
+  assert.deepEqual(inProcessTools.map(t => t.name), ['background_job', 'background_job_action']);
 });
 
 // A job's process runs no scheduler and holds no store, under either plugin. What matters is that it says so

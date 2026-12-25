@@ -8,7 +8,8 @@ Background jobs with each job in its own process: a hard boundary that can be ki
 
 [`@matatbread/matbot-background-jobs`](../background-jobs), with each job run in its own process rather than in
 this one. Same tools, same store, same meaning — a job reports by appending to a conversation — so an install
-switches between the two by changing which one it loads. Load one or the other, not both.
+switches between the two by changing which one it loads. Load one or the other, not both: with `background-jobs`
+already loaded, this one refuses to load and says why.
 
 Why choose it: a job that hangs, spins or leaks can be killed outright, and nothing it does shares the
 server's heap. Why not: every run pays a full boot — every plugin, every index — which an interval job pays on
