@@ -32,6 +32,16 @@ export function redirectsCopy(dir) {
   return copy !== undefined && copy.dir !== host.dir && majorOf(copy.version) === majorOf(host.version);
 }
 
+// Each copy passed over is said once, at debug: harmless to a user, but someone developing plugin-api, whose
+// build has the version number of the host's and other contents, would otherwise wonder why theirs is not running.
+const said = new Set();
+function sayRedirected(dir, importer) {
+  const copy = apiPackageOf(join(dir, '_'));
+  if (copy === undefined || said.has(copy.dir)) return;
+  said.add(copy.dir);
+  console.debug(`[matbot] ${importer} has its own ${API} ${copy.version} (${copy.dir}); it is given this host's ${host.version} (${host.dir}) instead.`);
+}
+
 export function singletonHooks() {
   try {
     const core = createRequire(import.meta.url).resolve(CORE);
@@ -52,6 +62,7 @@ export function singletonHooks() {
       const redirected = pkg === API && !file.startsWith(host.dir + sep) && redirectsCopy(dirname(file));
       recordImport(pkg, file, context.parentURL, redirected);
       if (!redirected) return result;
+      sayRedirected(dirname(file), context.parentURL?.startsWith('file:') ? fileURLToPath(context.parentURL) : 'an import');
       return nextResolve(specifier, { ...context, parentURL: host.from });
     },
   };

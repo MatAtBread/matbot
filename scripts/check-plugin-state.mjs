@@ -2,7 +2,7 @@
 // Module state in a plugin that its teardown() does not reset (docs/DEVELOPING.md, "The lifecycle contract").
 // setup() may run again on the same module instance, and would find what the last run left.
 //
-// It reports and never fails the run. Reported: a module-level `let` or `var` the file assigns, and a
+// Any finding fails the run (and `pnpm publish-check`, which runs it). Reported: a module-level `let` or `var` the file assigns, and a
 // module-level `const` collection the file changes, unless one of these holds:
 //   - teardown() assigns or empties it, itself or through a function of the same file
 //   - the comment above the declaration has `plugin-state: <why it is safe>`
@@ -122,9 +122,10 @@ if (process.argv[1] !== undefined && path.resolve(process.argv[1]) === fileURLTo
     }
   }
   const findings = Object.entries(checkSources(sources)).flatMap(([file, found]) => found.map((f) => ({ file, ...f })));
-  for (const f of findings) console.log(`${f.file}:${f.line}  ${f.name}`);
+  for (const f of findings) console.log(`✗ ${f.file}:${f.line}  ${f.name}`);
   console.log(findings.length === 0
     ? `No plugin module state that teardown() leaves (${Object.keys(sources).length} files).`
     : `\n${findings.length} module variable(s) that change and that teardown() does not reset. Reset each there, or say above it why ` +
-      `it is safe: \`// plugin-state: <why>\`. This check reports only.`);
+      `it is safe: \`// plugin-state: <why>\`.`);
+  if (findings.length > 0) process.exitCode = 1;
 }

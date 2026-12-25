@@ -17,6 +17,7 @@ churn and less likely to affect a consumer who doesn't use them.
   imported it.** One that merely sat in a plugin's `node_modules` (`core` as a devDependency) was reported as in
   play. A host that does not register host-node's module hooks still reports what would be resolved, but no longer
   asks about `core` from a plugin's directory.
+- **host-node's module hooks log, at debug level, each copy of `plugin-api` they pass over for the host's.**
 - **matbot warns when a plugin is run outside [the lifecycle contract](docs/DEVELOPING.md#the-lifecycle-contract)**:
   when `setup()` runs on a module whose last `teardown()` failed, and when two loaded packages export the same
   `plugin` object. Both still load.

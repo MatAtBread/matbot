@@ -301,7 +301,8 @@ install layout decides, and a reload can change it.
 - A cache that can be rebuilt, and gives the same answers in every instance, is fine in a module variable.
 
 In this repository, `pnpm check:plugin-state` lists the module variables of our own plugins that change and
-that `teardown()` does not reset. Where one is safe, the comment above it says so: `// plugin-state: <why>`.
+that `teardown()` does not reset. Where one is safe, the comment above it says so: `// plugin-state: <why>`. Any it lists fails
+the release check, which every pull request runs.
 
 ### Package layout
 

@@ -227,6 +227,20 @@ async function pluginImporting(dir: string, name: string, copies: Record<string,
 
 const CORE = '@matatbread/matbot-core';
 
+test('a copy passed over for the host\'s is logged once, and is no duplicate', async t => {
+  const { version } = JSON.parse(await readFile(join(hostApiDir, 'package.json'), 'utf8')) as { version: string };
+  const { dir, cleanup } = await scratch();
+  t.after(cleanup);
+  const url = await pluginImporting(dir, 'own-copy', { [API]: version }, [API]);
+  const debug = t.mock.method(console, 'debug', () => {});
+  await import(url);
+  await import(`${url}?again`);
+  const said = debug.mock.calls.map(c => String(c.arguments[0])).filter(l => l.includes('own-copy'));
+  assert.equal(said.length, 1, JSON.stringify(said));
+  assert.match(said[0]!, /has its own @matatbread\/matbot-plugin-api .* is given this host's/);
+  assert.deepEqual(findDuplicateSingletons({ plugins: [{ name: 'own-copy', resolvedUrl: url }] }).filter(d => d.dir.includes('own-copy')), []);
+});
+
 test('a copy of core a plugin has and does not import is not reported', async () => {
   const { dir, cleanup } = await scratch();
   try {

@@ -43,6 +43,7 @@ with the host's copy, so the second one is never loaded.
   `PLUGIN_API_VERSION` and the loader refuses it by version.
 - **A newer minor is still reported**, by `findDuplicateSingletons` as `redirected`: the plugin may import
   something the host's copy does not export, and then fails to load. The answer is to update matbot.
+- **A copy passed over is logged once**, with `console.debug`, naming both directories. It is not in `plugin list`.
 - **What is reported is what was imported.** The hook records the copy each importer of plugin-api or core
   was given, so a copy that only sits on disk (`core` as a plugin's devDependency, for its tests) is not
   mentioned. A host without the hooks has no such record: there `findDuplicateSingletons` asks what each
