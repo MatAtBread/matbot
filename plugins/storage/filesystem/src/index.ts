@@ -18,8 +18,11 @@ export const plugin: MatbotPluginSpec = {
     openAt: at => FilesystemStorageBackend.open(storageLocation(at, 'storage-filesystem')),
   },
   async setup(services: MatbotMachine) {
-    // Pre-scan already opened this backend at startup — nothing to do.
-    if (services.StorageBackend instanceof FilesystemStorageBackend) return;
+    // Already this plugin's, opened by the pre-scan at startup: nothing to do. Asked of who holds it, not of what it
+    // is: reloaded during a turn, the backend in force is still the one this plugin's unload withdrew, and taking it
+    // for ours would leave the machine on the host's own once the turn ends.
+    const holder = services.registeredBy?.('StorageBackend');
+    if (holder !== undefined && holder !== 'host' && holder.plugin === services.self?.name) return;
     // Hot-loaded at runtime: activate now.
     if (services.dataDir === undefined) return;
     await services.register('StorageBackend', await FilesystemStorageBackend.open(services.dataDir));

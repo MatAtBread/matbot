@@ -301,6 +301,8 @@ install layout decides, and a reload can change it.
   the same data, that does not stop the earlier: refuse in `setup()`, naming the plugin to remove, and register the
   tools there too, since those in `tools` are registered before it (`background-jobs` does).
 - Recognise another plugin's objects by a `Symbol.for` brand or by their shape, not with `instanceof`.
+- To find whether a service in force is your own, ask `services.registeredBy(key)`, not what the object is: during a
+  turn, storage your plugin has just withdrawn is still in force.
 - A cache that can be rebuilt, and gives the same answers in every instance, is fine in a module variable.
 
 In this repository, `pnpm check:plugin-state` lists the module variables of our own plugins that change and

@@ -321,13 +321,15 @@ export function assembleMachine(opts: AssembleOptions): AssembledMachine {
   };
   const byPlugin = (name: string): ServiceOrigin =>
     ({ plugin: name, specifier: getRegisteredPlugins().find(p => p.name === name)?.specifier ?? name });
+  let preScanRecorded = false;
   const registeredBy = (key: string): ServiceOrigin | undefined => {
     if (isDerivedKey(key)) return registeredBy(DERIVED_KEYS[key]);
     const value = inForce(key);
     if (value === undefined) return undefined;
     const owner = registrantOf(key, value);
     if (owner !== undefined) return byPlugin(owner);
-    if (key === 'StorageBackend' && preScanned !== undefined && value === preScanned.backend) {
+    // Until `loaded()` gives it a registration like any other: from then on, having none means it was withdrawn.
+    if (key === 'StorageBackend' && preScanned !== undefined && !preScanRecorded && value === preScanned.backend) {
       const name = getPluginNameForSpecifier(preScanned.spec);
       return name !== undefined ? byPlugin(name) : { plugin: preScanned.spec, specifier: preScanned.spec };
     }
@@ -496,7 +498,10 @@ export function assembleMachine(opts: AssembleOptions): AssembledMachine {
     // makes unloading that plugin revert storage to the host base while it serves, and change nothing once
     // another has displaced it, exactly as for a runtime register().
     const name = preScanned !== undefined ? getPluginNameForSpecifier(preScanned.spec) : undefined;
-    if (name !== undefined) recordServiceKey(name, 'StorageBackend', preScanned!.backend);
+    if (name !== undefined) {
+      recordServiceKey(name, 'StorageBackend', preScanned!.backend);
+      preScanRecorded = true;
+    }
   };
 
   const dispose = async (): Promise<void> => {

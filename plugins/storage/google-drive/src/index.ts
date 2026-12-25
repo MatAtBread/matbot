@@ -113,11 +113,11 @@ export const plugin: MatbotPluginSpec = {
   },
 
   async setup(services: MatbotMachine): Promise<void> {
-    // Idempotency guard — duck-type through the cache wrapper rather than an `instanceof` on the
-    // registered backend, which is now a CachingStorageBackend hiding the real Drive backend in `.inner`.
-    const active = services.StorageBackend;
-    const activeRaw = active instanceof CachingStorageBackend ? active.inner : active;
-    if (activeRaw instanceof GoogleDriveStorageBackend) return;
+    // Already this plugin's: nothing to do. Asked of who holds it, not of what it
+    // is: reloaded during a turn, the backend in force is still the one this plugin's unload withdrew, and taking it
+    // for ours would leave the machine on the host's own once the turn ends.
+    const holder = services.registeredBy?.('StorageBackend');
+    if (holder !== undefined && holder !== 'host' && holder.plugin === services.self?.name) return;
 
     const drive = await authoriseAndBuild();
 

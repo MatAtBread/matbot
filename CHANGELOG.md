@@ -18,6 +18,8 @@ churn and less likely to affect a consumer who doesn't use them.
   play. A host that does not register host-node's module hooks still reports what would be resolved, but no longer
   asks about `core` from a plugin's directory.
 - **host-node's module hooks log, at debug level, each copy of `plugin-api` they pass over for the host's.**
+- **`registeredBy('StorageBackend')` no longer names a plugin for the backend it opened at startup once it has been
+  unloaded**, while the swap away from that backend waits for the turn to end.
 - **matbot warns when a plugin is run outside [the lifecycle contract](docs/DEVELOPING.md#the-lifecycle-contract)**:
   when `setup()` runs on a module whose last `teardown()` failed, and when two loaded packages export the same
   `plugin` object. Both still load.
@@ -32,6 +34,9 @@ churn and less likely to affect a consumer who doesn't use them.
 - **cli**: the advice for a local plugin with missing dependencies no longer installs its devDependencies.
 - **background-jobs**, **background-jobs-node**: each refuses to load while the other is loaded, saying why, where the
   second took over the first's tools and running state.
+- **browser**, **storage-filesystem**, **storage-google-drive**, **storage-sqlite**: reloaded during a turn in a host that
+  reuses the module (a plugin the web bundle carries), storage stays with the plugin, where it fell back to the
+  host's own when the turn ended (#144).
 - **storage-profiles**: set up again on the same module instance after a boot that opened it, it installs its
   backend instead of taking itself for already open.
 - **frontend-telegram**, **frontend-web**, **media-query**, **tool-store**, **ts-validation**, **workspace**: `teardown()` resets module
