@@ -89,7 +89,7 @@ matbots over one `.data` — a job's own child process, which runs no scheduler 
 **its own process** instead: a full matbot booted from this one's config. That is a hard boundary — a job that
 hangs or leaks can be killed, and shares no heap with the server — at the cost of a whole boot per run. Load
 one or the other, not both: they register the same tools and share the same store, so switching keeps your
-jobs.
+jobs. Whichever loads second (the later in `plugins:`) refuses and says why; remove the first to switch.
 
 ## Moving from `matbot-tool-background`
 

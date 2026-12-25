@@ -297,6 +297,9 @@ install layout decides, and a reload can change it.
 - Create state inside `setup()` or a factory function, not in module variables.
 - Offer what others should share as a service. Where that does not fit, keep it on `globalThis` under a
   `Symbol.for` key.
+- A plugin loaded later replaces an earlier one's tools and services. Where both would also do background work on
+  the same data, that does not stop the earlier: refuse in `setup()`, naming the plugin to remove, and register the
+  tools there too, since those in `tools` are registered before it (`background-jobs` does).
 - Recognise another plugin's objects by a `Symbol.for` brand or by their shape, not with `instanceof`.
 - A cache that can be rebuilt, and gives the same answers in every instance, is fine in a module variable.
 

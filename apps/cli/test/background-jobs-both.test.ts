@@ -9,13 +9,17 @@ import { runAs, type ToolContext } from '@matatbread/matbot-plugin-api';
 import { createHost, installCarriers } from '@matatbread/matbot-host-node';
 import { FilesystemStorageBackend } from '@matatbread/matbot-storage-filesystem';
 
-// The two offer the same tools over the same stored jobs, and share the module holding the running state. Loaded
-// second, background-jobs-node took both over; refused, it must leave the first one's tools and jobs working.
+// The two offer the same tools over the same stored jobs, and share the module holding the running state. The one
+// loaded second took both over; refused, it must leave the first one's tools and jobs working.
 
 const appDir = fileURLToPath(new URL('..', import.meta.url));
-const IN_PROCESS = '../../plugins/background-jobs', OWN_PROCESS = '../../plugins/background-jobs-node';
+const IN_PROCESS  = { spec: '../../plugins/background-jobs',      name: '@matatbread/matbot-background-jobs' };
+const OWN_PROCESS = { spec: '../../plugins/background-jobs-node', name: '@matatbread/matbot-background-jobs-node' };
 
-test('background-jobs-node refuses to load over background-jobs, which goes on working', { timeout: 30000 }, async t => {
+// background-jobs-node offers its jobs only under a CLI, which says so with this.
+process.env['MATBOT_CONFIG'] ??= '/nowhere/matbot.yaml';
+
+for (const [first, second] of [[IN_PROCESS, OWN_PROCESS], [OWN_PROCESS, IN_PROCESS]] as const) test(`${second.name} refuses to load over ${first.name}, which goes on working`, { timeout: 30000 }, async t => {
   const dir = await mkdtemp(join(tmpdir(), 'matbot-jobs-both-'));
   const dataDir = join(dir, '.data');
   installCarriers();
@@ -37,14 +41,15 @@ test('background-jobs-node refuses to load over background-jobs, which goes on w
   });
   const owner = () => services.tools.resolve('background_job')?.pluginName;
 
-  await services.loadPlugin(IN_PROCESS);
-  await assert.rejects(services.loadPlugin(OWN_PROCESS), /matbot-background-jobs is already loaded.*Load one or the other/s);
+  await services.loadPlugin(first.spec);
+  await assert.rejects(services.loadPlugin(second.spec), (e: Error) =>
+    e.message.includes(`${first.name} is already loaded`) && e.message.includes(`remove ${first.name} first`));
 
-  assert.equal(owner(), '@matatbread/matbot-background-jobs');
+  assert.equal(owner(), first.name);
   const made = await call('background_job', { prompt: 'p', at: '2h' });
   assert.ok(made.some(e => e.type === 'result'), JSON.stringify(made));
 
-  await services.unloadPlugin(IN_PROCESS);
-  await services.loadPlugin(OWN_PROCESS);
-  assert.equal(owner(), '@matatbread/matbot-background-jobs-node', 'on its own it loads');
+  await services.unloadPlugin(first.spec);
+  await services.loadPlugin(second.spec);
+  assert.equal(owner(), second.name, 'on its own it loads');
 });

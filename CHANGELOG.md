@@ -30,8 +30,8 @@ churn and less likely to affect a consumer who doesn't use them.
 - **cli**: an install that is rolled back leaves the project's lockfile as it was (pnpm 11.20's `remove` drops
   its `catalogs:` block).
 - **cli**: the advice for a local plugin with missing dependencies no longer installs its devDependencies.
-- **background-jobs-node**: refuses to load while `background-jobs` is loaded, saying why, where it took over that
-  plugin's tools and running state.
+- **background-jobs**, **background-jobs-node**: each refuses to load while the other is loaded, saying why, where the
+  second took over the first's tools and running state.
 - **storage-profiles**: set up again on the same module instance after a boot that opened it, it installs its
   backend instead of taking itself for already open.
 - **frontend-telegram**, **frontend-web**, **media-query**, **tool-store**, **ts-validation**, **workspace**: `teardown()` resets module
