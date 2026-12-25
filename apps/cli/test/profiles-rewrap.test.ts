@@ -11,7 +11,8 @@ import { createHost } from '@matatbread/matbot-host-node';
 import { createAlsPrincipalCarrier } from '../../../host-node/src/principal-als.js';
 import { createAlsUsageCarrier } from '../../../host-node/src/usage-als.js';
 import { FilesystemStorageBackend, filesystemRoot } from '@matatbread/matbot-storage-filesystem';
-import { asProfileDirectory } from '@matatbread/matbot-storage-profiles';
+import { asProfileDirectory, plugin as profiles } from '@matatbread/matbot-storage-profiles';
+import { loadPlugins } from '@matatbread/matbot-core';
 
 // Profiles composes the filesystem layout rather than wrapping the active backend, and a swap closes what it
 // displaces. So adding another storage plugin and then removing it left the machine on the host's bare
@@ -68,4 +69,32 @@ test('removing another storage plugin puts profiles back over the filesystem; it
   await services.loadPlugin('../../plugins/storage/profiles');
   await settle();
   assert.equal(which(services.StorageBackend), 'other');
+});
+
+// One module instance can be set up twice (a second machine in the process), and the first run's being opened by
+// the boot pre-scan says nothing of the second's, which nobody opened a backend for.
+test('set up again on one instance after a boot open, profiles installs its backend itself', { timeout: 30000 }, async t => {
+  installPrincipalCarrier(createAlsPrincipalCarrier());
+  installUsageCarrier(createAlsUsageCarrier());
+  const name = '@matatbread/matbot-storage-profiles';
+  const entry = import.meta.resolve(name);
+  for (const preScan of [true, false]) {
+    const dir = await mkdtemp(join(tmpdir(), 'matbot-profiles-again-'));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const dataDir = join(dir, '.data');
+    const { services, loaded, dispose } = assembleMachine({
+      bootBackend: new FilesystemStorageBackend(dataDir),
+      vault:       new VaultImpl({}),
+      providers:   new ProviderRegistryImpl([]),
+      version:     'test',
+      host: createHost({ projectDir: appDir, dataDir }),
+      ...(preScan ? { preScanned: { spec: name, backend: await profiles.storageBackend!.open!(dataDir) } } : {}),
+    });
+    try {
+      await loadPlugins([{ spec: name, importSpec: entry, name, runtimes: ['node'] }], services, false, undefined, 'throw');
+      loaded();
+      await settle();
+      assert.equal(which(services.StorageBackend), 'profiles', preScan ? 'opened at boot' : 'opened by setup()');
+    } finally { await dispose(); }
+  }
 });

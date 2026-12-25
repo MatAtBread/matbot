@@ -85,6 +85,7 @@ function estimate(messages: readonly Message[], tools: readonly Tool[], charsPer
 // shrunk form never changes, so staying shrunk is what keeps the start stable. Bounded: a stale entry
 // costs only a re-fit.
 interface Decision { shrink: true; firstKept?: string }
+// plugin-state: a bounded cache by conversation; a missing entry costs a re-fit.
 const decisions = new Map<string, Decision>();
 const MAX_DECISIONS = 32;
 

@@ -14,6 +14,7 @@ export { filesPanel } from './panel.js';
 // write (the filesystem one does) — a duplicate notification is harmless, since a consumer re-queries
 // rather than applying a delta — but a DELETE is announced here or nowhere: the filesystem watch cannot
 // express one, and a backend need not implement watch at all. No-op before setup.
+// plugin-state: setup() replaces it, and nothing calls it while the tool is unregistered.
 let announceFile: (id: string, operation: 'saved' | 'deleted', name: string) => void = () => {};
 let withdrawPanel: (() => void) | undefined;
 
@@ -22,6 +23,7 @@ let withdrawPanel: (() => void) | undefined;
 // a throwaway nobody reads, so its writes go to the conversation it reports to, if any. A call with no
 // conversation behind it (the HTTP tool door) is made on a session holding no messages, where a call from a
 // turn always has at least the request; such a write is credited to none.
+// plugin-state: setup() replaces it, and nothing calls it while the tool is unregistered.
 let writerSession: (ctx: ToolContext) => string | undefined = ctx => ctx.session.messages.length > 0 ? ctx.session.id : undefined;
 
 /** A workspace file as `list` and `query` report it: its metadata, less what is the same for every one. */
@@ -485,5 +487,6 @@ export const plugin: MatbotPluginSpec = {
   },
   async teardown() {
     withdrawPanel?.();
+    withdrawPanel = undefined;
   },
 };

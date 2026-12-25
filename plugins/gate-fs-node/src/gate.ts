@@ -100,6 +100,7 @@ export interface Decisions {
  *  from the next file given the same number. */
 export interface OpenedFile { readonly real: string }
 
+// plugin-state: keyed by the call, and goes with it.
 const perCaller = new WeakMap<ImportCaller, Promise<Decisions>>();
 
 /** The invocation's {@link Decisions}, made at its first import — which is async, so the snapshot its

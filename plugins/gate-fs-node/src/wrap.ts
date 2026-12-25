@@ -71,6 +71,7 @@ type Prepare = (args: readonly unknown[]) => Call;
 
 /** The handles this plugin handed out: the one object that is not a path where a path goes
  *  (`fsp.readFile(handle)`), told apart by identity, since anything a body can spell it can also fake. */
+// plugin-state: keyed by the handle, and goes with it.
 const handles = new WeakSet<object>();
 
 const copied = (o: unknown): unknown => typeof o === 'object' && o !== null ? { ...o } : o;
@@ -137,6 +138,7 @@ interface GatedStream {
   make: (op: string, args: unknown[]) => unknown;
 }
 
+// plugin-state: keyed by a call's decisions, and goes with them.
 const gatedStreams = new WeakMap<Decisions, Map<StreamName, GatedStream>>();
 
 /**

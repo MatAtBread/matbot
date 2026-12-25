@@ -12,6 +12,7 @@
     "test": "pnpm --filter @matatbread/matbot-cli test",
     "check:docs": "node scripts/check-docs.mjs",
     "check:placement": "node scripts/check-placement.mjs",
+    "check:plugin-state": "node scripts/check-plugin-state.mjs",
     "plugin-table": "node scripts/plugin-table.mjs",
     "reference": "node scripts/reference.mjs",
     "check:reference": "node scripts/reference.mjs --check",

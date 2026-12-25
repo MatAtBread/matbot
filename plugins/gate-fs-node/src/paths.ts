@@ -245,6 +245,7 @@ export function realResolve(p: string): string {
   catch { return abs; }
 }
 
+// plugin-state: a cache of a fact about each volume.
 const insensitiveByDevice = new Map<number, boolean>();
 
 /**

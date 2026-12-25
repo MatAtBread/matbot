@@ -30,11 +30,13 @@ interface Slot {
 // One model resident at a time, shared by every provider profile using this adapter: two engines would
 // hold two models' weights in GPU memory, which is the resource this provider is shortest of. A different
 // model or window replaces it, but the old engine is unloaded only once no call is still using it.
+// plugin-state: the model in GPU memory, reused or replaced by whichever call comes next.
 let slot: Slot | undefined;
 
 // What the provider last loaded, for `webllm_models`: the library and cache it must read through to see the
 // same models and downloads, and the model resident now (absent once replaced). Remembered past an unload,
 // since a profile's own `library`/`cache` still applies to its next call.
+// plugin-state: describes what `slot` last held, and is kept past an unload for the same reason.
 let lastLoaded: { library: string; cache: CacheBackend | undefined } | undefined;
 
 export function resident(): { library: string; cache: CacheBackend | undefined; model?: string } {

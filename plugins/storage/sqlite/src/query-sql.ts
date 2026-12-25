@@ -24,7 +24,9 @@ export type SqlParam = string | number;
 // application defines on the same connection.
 export const PATTERN_FUNCTION = 'matbot_matches';
 
+// plugin-state: keyed by the connection, and goes with it.
 const patternsOn = new WeakSet<DatabaseSync>();
+// plugin-state: a cache of compiled patterns.
 const compiled = new Map<string, RegExp>();
 
 /** Make `stringMatches` runnable on `db`: the function its SQL calls, defined once per connection. */

@@ -26,8 +26,11 @@ const send = (m: FromWorker): void => port.postMessage(m);
 // Kept alive while it has work: a body running, or a request of one waiting for its answer. Before its first
 // run it is the spare, and stays. After that it lives as long as a body's own timers and sockets do, which is
 // how a function that polls goes on polling after it has returned, and then exits by itself.
+// plugin-state: a worker thread's own, and gone with it.
 let assigned = false;
+// plugin-state: as above.
 let running = 0;
+// plugin-state: as above.
 const pending = new Map<number, { inv: number; resolve: (v: unknown) => void; reject: (e: unknown) => void }>();
 const refresh = (): void => {
   if (!assigned || running > 0 || pending.size > 0) port.ref();
@@ -35,8 +38,11 @@ const refresh = (): void => {
 };
 
 // Signals: this thread's own lent to the main thread, and the main thread's mirrored here.
+// plugin-state: a worker thread's own, and gone with it.
 let nextId = 0;
+// plugin-state: as above.
 const lentSignals = new WeakMap<AbortSignal, number>();
+// plugin-state: as above.
 const mirrored = new Map<number, AbortController>();
 
 const lender = (functions: Lender['functions']): Lender => ({
@@ -114,6 +120,7 @@ function toolProxy(call: (name: string, params: unknown) => Promise<unknown>): o
 
 // ── imports ────────────────────────────────────────────────────────────────────────────────────────────
 
+// plugin-state: a worker thread's own, and gone with it.
 const callers = new Map<number, ImportCaller>();
 
 function callerFor(inv: number, c: GrantReply['caller']): ImportCaller {
@@ -154,6 +161,7 @@ async function importFor(inv: number, spec: unknown, options: unknown): Promise<
 // ── running a body ─────────────────────────────────────────────────────────────────────────────────────
 
 type Bound = (route: unknown, f: typeof fetch, ws: typeof WebSocket) => (...args: unknown[]) => Promise<unknown>;
+// plugin-state: a worker thread's own, and gone with it.
 const compiled = new Map<string, () => Bound>();
 
 function run(m: Extract<ToWorker, { t: 'run' }>): void {

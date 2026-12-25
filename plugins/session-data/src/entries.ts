@@ -59,6 +59,7 @@ function apply(held: Held, m: SessionDataMarker): void {
  * the markers, so nothing ever has to be cleared and nothing outlives the window it covers. A turn aborted
  * before its markers were kept takes its session object, and so these, with it.
  */
+// plugin-state: keyed by the session object, and goes with it.
 const pending = new WeakMap<Session, SessionDataMarker[]>();
 
 export function remember(session: Session, m: SessionDataMarker): void {

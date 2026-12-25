@@ -137,6 +137,7 @@ const SETTINGS_KEY_KNOWN = 'knownChats';
 // We hold only the active provider *name* — the adapter is resolved (and loaded on demand) at the
 // bottom of the stack by the runner/complete(), so a frontend never instantiates one itself.
 let teardownAc:    AbortController | undefined;
+// plugin-state: every setup() that gets as far as polling sets it.
 let activeProviderName: string;
 let servicesRef:   MatbotMachine | undefined;
 let botTokenRef:   string | undefined;
@@ -708,5 +709,6 @@ export const plugin: MatbotPluginSpec = {
     sessionChats.clear();
     chatUsers.clear();
     keepOnRevive.clear();
+    openDoor = 0;
   },
 };
