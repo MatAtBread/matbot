@@ -9,6 +9,31 @@ filled**, and **Bug fixes** cover `core` (the contract consumers depend on);
 **Optional** covers new or updated plugins, frontends, and apps — more likely to
 churn and less likely to affect a consumer who doesn't use them.
 
+## 1.0.1
+
+### Bug fixes
+
+- **`plugin list` and the startup warning report a second copy of `core` or `plugin-api` only if something
+  imported it.** One that merely sat in a plugin's `node_modules` (`core` as a devDependency) was reported as in
+  play. A host that does not register host-node's module hooks still reports what would be resolved, but no longer
+  asks about `core` from a plugin's directory.
+- **matbot warns when a plugin is run outside [the lifecycle contract](docs/DEVELOPING.md#the-lifecycle-contract)**:
+  when `setup()` runs on a module whose last `teardown()` failed, and when two loaded packages export the same
+  `plugin` object. Both still load.
+
+### Optional
+
+- **cli**: `plugin add <npm name>` compares the version installed with the one it checked (#143). An older one
+  that is no plugin for this host is refused naming both versions and the likely cause, the package manager's
+  minimum release age, instead of as "not a matbot plugin"; one that is a plugin loads, and the difference is said.
+- **cli**: an install that is rolled back leaves the project's lockfile as it was (pnpm 11.20's `remove` drops
+  its `catalogs:` block).
+- **cli**: the advice for a local plugin with missing dependencies no longer installs its devDependencies.
+- **storage-profiles**: set up again on the same module instance after a boot that opened it, it installs its
+  backend instead of taking itself for already open.
+- **frontend-telegram**, **frontend-web**, **media-query**, **tool-store**, **ts-validation**, **workspace**: `teardown()` resets module
+  state it left. For telegram this closes a door left open to new users.
+
 ## 1.0.0
 
 1.0.0 follows 0.6.2: 0.7.0 was never published, and its changes are listed here. Before moving an installation

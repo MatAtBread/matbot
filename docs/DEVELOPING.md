@@ -256,9 +256,52 @@ The loader also accepts a default export with a `plugin` key, but the named expo
 | `tools` | `readonly Tool[]` | Tool implementations to register |
 | `provider` | `ProviderAdapterFactory` | A single LLM adapter factory (`(config) => ProviderAdapter`) |
 | `storageBackend` | `{ open?(dotData: string): Promise<StorageBackend>; openAt?(at: StorageLocation): Promise<StorageBackend> }` | Storage backend; `open()` runs before any `setup()`. `openAt({ location })` opens another store of this kind (a backup, the far side of a copy) and registers nothing |
-| `setup` | `(services: MatbotMachine) => Promise<void>` | Called once after all plugins are registered. The argument is the whole machine: registry services *and* the fixed runtime; see [SERVICES.md](SERVICES.md) |
-| `teardown` | `() => Promise<void>` | Called on graceful shutdown |
+| `setup` | `(services: MatbotMachine) => Promise<void>` | Called when the plugin is loaded. Plugins are registered and set up one at a time, in configured order, so a plugin listed later is not there yet. It can be called again after `teardown()`; see [the lifecycle contract](#the-lifecycle-contract). The argument is the whole machine: registry services *and* the fixed runtime; see [SERVICES.md](SERVICES.md) |
+| `teardown` | `() => Promise<void>` | Called on unload, on reload, when a load fails, and on graceful shutdown; see [the lifecycle contract](#the-lifecycle-contract) |
 | `installationMessage` | `() => Promise<string>` | Optional message shown to the user on install |
+
+### The lifecycle contract
+
+**A plugin is standalone code, with one active run between `setup()` and `teardown()`.**
+
+1. **Nothing else shares the plugin's run.** matbot registers one plugin per name, and does not call
+   `setup()` again until it has called `teardown()`.
+2. **`setup()` may be called again, on the same module instance or a new one.** Do not rely on either. A
+   reload in Node, with the module hooks, gives new instances. Module variables keep their values for:
+   - a plugin the page already has, in a browser
+   - a second machine assembled in the same process after `dispose()`
+   - a plugin's imports, in a Node host that does not register the module hooks
+3. **`teardown()` resets whatever another `setup()` would create or depend on**: timers, connections,
+   watchers, module variables. matbot itself removes the tools, hooks, services, system-context contributors
+   and mount observers the plugin registered.
+4. **`teardown()` must cope with a `setup()` that did not finish, or did not start.** It runs after a failed
+   load too. It has 10 seconds before it is abandoned.
+5. **Other packages, including other plugins, are libraries.** Importing a plugin runs its module code, but
+   does not register it or run its `setup()`. Depend on it in `dependencies`, at the version you want.
+6. **What a plugin exports for others must work without its `setup()`**, and must not use that plugin's
+   running state. Export functions that take what they need, or a factory that creates its own state.
+
+matbot warns, and carries on, when `setup()` runs on a module whose last `teardown()` failed, or when two
+packages export the same `plugin` object and both are loaded.
+
+#### Shared state, and how to avoid the problems
+
+A plugin that imports another may get the same module instance as the loaded plugin, or a separate one. The
+install layout decides, and a reload can change it.
+
+| | Module expects one user | Module expects its users to share |
+|---|---|---|
+| **One instance** | Users overwrite each other's state | Works |
+| **Separate instances** | Works | State is split |
+
+- Create state inside `setup()` or a factory function, not in module variables.
+- Offer what others should share as a service. Where that does not fit, keep it on `globalThis` under a
+  `Symbol.for` key.
+- Recognise another plugin's objects by a `Symbol.for` brand or by their shape, not with `instanceof`.
+- A cache that can be rebuilt, and gives the same answers in every instance, is fine in a module variable.
+
+In this repository, `pnpm check:plugin-state` lists the module variables of our own plugins that change and
+that `teardown()` does not reset. Where one is safe, the comment above it says so: `// plugin-state: <why>`.
 
 ### Package layout
 
@@ -498,7 +541,8 @@ matbot only does this on **empty ground**: a plugin directory with no `node_modu
 That's because `npm ci` deletes `node_modules` before installing, and planning an install rewrites the
 lockfile, and neither is matbot's to replace in someone else's plugin. A directory you have installed
 into yourself is yours. If it already has every declared dependency, it is used as it is; otherwise
-`add` refuses, naming what is missing and the command to finish the install with.
+`add` refuses, naming what is missing and the command to finish the install with. That command leaves out devDependencies; if you are the plugin's
+developer, leave out its `--omit=dev`, or npm also removes the devDependencies you already have.
 
 Only registry version ranges are handed to npm. A manifest using `workspace:`, `catalog:`, `link:`,
 `file:` or a URL as a range is left **entirely** alone, because those say "something already resolves

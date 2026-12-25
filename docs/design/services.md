@@ -223,6 +223,8 @@ Registry is for **negotiation between independent parties** — consumer neither
 
 When one plugin **specializes** another ("B *is* A, but broader"), that's an `extends` relationship — express it with a plain `import` + construct and hard `package.json` dependency. The moment you write `services.x ?? loadPlugin(x)`, the dependency isn't optional. **Offer loosely; depend tightly.**
 
+A direct import is a **library**, not a running plugin: it runs the other plugin's module code, and neither registers it nor calls its `setup()`. So what a plugin exports for others works without its `setup()` and uses none of its running state, and an importer may hold the loaded plugin's module instance or one of its own, which the install layout decides and a reload can change. The contract is `docs/DEVELOPING.md` *The lifecycle contract*.
+
 
 ## Knowledge subsystem
 
